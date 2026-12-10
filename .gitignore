@@ -1,0 +1,13 @@
+target/
+node_modules/
+.worktrees/
+
+.bsp
+.bloop
+.metals
+.idea
+.vscode
+project/metals.sbt
+project/project/metals.sbt
+build.sbt.semanticdb
+.DS_Store
