@@ -6,6 +6,14 @@ The first section is specific to this repository. The others are shared by all o
 
 crucible is a library for writing a business's rules in Scala as pure, declarative aggregates, views, policies and state machines, with pluggable runtimes. It builds with sbt 2.
 
+The library is built on Scala 3.9 (`scala3Version`) with capture checking. User code may use Scala Next (`scalaNextVersion`) and compiles its main code in safe mode, with the settings that `userSettings` in `build.sbt` applies. Every type and method that user code touches, or that a macro expands into user code, is marked `@caps.assumeSafe`.
+
+- `core` (`crucible-core`, JVM, JS and Native): what user code writes, with the macros in `Contexts` that check at compile time that an aggregate reads the context of the model that lists it.
+- `testkit` (`crucible-testkit`, JVM, JS and Native): `TestRuntime`, which runs a model in memory and synchronously.
+- `integration-tests/testkit` (`testkitTests`, JVM, JS and Native): a user project. Its main sources are small models in safe mode, one for each feature, and its tests run them on the test runtime. Behaviour is tested here, through what users see, and not with tests of internal classes.
+- `integration-tests/compile` (`compileTests`, JVM): the compile harness. It compiles snippets of user code as a user project compiles its main code, against `core` and `testkit`, and asserts their errors.
+- `examples` (`examples`, JVM, JS and Native): a user project with a full domain, a small shop. Its tests are stories that use the domain through the test runtime. Each behaviour is tested once, in `testkitTests`, so the stories show how the parts work together.
+
 ## Consistency
 
 Consistency matters more than local preference.
