@@ -2,20 +2,14 @@ package shop
 
 import purelogic.*
 
-import crucible.{Aggregate, Queries}
+import crucible.Aggregate
 
-/**
-  * The code that identifies an item.
-  */
 final case class Sku(value: String)
 
 /**
-  * The stock of one item. Any customer may restock it or reserve some of it, so it doesn't read the context and doesn't
-  * declare its type.
+  * The stock of one item. Any customer may restock or reserve it, so it reads no context.
   */
-object Inventory extends Aggregate with Queries {
-  type Id = Sku
-
+object Inventory extends Aggregate[Sku, Any] {
   final case class State(stock: Int) {
     def restock(quantity: Int): State = State(stock + quantity)
     def reserve(quantity: Int): State = State(stock - quantity)
@@ -23,13 +17,9 @@ object Inventory extends Aggregate with Queries {
 
   final case class OutOfStock(sku: Sku, stock: Int)
 
-  enum Command[+E, +A] extends crucible.Command[E, A] {
+  enum Command[+E, +A] {
     case Restock(quantity: Int) extends Command[Nothing, Int]
     case Reserve(quantity: Int) extends Command[OutOfStock, Int]
-  }
-
-  enum Query[+E, +A] extends crucible.Query[E, A] {
-    case Stock extends Query[Nothing, Int]
   }
 
   def initial: State = State(0)
@@ -42,7 +32,7 @@ object Inventory extends Aggregate with Queries {
       updateAndGet(_.reserve(quantity)).stock
   }
 
-  def read[E, A](query: Query[E, A]): Read[E, A] = query match {
-    case Query.Stock => get.stock
+  def stock(sku: Id): Query[Nothing, Int] = query(sku) {
+    get.stock
   }
 }

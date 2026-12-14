@@ -1,13 +1,27 @@
 package crucible
 
+import scala.language.experimental.safe
+
 /**
-  * A read of one instance that can't change it, refused with a rejection of type `E` or replying `A`. An aggregate's
-  * queries are one enum whose cases each declare their rejections, a union or `Nothing`, and their reply:
+  * A read of one instance of the aggregate or state machine `G`, which can't change it. It is rejected with an `E` or
+  * replies an `A`. Only `G` builds one, in a method named after the read, where its type is `Query[E, A]`:
   * {{{
-  * enum Query[+E, +A] extends crucible.Query[E, A] {
-  *   case CanWithdraw(amount: Int) extends Query[Closed, Boolean]
+  * def balance(account: Id): Query[Nothing, Int] = query(account) {
+  *   get.balance
   * }
   * }}}
   */
-@caps.assumeSafe
-trait Query[+E, +A]
+abstract class Query[+G <: Decider, +E, +A] private[crucible] () {
+
+  /**
+    * The aggregate or state machine whose instance answers the query.
+    */
+  val aggregate: G
+
+  /**
+    * The id of the instance that answers the query.
+    */
+  val id: aggregate.Id
+
+  private[crucible] def read: aggregate.Read[E, A]
+}

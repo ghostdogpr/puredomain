@@ -1,64 +1,47 @@
 package crucible
 
-import scala.annotation.publicInBinary
-import scala.language.implicitConversions
+import scala.annotation.implicitNotFound
+import scala.language.experimental.safe
 
 /**
-  * One domain: the aggregates it holds. Each user project declares its model as an object, which a runtime runs:
+  * A domain: the aggregates and state machines `G` that it lists. Their commands and queries come with a context of
+  * type `C`, such as who sends them. A runtime runs the model and only reaches what it lists:
   * {{{
-  * object Bank extends Model {
-  *   def aggregates = List(Account)
-  * }
+  * val Shop = Model[Customer](Inventory, Order, Delivery)
   * }}}
-  * Each command and query comes with a context, such as who sends it, which the caller gives to the runtime. A model
-  * declares its context's type, and the aggregates that read the context declare the same type or a supertype:
-  * {{{
-  * object Shop extends Model {
-  *   type Context = Customer
-  *   def aggregates = List(Order)
-  * }
-  * }}}
-  * A model that doesn't declare it has the context `()`, and its runtime takes commands and queries without one.
-  * Listing an aggregate that reads contexts of another type fails to compile.
+  * Each aggregate names the context it reads in its header, such as `Aggregate[OrderId, Customer]`. A model only lists
+  * the aggregates that read its context or a supertype of it, such as `Any` for one that reads none. When the context
+  * is `Unit`, the runtime takes commands and queries without one.
   */
-@caps.assumeSafe
-trait Model {
-
-  /**
-    * The type of the context of each command and query.
-    */
-  type Context
-
-  def aggregates: List[Model.Entry[Context]]
-}
-
-@caps.assumeSafe
+final class Model[C, G <: Model.Member[C]] private (val aggregates: List[Model.Member[C]])
 object Model {
 
   /**
-    * An aggregate as a model whose context is of type `C` lists it.
+    * An aggregate or a state machine that a model with the context `C` can list, because it reads `C` or a supertype.
     */
-  @caps.assumeSafe
-  final class Entry[C] @publicInBinary private[crucible] (private[crucible] val aggregate: Aggregate)
+  type Member[C] = Decider { type Context >: C }
 
-  @caps.assumeSafe
-  object Entry {
+  /**
+    * Starts the model whose context is of type `C`. The next argument list names its aggregates.
+    */
+  def apply[C]: Listing[C] = new Listing[C]
+
+  final class Listing[C] private[Model] () {
 
     /**
-      * Lets a model list an aggregate object as it is.
+      * The model that lists `aggregates`, which must each read `C` or a supertype. The `Singleton` bound keeps `G`, the
+      * union of their types, from being widened.
       */
-    implicit inline def apply[C](aggregate: Aggregate): Entry[C] = ${ Contexts.entry[aggregate.type, C]('aggregate) }
+    def apply[G <: Decider & Singleton](aggregates: G*)(using reads: G <:< Member[C]): Model[C, G & Member[C]] =
+      new Model(reads.liftCo[List](aggregates.toList))
   }
 
   /**
-    * Shows that a model doesn't declare its context, or declares a type of which `()` is a value, so that a runtime
-    * takes commands and queries without one and gives them `context`, which is `()`.
+    * Shows that a model's context is `Unit`, so a runtime takes commands and queries without one.
     */
-  @caps.assumeSafe
-  final class NoContext[C] @publicInBinary private[crucible] (private[crucible] val context: C)
-
-  @caps.assumeSafe
+  @implicitNotFound("The model's context is of type ${C}, so each command and query is sent with one.")
+  final class NoContext[C] private (val context: C)
   object NoContext {
-    inline given [C]: NoContext[C] = ${ Contexts.none[C] }
+    given NoContext[Unit] = new NoContext(())
   }
 }

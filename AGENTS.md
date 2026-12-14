@@ -6,9 +6,9 @@ The first section is specific to this repository. The others are shared by all o
 
 crucible is a library for writing a business's rules in Scala as pure, declarative aggregates, views, policies and state machines, with pluggable runtimes. It builds with sbt 2.
 
-The library is built on Scala 3.9 (`scala3Version`) with capture checking. User code may use Scala Next (`scalaNextVersion`) and compiles its main code in safe mode, with the settings that `userSettings` in `build.sbt` applies. Every type and method that user code touches, or that a macro expands into user code, is marked `@caps.assumeSafe`.
+The library is built on Scala 3.9 (`scala3Version`) with capture checking. User code may use Scala Next (`scalaNextVersion`) and compiles its main code in safe mode, with the settings that `userSettings` in `build.sbt` applies. Each file of `core` outside `crucible.internal` is compiled in safe mode with `import scala.language.experimental.safe`, so that user code can use it. The macros are in `crucible.internal`, outside safe mode. `core` has no casts and no method marked `@caps.assumeSafe`.
 
-- `core` (`crucible-core`, JVM, JS and Native): what user code writes, with the macros in `Contexts` that check at compile time that an aggregate reads the context of the model that lists it.
+- `core` (`crucible-core`, JVM, JS and Native): what user code writes. The macros are in `crucible.internal`: `MachineReader` reads a state machine's transitions into a `MachineAnalysis`, whose graph and problems are computed without macros, and generates the machine with `MachineCodegen`. `Macros` holds its public entry point.
 - `testkit` (`crucible-testkit`, JVM, JS and Native): `TestRuntime`, which runs a model in memory and synchronously.
 - `integration-tests/testkit` (`testkitTests`, JVM, JS and Native): a user project. Its main sources are small models in safe mode, one for each feature, and its tests run them on the test runtime. Behaviour is tested here, through what users see, and not with tests of internal classes.
 - `integration-tests/compile` (`compileTests`, JVM): the compile harness. It compiles snippets of user code as a user project compiles its main code, against `core` and `testkit`, and asserts their errors.
@@ -51,4 +51,5 @@ When you fix a bug, prefer a design that makes the bug impossible over a new bra
 - Write plain, direct prose for someone new to the library, in complete sentences. Avoid slogans, fragments, contrasts such as "A, not B", and decorative metaphors.
 - Check the implementation before describing behavior. Keep details that help the reader and drop the rest.
 - Comments explain why, not what. Keep comments added with a fix few and short, and leave existing documentation unchanged unless it becomes wrong.
+- Internal code has few comments: one or two short sentences per object, and a comment only where the reason isn't visible in the code.
 - The documentation site is a VitePress site in `docs/`. Add new pages to the sidebar in `docs/.vitepress/config.mts`, and keep the `@VERSION@` placeholder in dependency snippets.

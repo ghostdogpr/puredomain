@@ -5,6 +5,7 @@ import java.util.Comparator
 
 import dotty.tools.dotc.Driver
 import dotty.tools.dotc.reporting.StoreReporter
+import dotty.tools.dotc.util.SourcePosition
 
 /**
   * Compiles snippets of user code as a user project compiles its main code, in safe mode, against the library.
@@ -13,13 +14,9 @@ object Snippets {
 
   final case class Error(line: Int, message: String)
 
-  // Main code in safe mode, as `userSettings` in the build sets it. Warnings don't fail the compilation, so that each test
-  // sees only the errors it is about.
+  // Warnings don't fail the compilation, so that each test sees only the errors it is about.
   private val options = List("-language:experimental.safe", "-color:never")
 
-  /**
-    * The errors of compiling `code`, with their lines counted from 1.
-    */
   def compile(code: String): List[Error] = {
     val dir = Files.createTempDirectory("crucible-snippet")
     try {
@@ -28,13 +25,15 @@ object Snippets {
       val reporter = new StoreReporter()
       val args     = options ++ List("-classpath", classpath, "-d", Files.createDirectory(dir.resolve("out")).toString, source.toString)
       new Driver().process(args.toArray, reporter)
-      // The reporter keeps the latest error first. An error in code inlined from the library is at the inline call in the
-      // user's code, as sbt reports it.
-      reporter.allErrors.reverse.map(e => Error(if (e.pos.exists) e.pos.outermost.line + 1 else 0, e.message))
+
+      // The reporter keeps the latest error first. An error in code inlined from the library is at the user's inline call,
+      // as sbt reports it.
+      def line(pos: SourcePosition): Int =
+        if (!pos.exists) 0 else if (pos.source.file.jpath == source || !pos.outer.exists) pos.line + 1 else line(pos.outer)
+      reporter.allErrors.reverse.map(e => Error(line(e.pos), e.message))
     } finally delete(dir)
   }
 
-  // The build passes the classpath as a system property of the forked test JVM, whose own classpath holds sbt's worker.
   private lazy val classpath: String =
     sys.props.get("crucible.snippets.classpath").getOrElse(throw new IllegalStateException("Run the compile harness through sbt."))
 
@@ -45,31 +44,28 @@ object Snippets {
   }
 
   /**
-    * An aggregate whose `Add` command is decided by `decide`, which can read `amount` and by default adds it and
-    * replies with the new value, listed in a model. It extends Queries if it has `queries`. Its body and the model's
-    * start with `members` and `modelMembers`.
+    * A counter aggregate, listed in a model, whose `Add` command runs `decide`.
     */
   def aggregate(
     decide: String = "val value = get.value + amount; set(State(value)); value",
-    queries: String = "",
     members: String = "",
-    modelMembers: String = ""
+    context: String = "Any",
+    model: String = "Unit"
   ): String =
     s"""package snippet
        |
-       |import crucible.{Aggregate, Model, Queries}
+       |import crucible.{Aggregate, Model}
        |import purelogic.*
        |
        |sealed trait Person
        |case class Customer(id: String) extends Person
        |
-       |object Counter extends ${if (queries.isEmpty) "Aggregate" else "Aggregate with Queries"} {
-       |  type Id = String
+       |object Counter extends Aggregate[String, $context] {
        |  $members
        |  case class State(value: Int)
        |  case class Closed()
        |
-       |  enum Command[+E, +A] extends crucible.Command[E, A] {
+       |  enum Command[+E, +A] {
        |    case Add(amount: Int) extends Command[Closed, Int]
        |  }
        |
@@ -79,46 +75,72 @@ object Snippets {
        |    case Command.Add(amount) =>
        |      $decide
        |  }
-       |
-       |  $queries
        |}
        |
-       |object Counters extends Model {
-       |  $modelMembers
-       |  def aggregates = List(Counter)
-       |}
+       |val Counters = Model[$model](Counter)
        |""".stripMargin
 
-  /**
-    * The queries of an aggregate: a `Value` query, which `answer` answers, and a method `read` of the given result type.
-    */
-  def query(answer: String, result: String = "Read[E, A]"): String =
-    s"""enum Query[+E, +A] extends crucible.Query[E, A] {
-       |    case Value extends Query[Closed, Int]
-       |  }
-       |
-       |  def read[E, A](query: Query[E, A]): $result = query match {
-       |    case Query.Value => $answer
+  def query(answer: String, error: String = "Closed"): String =
+    s"""def value(at: Id): Query[$error, Int] = query(at) {
+       |    $answer
        |  }""".stripMargin
 
   /**
-    * The line of the first line of `code` that contains `text`, counted from 1.
+    * A media player state machine, listed in a model.
     */
+  def machine(
+    transitions: String = "case Idle => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done }",
+    moreStates: String = "",
+    commands: String = "case Start\n    case Pause\n    case Stop",
+    members: String = ""
+  ): String =
+    s"""package snippet
+       |
+       |import crucible.{Model, StateMachine}
+       |import purelogic.*
+       |
+       |object Player extends StateMachine[String, Any] {
+       |  enum State {
+       |    case Idle
+       |    case Playing(at: Int)
+       |    case Done
+       |    $moreStates
+       |  }
+       |
+       |  enum Error {
+       |    case Jammed
+       |  }
+       |
+       |  enum Command {
+       |    $commands
+       |  }
+       |
+       |  import Command.*, Error.*, State.*
+       |  $members
+       |
+       |  val machine = states(Idle) {
+       |    $transitions
+       |  }
+       |}
+       |
+       |val Players = Model[Unit](Player)
+       |""".stripMargin
+
+  /**
+    * Code that compiles only if `expr` is inferred as exactly `tpe`, since a Box is invariant.
+    */
+  def exactly(expr: String, tpe: String): String =
+    s"\nfinal class Box[T](value: T)\nobject Exactly {\n  val inferred = Box($expr)\n  val exact: Box[$tpe] = inferred\n}\n"
+
   def lineOf(code: String, text: String): Int = code.linesIterator.indexWhere(_.contains(text)) + 1
 }
 
 abstract class CompileSuite extends munit.FunSuite {
   def assertCompiles(code: String)(using munit.Location): Unit = assertEquals(Snippets.compile(code), Nil)
 
-  /**
-    * Asserts that `code` fails to compile with exactly the errors `expected`.
-    */
   def assertErrors(code: String, expected: Snippets.Error*)(using munit.Location): Unit =
     assertEquals(Snippets.compile(code), expected.toList)
 
-  /**
-    * Asserts that `code` fails to compile, with an error containing `expected`.
-    */
   def assertFails(code: String, expected: String)(using munit.Location): Unit = {
     val errors = Snippets.compile(code)
     assert(errors.exists(_.message.contains(expected)), s"no error contains '$expected':\n${errors.mkString("\n")}")

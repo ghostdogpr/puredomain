@@ -2,29 +2,22 @@ package fixtures
 
 import purelogic.*
 
-import crucible.{Aggregate, Model, Queries}
+import crucible.{Aggregate, Model}
 
 final case class Editor(name: String, admin: Boolean)
 
 /**
-  * A document that records who edits it, and that only an admin can lock, read from the context of each command.
+  * A document that records who edits it, and that only an admin can lock.
   */
-object Document extends Aggregate with Queries {
-  type Id      = String
-  type Context = Editor
-
+object Document extends Aggregate[String, Editor] {
   case class State(editors: List[String], locked: Boolean)
 
   case object Locked
   case class NotAdmin(name: String)
 
-  enum Command[+E, +A] extends crucible.Command[E, A] {
+  enum Command[+E, +A] {
     case Edit extends Command[Locked.type, List[String]]
     case Lock extends Command[NotAdmin, Unit]
-  }
-
-  enum Query[+E, +A] extends crucible.Query[E, A] {
-    case HasEdited extends Query[Nothing, Boolean]
   }
 
   def initial: State = State(Nil, locked = false)
@@ -38,16 +31,12 @@ object Document extends Aggregate with Queries {
       update(_.copy(locked = true))
   }
 
-  def read[E, A](query: Query[E, A]): Read[E, A] = query match {
-    case Query.HasEdited => get.editors.contains(context.name)
+  def hasEdited(document: Id): Query[Nothing, Boolean] = query(document) {
+    get.editors.contains(context.name)
   }
 }
 
 /**
-  * A model whose context is the editor who sends each command and query. It also lists Account, which doesn't read the
-  * context.
+  * The wiki also lists Account, which reads no context.
   */
-object Wiki extends Model {
-  type Context = Editor
-  def aggregates = List(Document, Account)
-}
+val Wiki = Model[Editor](Document, Account)

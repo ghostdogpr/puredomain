@@ -1,4 +1,4 @@
-// The library is built on the Scala LTS; user projects, and so the test fixtures, may use Scala Next.
+// The library is built on the Scala LTS. User projects, and so the test fixtures, may use Scala Next.
 val scala3Version    = "3.9.0"
 val scalaNextVersion = "3.10.1"
 
@@ -27,14 +27,11 @@ lazy val root = project
   .aggregate(examples.projectRefs *)
   .aggregate(compileTests)
 
-// What user code writes: aggregates, their commands and queries, and models. It has no effects.
 lazy val core = library(projectMatrix in file("core"), "crucible-core")
   .settings(libraryDependencies += "com.github.ghostdogpr" %% "purelogic" % purelogicVersion)
 
-// The in-memory runtime, which user tests run their model on.
 lazy val testkit = library(projectMatrix in file("testkit"), "crucible-testkit").dependsOn(core)
 
-// A published module of the library, on each platform.
 def library(matrix: ProjectMatrix, artifact: String): ProjectMatrix =
   matrix
     .settings(name := artifact, commonSettings, librarySettings)
@@ -42,14 +39,11 @@ def library(matrix: ProjectMatrix, artifact: String): ProjectMatrix =
     .jsPlatform(Seq(scala3Version), Nil)
     .nativePlatform(Seq(scala3Version), nativeSettings)
 
-// Small models in safe mode, one for each feature, whose tests run them on the test runtime.
 lazy val testkitTests = userProject(projectMatrix in file("integration-tests/testkit"))
 
-// A full domain, a small shop, whose tests are stories run on the test runtime.
 lazy val examples = userProject(projectMatrix in file("examples"))
 
-// A user project on each platform, whose tests use the test runtime. The project matrix only matches rows of the same
-// Scala version, so each row names the library's row it depends on.
+// The project matrix only matches rows of the same Scala version, so each row names the library row it depends on.
 def userProject(matrix: ProjectMatrix): ProjectMatrix =
   matrix
     .settings(commonSettings, userSettings)
@@ -61,8 +55,6 @@ def userProject(matrix: ProjectMatrix): ProjectMatrix =
 def userRow(platform: VirtualAxis.PlatformAxis, settings: Seq[Def.Setting[?]]): Project => Project =
   _.dependsOn(core.finder(platform)(scala3Version), testkit.finder(platform)(scala3Version) % Test).settings(settings)
 
-// The compile harness: snippets of user code compiled as a user project compiles its main code, against the library,
-// asserting their errors.
 lazy val compileTests = project
   .in(file("integration-tests/compile"))
   .dependsOn(core.finder(VirtualAxis.jvm)(scala3Version), testkit.finder(VirtualAxis.jvm)(scala3Version))
@@ -75,15 +67,15 @@ lazy val compileTests = project
       "org.scalameta"  %% "munit"           % munitVersion     % Test
     ),
     Test / fork    := true,
-    // sbt 2 runs forked tests in a worker JVM whose `java.class.path` holds only the worker, so the build gives the
-    // harness the classpath to compile snippets against.
+    // sbt 2 runs forked tests in a worker JVM whose `java.class.path` holds only the worker, so the build passes the
+    // classpath to the harness.
     Test / javaOptions += {
       val converter = fileConverter.value
       val classpath = (Test / dependencyClasspath).value.map(a => converter.toPath(a.data))
       s"-Dcrucible.snippets.classpath=${classpath.mkString(java.io.File.pathSeparator)}"
     },
-    // The harness's tests compile snippets against the library without referring to it, so sbt 2's incremental `test`
-    // doesn't run them again when the library changes, and `test` runs them all.
+    // The harness compiles snippets against the library without referring to it, so an incremental `test` wouldn't run
+    // it again when the library changes.
     Test / test    := Def.uncached((Test / testFull).value)
   )
 
@@ -102,8 +94,8 @@ lazy val librarySettings = Def.settings(
   scalacOptions += "-language:experimental.captureChecking"
 )
 
-// The settings of a user project: main code in safe mode, and tests without it, since test libraries such as munit are
-// not safe code. Test takes Compile's options unless it sets its own.
+// Test libraries such as munit aren't safe code, so only main code is in safe mode. Test takes Compile's options unless
+// it sets its own.
 lazy val userSettings = Def.settings(
   Compile / scalacOptions += "-language:experimental.safe",
   Test / scalacOptions -= "-language:experimental.safe"

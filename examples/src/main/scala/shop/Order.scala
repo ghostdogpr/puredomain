@@ -2,21 +2,14 @@ package shop
 
 import purelogic.*
 
-import crucible.{Aggregate, Call, Queries}
+import crucible.Aggregate
 
-/**
-  * The number that identifies an order.
-  */
 final case class OrderId(value: String)
 
 /**
-  * A customer's order: the quantity of each item, until the customer checks out. The customer who adds the first item
-  * places the order, and no other customer may change it or read it.
+  * A customer's order. The customer who adds the first item places it, and no other customer may change or read it.
   */
-object Order extends Aggregate with Queries {
-  type Id      = OrderId
-  type Context = Customer
-
+object Order extends Aggregate[OrderId, Customer] {
   final case class State(customer: Option[Customer], items: Map[Sku, Int], checkedOut: Boolean) {
     def quantityOf(sku: Sku): Int           = items.getOrElse(sku, 0)
     def add(sku: Sku, quantity: Int): State = copy(items = items.updated(sku, quantityOf(sku) + quantity))
@@ -27,49 +20,47 @@ object Order extends Aggregate with Queries {
 
   final case class NotYourOrder(order: OrderId)
   final case class CheckedOut(order: OrderId)
+  final case class EmptyOrder(order: OrderId)
+  final case class InvalidQuantity(sku: Sku, quantity: Int)
 
-  /**
-    * What a customer gets for checking out an order.
-    */
   final case class Receipt(order: OrderId, customer: Customer, items: Map[Sku, Int])
 
-  enum Command[+E, +A] extends crucible.Command[E, A] {
-    case AddItem(sku: Sku, quantity: Int) extends Command[NotYourOrder | CheckedOut, Int]
+  enum Command[+E, +A] {
+    case AddItem(sku: Sku, quantity: Int) extends Command[NotYourOrder | CheckedOut | InvalidQuantity, Int]
     case RemoveItem(sku: Sku)             extends Command[NotYourOrder | CheckedOut, Unit]
-    case CheckOut                         extends Command[NotYourOrder | CheckedOut, Receipt]
-  }
-
-  enum Query[+E, +A] extends crucible.Query[E, A] {
-    case Items extends Query[NotYourOrder, Map[Sku, Int]]
+    case CheckOut                         extends Command[NotYourOrder | CheckedOut | EmptyOrder, Receipt]
   }
 
   def initial: State = State(None, Map.empty, checkedOut = false)
 
   def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
     case Command.AddItem(sku, quantity) =>
-      mustBeOpenToCustomer()
+      mustBeOpenToCustomer
+      ensure(quantity > 0, InvalidQuantity(sku, quantity))
       updateAndGet(_.placedBy(context).add(sku, quantity)).quantityOf(sku)
     case Command.RemoveItem(sku)        =>
-      mustBeOpenToCustomer()
+      mustBeOpenToCustomer
       update(_.remove(sku))
-    case Command.CheckOut               =>
-      mustBeOpenToCustomer()
-      Receipt(id, context, updateAndGet(_.checkOut).items)
+    case Command.CheckOut               => checkOut()
   }
 
-  def read[E, A](query: Query[E, A]): Read[E, A] = query match {
-    case Query.Items =>
-      mustBeCustomer()
-      get.items
+  def items(order: Id): Query[NotYourOrder, Map[Sku, Int]] = query(order) {
+    mustBeCustomer
+    get.items
   }
 
-  // Refuses a customer other than the one who placed the order.
-  private def mustBeCustomer()(using StateReader[State], Abort[NotYourOrder], Call[Customer, OrderId]): Unit =
+  private def checkOut(): Decide[NotYourOrder | CheckedOut | EmptyOrder, Receipt] = {
+    mustBeOpenToCustomer
+    ensure(get.items.nonEmpty, EmptyOrder(id))
+    val order = updateAndGet(_.checkOut)
+    Receipt(id, context, order.items)
+  }
+
+  private def mustBeCustomer: Rule[NotYourOrder] =
     ensure(get.customer.forall(_ == context), NotYourOrder(id))
 
-  // Refuses a customer other than the one who placed the order, and any change once the order is checked out.
-  private def mustBeOpenToCustomer()(using StateReader[State], Abort[NotYourOrder | CheckedOut], Call[Customer, OrderId]): Unit = {
-    mustBeCustomer()
+  private def mustBeOpenToCustomer: Rule[NotYourOrder | CheckedOut] = {
+    mustBeCustomer
     ensureNot(get.checkedOut, CheckedOut(id))
   }
 }
