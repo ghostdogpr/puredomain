@@ -5,15 +5,20 @@ import crucible.*
 final case class OrderId(value: String)
 
 /**
-  * A customer's order. The customer who adds the first item places it, and no other customer may change or read it.
+  * A customer's order. The customer who adds the first item owns it, and no other customer may change or read it.
+  * Checking it out places it.
   */
 object Order extends Aggregate[OrderId, Customer] {
+  enum Event {
+    case Placed(customer: Customer, items: Map[Sku, Int])
+  }
+
   final case class State(customer: Option[Customer], items: Map[Sku, Int], checkedOut: Boolean) {
     def quantityOf(sku: Sku): Int           = items.getOrElse(sku, 0)
     def add(sku: Sku, quantity: Int): State = copy(items = items.updated(sku, quantityOf(sku) + quantity))
     def remove(sku: Sku): State             = copy(items = items.removed(sku))
     def checkOut: State                     = copy(checkedOut = true)
-    def placedBy(customer: Customer): State = copy(customer = Some(customer))
+    def ownedBy(customer: Customer): State  = copy(customer = Some(customer))
   }
 
   final case class NotYourOrder(order: OrderId)
@@ -35,7 +40,7 @@ object Order extends Aggregate[OrderId, Customer] {
     case Command.AddItem(sku, quantity) =>
       mustBeOpenToCustomer
       ensure(quantity > 0, InvalidQuantity(sku, quantity))
-      update(_.placedBy(context).add(sku, quantity))
+      update(_.ownedBy(context).add(sku, quantity))
       state.quantityOf(sku)
     case Command.RemoveItem(sku)        =>
       mustBeOpenToCustomer
@@ -59,6 +64,7 @@ object Order extends Aggregate[OrderId, Customer] {
     mustBeOpenToCustomer
     ensure(state.items.nonEmpty, EmptyOrder(id))
     update(_.checkOut)
+    emit(Event.Placed(context, state.items))
     Receipt(id, context, state.items)
   }
 

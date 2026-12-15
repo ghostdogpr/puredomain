@@ -29,6 +29,29 @@ class ShopStories extends munit.FunSuite {
     assertEquals(shop.send(Order(order, AddItem(tea, 1)), ann), Left(Order.CheckedOut(order)))
   }
 
+  test("checking out ann's order places it with her items, which inspect shows before she checks out") {
+    import Order.Command.{AddItem, CheckOut}
+    val shop = TestRuntime(Shop)
+    shop.send(Order(order, AddItem(tea, 3)), ann)
+    assertEquals(shop.inspect(Order(order, CheckOut), ann).events, Vector(Order.Event.Placed(ann, Map(tea -> 3))))
+  }
+
+  test("the sales of tea count what ann reserves and what she buys, and can't be rebuilt, since orders keep no history") {
+    import Inventory.Command.{Reserve, Restock}
+    import Order.Command.{AddItem, CheckOut}
+    val shop = TestRuntime(Shop)
+    shop.send(Inventory(tea, Restock(20)), ann)
+    shop.send(Inventory(tea, Reserve(3)), ann)
+    shop.send(Order(order, AddItem(tea, 3)), ann)
+    assertEquals(shop.read(Sales(tea)), Sales.Item(reserved = 3, sold = 0))
+
+    shop.send(Order(order, CheckOut), ann)
+    assertEquals(shop.read(Sales(tea)), Sales.Item(reserved = 3, sold = 3))
+    assertEquals(shop.read(Sales(mug)), Sales.Item(reserved = 0, sold = 0))
+
+    assertEquals(shop.rebuild(Sales), Left("Sales can't be rebuilt: Order keeps no history, since it isn't event-sourced."))
+  }
+
   test("ann can't check out an order without items, even one she emptied, and bob can't check out hers") {
     import Order.Command.{AddItem, CheckOut, RemoveItem}
     val shop = TestRuntime(Shop)
@@ -39,7 +62,7 @@ class ShopStories extends munit.FunSuite {
     assertEquals(shop.send(Order(order, CheckOut), ann), Left(Order.EmptyOrder(order)))
   }
 
-  test("ann can't add an item in a quantity that isn't positive, so her order stays empty and bob can still place it") {
+  test("ann can't add an item in a quantity that isn't positive, so the order stays empty and bob can still start it") {
     import Order.Command.{AddItem, CheckOut}
     val shop = TestRuntime(Shop)
     assertEquals(shop.send(Order(order, AddItem(tea, 0)), ann), Left(Order.InvalidQuantity(tea, 0)))
@@ -48,7 +71,7 @@ class ShopStories extends munit.FunSuite {
     assertEquals(shop.send(Order(order, AddItem(mug, 1)), bob), Right(1))
   }
 
-  test("bob can neither change nor read the order that ann placed") {
+  test("bob can neither change nor read the order that ann started") {
     val shop = TestRuntime(Shop)
     shop.send(Order(order, Order.Command.AddItem(tea, 2)), ann)
     assertEquals(shop.send(Order(order, Order.Command.AddItem(mug, 1)), bob), Left(Order.NotYourOrder(order)))
@@ -71,7 +94,7 @@ class ShopStories extends munit.FunSuite {
     shop.send(Inventory(mug, Inventory.Command.Restock(1)), ann)
     assertEquals(
       shop.inspect(Inventory(mug, Inventory.Command.Reserve(1)), bob),
-      Inspection(Inventory.State(1), Right(0), Inventory.State(0))
+      Inspection(Inventory.State(1), Right(0), Inventory.State(0), Vector(Inventory.Event.Reserved(1)))
     )
     assertEquals(shop.query(Inventory.stock(mug), bob), Right(1))
     assertEquals(shop.send(Inventory(mug, Inventory.Command.Reserve(-1)), bob), Left(Inventory.InvalidQuantity(mug, -1)))

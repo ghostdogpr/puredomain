@@ -27,6 +27,17 @@ class ExplorationSpec extends munit.FunSuite {
     )
   }
 
+  test("exploring an event-sourced aggregate fails with the shortest sequence of commands that breaks a rule") {
+    assertEquals(
+      Points.explore().failure,
+      Some(
+        """|Points a breaks "the balance is never negative" after 1 command:
+           |     State(0)
+           |  1. Earn(-1) → State(-1)""".stripMargin
+      )
+    )
+  }
+
   test("each command is sent by each caller, two by default, and a trace shows who sent each command") {
     assertEquals(
       Room.explore().failure,
@@ -87,9 +98,9 @@ class ExplorationSpec extends munit.FunSuite {
 
   test("a model whose type doesn't list its aggregates can't be explored") {
     assertNoDiff(
-      compileErrors("def verify[G <: crucible.Model.Member[Unit]](model: crucible.Model[Unit, G]) = model.check()"),
+      compileErrors("def verify[G <: crucible.Model.Member[Unit]](model: crucible.Model[Unit, G, ?]) = model.check()"),
       """|error: The aggregates of the model are unknown here, since its type lists G, which isn't an object: explore or check a model whose type lists the objects of its aggregates.
-         |      compileErrors("def verify[G <: crucible.Model.Member[Unit]](model: crucible.Model[Unit, G]) = model.check()"),
+         |      compileErrors("def verify[G <: crucible.Model.Member[Unit]](model: crucible.Model[Unit, G, ?]) = model.check()"),
          |                  ^
          |""".stripMargin
     )

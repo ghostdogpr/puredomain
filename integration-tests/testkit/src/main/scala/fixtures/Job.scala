@@ -7,8 +7,6 @@ import crucible.*
   * progress yet.
   */
 object Job extends StateMachine[String, Any] {
-  type Error = Nothing
-
   sealed trait State
 
   object State {

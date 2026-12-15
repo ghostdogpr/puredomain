@@ -36,7 +36,7 @@ class RulesSpec extends CompileSuite {
 
   test("a rule can't update the state") {
     assertFails(
-      aggregate("amount", members = "private def reset: Rule[Nothing] = update(_.copy(value = 0))"),
+      aggregate("amount", members = "private def bump: Rule[Nothing] = update(_.add(1))"),
       "No given instance of type purelogic.State[S] was found for parameter s of method update"
     )
   }

@@ -161,7 +161,8 @@ class StateMachinesSpec extends CompileSuite {
   }
 
   test("a guard that may reject the command, or a value declared before the cases that doesn't share transitions, is reported there") {
-    val guard   = "A guard can't reject the command or run a transition, since it only decides whether the case applies: reject it in the transition."
+    val guard   =
+      "A guard can't reject the command, emit an event or run a transition, since it only decides whether the case applies: do it in the transition."
     val pattern = guard.replace("A guard", "A pattern")
     val code    = machine(
       transitions = "case Idle if jammed() => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done }",
@@ -337,7 +338,7 @@ class StateMachinesSpec extends CompileSuite {
   test("a transition can't write the state") {
     assertFails(
       machine(transitions = "case Idle => { case Start => set(Done); Playing(0) }\n    case Playing(at) => { case Stop => Done }"),
-      "No given instance of type purelogic.StateWriter[snippet.Player.State]"
+      "Not found: set"
     )
   }
 

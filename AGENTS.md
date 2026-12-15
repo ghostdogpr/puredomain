@@ -17,6 +17,7 @@ The library is built on Scala 3.9 (`scala3Version`) with capture checking. User 
 User code should be short and read like the business's rules:
 
 - Business rules, invariants included, live in the domain definition, not in tests. A feature has one short entry point, such as `Shop.check()`, and a variant that returns its result instead of printing or failing. Return plain values, such as the Mermaid text of a diagram, and let user code decide what to do with them, rather than adding helpers that write files or special-case platforms. Add a module or a concept only when it clearly pays for itself.
+- User code changes a state or a view value through named methods on it, such as `update(_.withdraw(amount))`, and only those methods call `copy` or rebuild it with its constructor.
 - Before implementing a change to the API that users write, show the user example usage and wait for an explicit yes: 1 to 3 short snippets of user code (the definition, the call site, and what the user sees back, such as an error or a report), smallest version first. The approved snippets are the target of the implementation.
 - A review finding that adds scope, such as a new option, helper, module or concept, is not a bug: propose it to the lead instead of adding it.
 

@@ -2,7 +2,7 @@ package crucible.internal
 
 import scala.quoted.*
 
-import purelogic.{Abort, Reader, StateReader}
+import purelogic.{Abort, Reader, StateReader, Writer}
 
 import crucible.*
 import crucible.internal.TransitionTrees.transitions
@@ -15,18 +15,24 @@ import crucible.internal.TransitionTrees.transitions
 private[crucible] object MachineCodegen {
 
   // Each outer case becomes a local method that calls the next one, so that each of the user's trees is used once.
-  def decide[S: Type, C: Type, E: Type, Ctx: Type, Id: Type](
-    cases: Expr[(StateReader[S], Abort[E], Reader[Call[Ctx, Id]]) ?=> PartialFunction[S, PartialFunction[C, S]]],
+  def decide[S: Type, C: Type, E: Type, Ev: Type, Ctx: Type, Id: Type](
+    cases: Expr[(StateReader[S], Abort[E], Reader[Call[Ctx, Id]], Writer[Ev]) ?=> PartialFunction[S, PartialFunction[C, S]]],
     finals: List[Type[?]],
     state: Expr[S],
     reader: Expr[StateReader[S]],
     command: Expr[C],
     abort: Expr[Abort[E]],
-    call: Expr[Reader[Call[Ctx, Id]]]
+    call: Expr[Reader[Call[Ctx, Id]]],
+    writer: Expr[Writer[Ev]]
   )(using Quotes): Expr[Option[S]] = {
     import quotes.reflect.*
     val (capabilities, vals, outers) = transitions(cases.asTerm)
-    val provided                     = Map(capabilities.reader -> reader.asTerm, capabilities.abort -> abort.asTerm, capabilities.call -> call.asTerm)
+    val provided                     = Map(
+      capabilities.reader -> reader.asTerm,
+      capabilities.abort  -> abort.asTerm,
+      capabilities.call   -> call.asTerm,
+      capabilities.writer -> writer.asTerm
+    )
     val owner                        = Symbol.spliceOwner
     val move                         = new TreeMap {
       override def transformTerm(tree: Term)(o: Symbol): Term = tree match {

@@ -6,7 +6,10 @@ import crucible.*
   * The stock of an item. It deliberately accepts quantities that aren't positive, so that its rules break.
   */
 object Stock extends Aggregate[String, Any] {
-  final case class State(stock: Int)
+  final case class State(stock: Int) {
+    def restock(quantity: Int): State = State(stock + quantity)
+    def reserve(quantity: Int): State = State(stock - quantity)
+  }
 
   final case class OutOfStock(stock: Int)
 
@@ -19,11 +22,11 @@ object Stock extends Aggregate[String, Any] {
 
   def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
     case Command.Restock(quantity) =>
-      update(s => State(s.stock + quantity))
+      update(_.restock(quantity))
       state.stock
     case Command.Reserve(quantity) =>
       ensure(state.stock >= quantity, OutOfStock(state.stock))
-      update(s => State(s.stock - quantity))
+      update(_.reserve(quantity))
       state.stock
   }
 

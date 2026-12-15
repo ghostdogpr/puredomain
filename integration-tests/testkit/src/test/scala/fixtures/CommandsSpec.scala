@@ -65,5 +65,17 @@ class CommandsSpec extends munit.FunSuite {
          |                       ^
          |""".stripMargin
     )
+    // A model that lists views names only its aggregates.
+    assertNoDiff(
+      compileErrors("""TestRuntime(Loyalty).send(Account(alice, Command.Deposit(10)))"""),
+      """|error:
+         |Found:    crucible.Request[fixtures.Account.type, fixtures.Account.Closed.type, Int]
+         |Required: crucible.Request[
+         |  object fixtures.Points | object fixtures.Referral | object fixtures.Card,
+         |  Any, Any]
+         |TestRuntime(Loyalty).send(Account(alice, Command.Deposit(10)))
+         |                                ^
+         |""".stripMargin
+    )
   }
 }

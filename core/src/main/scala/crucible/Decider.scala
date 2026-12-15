@@ -3,11 +3,12 @@ package crucible
 import scala.annotation.implicitNotFound
 import scala.language.experimental.safe
 
-import purelogic.{Abort, Reader, StateReader}
+import purelogic.{Abort, Reader, StateReader, Writer}
 
 /**
-  * An [[Aggregate]] or a [[StateMachine]], which a model lists and a runtime runs. It decides the commands of each
-  * instance, identified by an `Id`, and keeps the instance's `State`. Each command comes with a `Context`.
+  * An [[Aggregate]], an [[EventSourced]] aggregate or a [[StateMachine]], which a model lists and a runtime runs. It
+  * decides the commands of each instance, identified by an `Id`, and keeps the instance's `State`. Each command comes
+  * with a `Context`.
   */
 trait Decider extends caps.Pure {
   type Id
@@ -15,10 +16,14 @@ trait Decider extends caps.Pure {
   type Context
 
   /**
-    * What deciding a command can do: read and set the state, reject the command with an `E`, and read the context and
-    * the id.
+    * The events that deciding a command emits, which views fold, usually an enum. One that emits nothing declares none.
     */
-  type Decide[E, A] = (purelogic.State[State], Abort[E], Reader[Call[Context, Id]]) ?=> A
+  type Event
+
+  /**
+    * What deciding a command can do, such as rejecting it with an `E` and reading the state, the context and the id.
+    */
+  type Decide[+E, +A]
 
   /**
     * What answering a query can do: read the state, reject the query with an `E`, and read the context and the id.
@@ -103,9 +108,23 @@ trait Decider extends caps.Pure {
   private[crucible] def decide(command: AnyCommand): Decide[Any, Any]
 
   /**
+    * Decides `body` on the instance whose id is `id` and whose state is `state`, with `context`: its rejection, or the
+    * state it leaves, the events it emits and its reply. Runtimes, inspections and explorations all decide commands with
+    * it, and only a runtime keeps the state.
+    */
+  private[crucible] def run[E, A](state: State, context: Context, id: Id)(
+    body: Decide[E, A]
+  ): Either[E, (after: State, events: Vector[Event], reply: A)]
+
+  /**
+    * Whether a runtime keeps the events of each instance, from which it can rebuild a view.
+    */
+  private[crucible] def keepsHistory: Boolean = false
+
+  /**
     * The machine of a state machine, which an aggregate doesn't have.
     */
-  private[crucible] def machineOf: Option[Machine[State, AnyCommand, ?, ?, ?]] = None
+  private[crucible] def machineOf: Option[Machine[State, AnyCommand, ?, ?, ?, ?]] = None
 
   /**
     * The query that `body` answers on the instance whose id is `id`. Each query is a method that calls `query`, so
@@ -123,14 +142,10 @@ trait Decider extends caps.Pure {
     new crucible.Query[this.type, E, A](this)(id) { def read: aggregate.Read[E, A] = body }
 
   /**
-    * Decides `body` on the instance whose id is `id` and whose state is `state`, with `context`: the state it leaves,
-    * which is `state` when it rejects, and its rejection or its reply. Runtimes, inspections and explorations all decide
-    * commands and answer queries with it, and only a runtime keeps the state.
+    * Answers `body` on the instance whose id is `id` and whose state is `state`, with `context`.
     */
-  final private[crucible] def run[E, A](state: State, context: Context, id: Id)(body: Decide[E, A]): (after: State, result: Either[E, A]) =
-    Abort[E, (State, A)] {
-      purelogic.State[State, A](state)(Reader[Call[Context, Id], A](new Call(context, id))(body))
-    }.fold(rejection => (state, Left(rejection)), (after, reply) => (after, Right(reply)))
+  final private[crucible] def answer[E, A](state: State, context: Context, id: Id)(body: Read[E, A]): Either[E, A] =
+    Abort[E, A](purelogic.State[State, A](state)(Reader[Call[Context, Id], A](new Call(context, id))(body))._2)
 
   /**
     * The state of the instance, as the command, query, transition or rule reads it.
@@ -148,17 +163,30 @@ trait Decider extends caps.Pure {
   final def id(using @implicitNotFound(Decider.outsideCall) call: Reader[Call[Context, Id]]): Id = call.read.id
 
   /**
-    * The operations that reject a command or a query and that write the state, from PureLogic, so that user code needs
-    * no import of its own. The state is read with `state`.
+    * The operations that reject a command or a query, from PureLogic, so that user code needs no import of its own. The
+    * state is read with `state`.
     */
   export purelogic.Abort.{ensure, ensureNot, fail}
-  export purelogic.State.{set, update}
   export purelogic.syntax.orFail
 }
 
 private object Decider {
 
+  /**
+    * Decides `body` on a state that a runtime keeps, as `run` does for an aggregate or a state machine.
+    */
+  def stored[S, Ev, Ctx, Id, E, A](state: S, call: Call[Ctx, Id])(
+    body: (purelogic.State[S], Abort[E], Reader[Call[Ctx, Id]], Writer[Ev]) ?=> A
+  ): Either[E, (after: S, events: Vector[Ev], reply: A)] =
+    Abort[E, (Vector[Ev], (S, A))](Writer[Ev, (S, A)](purelogic.State[S, A](state)(Reader[Call[Ctx, Id], A](call)(body)))) match {
+      case Right((events, (after, reply))) => Right((after, events, reply))
+      case Left(rejection)                 => Left(rejection)
+    }
+
   // The message when `state`, `context` or `id` is read outside a call, which annotations can only take as a constant.
   final val outsideCall =
     "state, id and context can only be read inside a command, a query, a transition or a rule (a method returning Rule, Read or Decide)."
+
+  // The message when `emit` is called outside a command or a transition.
+  final val outsideDecision = "emit can only be called inside a command or a transition."
 }

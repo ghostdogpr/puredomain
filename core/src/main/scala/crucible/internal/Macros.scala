@@ -2,7 +2,7 @@ package crucible.internal
 
 import scala.quoted.*
 
-import purelogic.{Abort, Reader, StateReader}
+import purelogic.{Abort, Reader, StateReader, Writer}
 
 import crucible.*
 
@@ -13,8 +13,8 @@ import crucible.*
   */
 object Macros {
 
-  def states[S: Type, C: Type, E: Type, Ctx: Type, Id: Type](
+  def states[S: Type, C: Type, E: Type, Ev: Type, Ctx: Type, Id: Type](
     initial: Expr[S],
-    cases: Expr[(StateReader[S], Abort[E], Reader[Call[Ctx, Id]]) ?=> PartialFunction[S, PartialFunction[C, S]]]
-  )(using Quotes): Expr[Machine[S, C, E, Ctx, Id]] = new MachineReader.Reader[S, C, E]().states(initial, cases)
+    cases: Expr[(StateReader[S], Abort[E], Reader[Call[Ctx, Id]], Writer[Ev]) ?=> PartialFunction[S, PartialFunction[C, S]]]
+  )(using Quotes): Expr[Machine[S, C, E, Ev, Ctx, Id]] = new MachineReader.Reader[S, C, E]().states(initial, cases)
 }

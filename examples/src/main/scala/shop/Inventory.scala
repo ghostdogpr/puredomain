@@ -5,9 +5,10 @@ import crucible.*
 final case class Sku(value: String)
 
 /**
-  * The stock of one item. Any customer may restock or reserve it, so it reads no context. Quantities are positive.
+  * The stock of one item, derived from its restocks and reservations. Any customer may restock or reserve it, so it
+  * reads no context. Quantities are positive.
   */
-object Inventory extends Aggregate[Sku, Any] {
+object Inventory extends EventSourced[Sku, Any] {
   final case class State(stock: Int) {
     def restock(quantity: Int): State = State(stock + quantity)
     def reserve(quantity: Int): State = State(stock - quantity)
@@ -15,6 +16,11 @@ object Inventory extends Aggregate[Sku, Any] {
 
   final case class OutOfStock(sku: Sku, stock: Int)
   final case class InvalidQuantity(sku: Sku, quantity: Int)
+
+  enum Event {
+    case Restocked(quantity: Int)
+    case Reserved(quantity: Int)
+  }
 
   enum Command[+E, +A] {
     case Restock(quantity: Int) extends Command[InvalidQuantity, Int]
@@ -26,13 +32,18 @@ object Inventory extends Aggregate[Sku, Any] {
   def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
     case Command.Restock(quantity) =>
       mustBePositive(quantity)
-      update(_.restock(quantity))
+      emit(Event.Restocked(quantity))
       state.stock
     case Command.Reserve(quantity) =>
       mustBePositive(quantity)
       ensure(state.stock >= quantity, OutOfStock(id, state.stock))
-      update(_.reserve(quantity))
+      emit(Event.Reserved(quantity))
       state.stock
+  }
+
+  def evolve(state: State, event: Event): State = event match {
+    case Event.Restocked(quantity) => state.restock(quantity)
+    case Event.Reserved(quantity)  => state.reserve(quantity)
   }
 
   override val invariants = List(

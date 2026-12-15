@@ -4,16 +4,26 @@ import scala.annotation.implicitNotFound
 import scala.language.experimental.safe
 
 /**
-  * A domain: the aggregates and state machines `G` that it lists. Their commands and queries come with a context of
-  * type `C`, such as who sends them. A runtime runs the model and only reaches what it lists:
+  * A domain: the aggregates and state machines `G` that it lists, and its views `W`. Their commands and queries come
+  * with a context of type `C`, such as who sends them. A runtime runs the model and only reaches what it lists:
   * {{{
-  * val Shop = Model[Customer](Inventory, Order, Delivery)
+  * val Shop = Model[Customer](Inventory, Order, Delivery)(Sales)
   * }}}
   * Each aggregate names the context it reads in its header, such as `Aggregate[OrderId, Customer]`. A model only lists
   * the aggregates that read its context or a supertype of it, such as `Any` for one that reads none. When the context
-  * is `Unit`, the runtime takes commands and queries without one.
+  * is `Unit`, the runtime takes commands and queries without one. The views follow in a second argument list, which a
+  * model without views leaves out.
   */
-final class Model[C, G <: Model.Member[C]] private (val aggregates: List[Model.Member[C]])
+final class Model[C, G <: Model.Member[C], W <: View[?, ?]] private (
+  val aggregates: List[Model.Member[C]],
+  private[crucible] val views: List[W]
+) {
+
+  /**
+    * The model that also lists `views`. The `Singleton` bound keeps `V`, the union of their types, from being widened.
+    */
+  def apply[V <: View[?, ?] & Singleton](views: V*): Model[C, G, W | V] = new Model(aggregates, this.views ++ views)
+}
 object Model {
 
   /**
@@ -32,8 +42,8 @@ object Model {
       * The model that lists `aggregates`, which must each read `C` or a supertype. The `Singleton` bound keeps `G`, the
       * union of their types, from being widened.
       */
-    def apply[G <: Decider & Singleton](aggregates: G*)(using reads: G <:< Member[C]): Model[C, G & Member[C]] =
-      new Model(reads.liftCo[List](aggregates.toList))
+    def apply[G <: Decider & Singleton](aggregates: G*)(using reads: G <:< Member[C]): Model[C, G & Member[C], Nothing] =
+      new Model(reads.liftCo[List](aggregates.toList), Nil)
   }
 
   /**

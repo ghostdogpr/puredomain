@@ -2,7 +2,7 @@ package crucible.internal
 
 import scala.quoted.*
 
-import purelogic.{Abort, StateReader}
+import purelogic.{Abort, StateReader, Writer}
 
 import crucible.*
 import crucible.internal.TransitionTrees.{peel, transitions}
@@ -302,7 +302,7 @@ private[crucible] object MachineReader {
     }
 
     private def decidesOnly(part: String, at: Position): Unit = report.error(
-      s"$part can't reject the command or run a transition, since it only decides whether the case applies: reject it in the transition.",
+      s"$part can't reject the command, emit an event or run a transition, since it only decides whether the case applies: do it in the transition.",
       at
     )
 
@@ -322,10 +322,10 @@ private[crucible] object MachineReader {
       }
     }
 
-    def states[Ctx: Type, Id: Type](
+    def states[Ev: Type, Ctx: Type, Id: Type](
       initial: Expr[S],
-      cases: Expr[(StateReader[S], Abort[E], purelogic.Reader[Call[Ctx, Id]]) ?=> PartialFunction[S, PartialFunction[C, S]]]
-    ): Expr[Machine[S, C, E, Ctx, Id]] = {
+      cases: Expr[(StateReader[S], Abort[E], purelogic.Reader[Call[Ctx, Id]], Writer[Ev]) ?=> PartialFunction[S, PartialFunction[C, S]]]
+    ): Expr[Machine[S, C, E, Ev, Ctx, Id]] = {
       val (capabilities, vals, outers) = transitions(cases.asTerm)
       // Vals and guards run before a transition is chosen, so vals can only share transitions and guards can't reject.
       val shared                       = vals.foldLeft(Map.empty[Symbol, List[CaseDef]]) { (shared, v) =>
@@ -353,10 +353,11 @@ private[crucible] object MachineReader {
       val read                         = outers.map(oc => (oc, casesOf(shared)(oc.rhs).fold(notCases, identity)))
       val inners                       = read.flatMap(_._2).distinctBy(_.pos)
       (outers ++ inners).flatMap(_.guard).foreach { g =>
-        if (rejections(g).nonEmpty || trees(g).exists(t => shared.contains(t.symbol))) decidesOnly("A guard", g.pos)
+        if (rejections(g).nonEmpty || trees(g).exists(t => shared.contains(t.symbol) || t.symbol == capabilities.writer))
+          decidesOnly("A guard", g.pos)
       }
       // Patterns also run before a transition is chosen, so they can't use the Abort or a shared transition.
-      val running                      = shared.keySet + capabilities.abort
+      val running                      = shared.keySet + capabilities.abort + capabilities.writer
       (outers ++ inners).flatMap(cd => trees(cd.pattern)).collect { case u: Unapply => u }.foreach { u =>
         if ((u.fun :: u.implicits).flatMap(trees).exists(t => running.contains(t.symbol))) decidesOnly("A pattern", u.pos)
       }
@@ -393,12 +394,12 @@ private[crucible] object MachineReader {
       reportProblems(analysis)
       val finals                       = states.filter(c => analysis.finals.contains(c.name)).map(_.tpe.asType)
       '{
-        new Machine[S, C, E, Ctx, Id](
+        new Machine[S, C, E, Ev, Ctx, Id](
           ${ Expr(analysis.graph) },
           $initial,
-          (r: StateReader[S], k: C, a: Abort[E], call: purelogic.Reader[Call[Ctx, Id]]) => {
+          (r: StateReader[S], k: C, a: Abort[E], call: purelogic.Reader[Call[Ctx, Id]], w: Writer[Ev]) => {
             val s = r.get
-            ${ MachineCodegen.decide[S, C, E, Ctx, Id](cases, finals, 's, 'r, 'k, 'a, 'call) }
+            ${ MachineCodegen.decide[S, C, E, Ev, Ctx, Id](cases, finals, 's, 'r, 'k, 'a, 'call, 'w) }
           },
           (s: S) => ${ name('s, states) },
           (c: C) => ${ name('c, commands) }

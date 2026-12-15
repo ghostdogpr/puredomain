@@ -9,8 +9,6 @@ final case class Reviewer(name: String)
   * the one who submits it is the reviewer.
   */
 object Review extends StateMachine[Int, Reviewer] {
-  type Error = Nothing
-
   enum State {
     case Draft
     case `In review`(by: String)

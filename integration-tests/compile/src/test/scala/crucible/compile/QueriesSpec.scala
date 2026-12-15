@@ -10,7 +10,7 @@ class QueriesSpec extends CompileSuite {
 
   test("a query can't update the state") {
     assertFails(
-      aggregate(members = query("update(_.copy(value = 1)); 1")),
+      aggregate(members = query("update(_.add(1)); 1")),
       "No given instance of type purelogic.State[S] was found for parameter s of method update"
     )
   }
@@ -20,7 +20,7 @@ class QueriesSpec extends CompileSuite {
     assertCompiles(position("state match { case Playing(at) => at; case _ => 0 }"))
     assertFails(
       position("set(Idle); 0"),
-      "No given instance of type purelogic.StateWriter[snippet.Player.State] was found for parameter s of method set"
+      "Not found: set"
     )
   }
 

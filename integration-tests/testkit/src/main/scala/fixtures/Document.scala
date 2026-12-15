@@ -8,7 +8,10 @@ final case class Editor(name: String, admin: Boolean)
   * A document that records who edits it, and that only an admin can lock.
   */
 object Document extends Aggregate[String, Editor] {
-  case class State(editors: List[String], locked: Boolean)
+  case class State(editors: List[String], locked: Boolean) {
+    def edit(by: String): State = copy(editors = editors :+ by)
+    def lock: State             = copy(locked = true)
+  }
 
   case object Locked
   case class NotAdmin(name: String)
@@ -23,11 +26,11 @@ object Document extends Aggregate[String, Editor] {
   def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
     case Command.Edit =>
       ensureNot(state.locked, Locked)
-      update(s => s.copy(editors = s.editors :+ context.name))
+      update(_.edit(context.name))
       state.editors
     case Command.Lock =>
       ensure(context.admin, NotAdmin(context.name))
-      update(_.copy(locked = true))
+      update(_.lock)
   }
 
   def hasEdited(document: Id): Query[Nothing, Boolean] = query(document) {

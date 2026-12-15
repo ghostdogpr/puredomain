@@ -9,7 +9,7 @@ import crucible.testkit.internal.Explorer
   */
 final case class Exploration(summary: String, failure: Option[String])
 
-extension [C, G <: Model.Member[C]](model: Model[C, G]) {
+extension [C, G <: Model.Member[C]](model: Model[C, G, ?]) {
 
   /**
     * Explores each aggregate and state machine of the model, as `explore` does on one, up to `upTo` commands.

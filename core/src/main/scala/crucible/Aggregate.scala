@@ -1,6 +1,9 @@
 package crucible
 
+import scala.annotation.implicitNotFound
 import scala.language.experimental.safe
+
+import purelogic.{Abort, Reader, Writer}
 
 /**
   * A part of a model that decides the commands of each instance and keeps its state. It is an object whose header
@@ -10,7 +13,9 @@ import scala.language.experimental.safe
   * import crucible.*
   *
   * object Account extends Aggregate[AccountId, Any] {
-  *   case class State(balance: Int)
+  *   case class State(balance: Int) {
+  *     def withdraw(amount: Int): State = State(balance - amount)
+  *   }
   *   case class Insufficient(account: AccountId, balance: Int)
   *   enum Command[+E, +A] {
   *     case Withdraw(amount: Int) extends Command[Insufficient, Int]
@@ -19,7 +24,7 @@ import scala.language.experimental.safe
   *   def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
   *     case Command.Withdraw(amount) =>
   *       ensure(state.balance >= amount, Insufficient(id, state.balance))
-  *       update(s => State(s.balance - amount))
+  *       update(_.withdraw(amount))
   *       state.balance
   *   }
   *   def balance(account: Id): Query[Nothing, Int] = query(account) {
@@ -33,8 +38,36 @@ import scala.language.experimental.safe
   * Each command and query comes with the model's context, such as who sends it, and the aggregate reads it with
   * `context`. A model only lists the aggregate if the model's context is of type `C`, so an aggregate that reads no
   * context declares `Any`.
+  *
+  * A command can emit events of its `Event` type with `emit`, which the views of the model fold once the command is
+  * accepted. A rejected command emits nothing.
   */
-trait Aggregate[I, C] extends Decider {
+trait Aggregate[I, C] extends Commands[I, C] {
+
+  /**
+    * What deciding a command can do: read and set the state, emit events, reject the command with an `E`, and read the
+    * context and the id.
+    */
+  type Decide[+E, +A] = (purelogic.State[State], Abort[E], Reader[Call[Context, Id]], Writer[Event]) ?-> A
+
+  final private[crucible] def run[E, A](state: State, context: Context, id: Id)(body: Decide[E, A]) =
+    Decider.stored(state, new Call(context, id))(body)
+
+  /**
+    * Emits `event`, one of this aggregate's own events.
+    */
+  final protected def emit(event: Event)(using @implicitNotFound(Decider.outsideDecision) events: Writer[Event]): Unit = events.write(event)
+
+  /**
+    * The operations that write the state, from PureLogic, so that user code needs no import of its own.
+    */
+  export purelogic.State.{set, update}
+}
+
+/**
+  * What an [[Aggregate]] and an [[EventSourced]] aggregate share: their commands and how a caller sends them.
+  */
+private[crucible] trait Commands[I, C] extends Decider {
   final type Id      = I
   final type Context = C
 

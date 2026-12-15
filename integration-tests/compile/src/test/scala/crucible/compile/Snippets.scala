@@ -44,13 +44,14 @@ object Snippets {
   }
 
   /**
-    * A counter aggregate, listed in a model, whose `Add` command runs `decide`.
+    * A counter aggregate, listed in a model, whose `Add` command runs `decide`. Its parent is `Aggregate` or `EventSourced`.
     */
   def aggregate(
-    decide: String = "set(State(state.value + amount)); state.value",
+    decide: String = "set(state.add(amount)); state.value",
     members: String = "",
     context: String = "Any",
-    model: String = "Unit"
+    model: String = "Unit",
+    parent: String = "Aggregate"
   ): String =
     s"""package snippet
        |
@@ -59,9 +60,11 @@ object Snippets {
        |sealed trait Person
        |case class Customer(id: String) extends Person
        |
-       |object Counter extends Aggregate[String, $context] {
+       |object Counter extends $parent[String, $context] {
        |  $members
-       |  case class State(value: Int)
+       |  case class State(value: Int) {
+       |    def add(amount: Int): State = State(value + amount)
+       |  }
        |  case class Closed()
        |
        |  enum Command[+E, +A] {
