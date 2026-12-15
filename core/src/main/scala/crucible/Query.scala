@@ -7,7 +7,7 @@ import scala.language.experimental.safe
   * replies an `A`. Only `G` builds one, in a method named after the read, where its type is `Query[E, A]`:
   * {{{
   * def balance(account: Id): Query[Nothing, Int] = query(account) {
-  *   get.balance
+  *   state.balance
   * }
   * }}}
   */

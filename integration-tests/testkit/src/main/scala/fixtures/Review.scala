@@ -1,6 +1,6 @@
 package fixtures
 
-import crucible.StateMachine
+import crucible.*
 
 final case class Reviewer(name: String)
 

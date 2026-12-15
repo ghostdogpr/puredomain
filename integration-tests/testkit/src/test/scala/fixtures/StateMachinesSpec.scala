@@ -1,6 +1,6 @@
 package fixtures
 
-import crucible.testkit.TestRuntime
+import crucible.testkit.*
 
 class StateMachinesSpec extends munit.FunSuite {
   import Order.Command.*

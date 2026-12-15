@@ -147,7 +147,7 @@ private[crucible] object MachineReader {
       case _          => None
     }
 
-    // An expression inlined from a library method, such as purelogic's get, is reported at the user's call.
+    // An expression inlined from an inline method is reported at the user's call.
     private def leaves(t: Term, call: Option[Position] = None): List[Leaf] = t match {
       case _ if t.tpe <:< TypeRepr.of[Nothing] => Nil
       case Inlined(None, _, body)              => leaves(body)
@@ -324,7 +324,7 @@ private[crucible] object MachineReader {
 
     def states[Ctx: Type, Id: Type](
       initial: Expr[S],
-      cases: Expr[(StateReader[S], Abort[E], Call[Ctx, Id]) ?=> PartialFunction[S, PartialFunction[C, S]]]
+      cases: Expr[(StateReader[S], Abort[E], purelogic.Reader[Call[Ctx, Id]]) ?=> PartialFunction[S, PartialFunction[C, S]]]
     ): Expr[Machine[S, C, E, Ctx, Id]] = {
       val (capabilities, vals, outers) = transitions(cases.asTerm)
       // Vals and guards run before a transition is chosen, so vals can only share transitions and guards can't reject.
@@ -396,7 +396,7 @@ private[crucible] object MachineReader {
         new Machine[S, C, E, Ctx, Id](
           ${ Expr(analysis.graph) },
           $initial,
-          (r: StateReader[S], k: C, a: Abort[E], call: Call[Ctx, Id]) => {
+          (r: StateReader[S], k: C, a: Abort[E], call: purelogic.Reader[Call[Ctx, Id]]) => {
             val s = r.get
             ${ MachineCodegen.decide[S, C, E, Ctx, Id](cases, finals, 's, 'r, 'k, 'a, 'call) }
           },

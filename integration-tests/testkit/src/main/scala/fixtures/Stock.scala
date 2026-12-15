@@ -1,8 +1,6 @@
 package fixtures
 
-import purelogic.*
-
-import crucible.Aggregate
+import crucible.*
 
 /**
   * The stock of an item. It deliberately accepts quantities that aren't positive, so that its rules break.
@@ -20,10 +18,13 @@ object Stock extends Aggregate[String, Any] {
   def initial: State = State(0)
 
   def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
-    case Command.Restock(quantity) => updateAndGet(s => State(s.stock + quantity)).stock
+    case Command.Restock(quantity) =>
+      update(s => State(s.stock + quantity))
+      state.stock
     case Command.Reserve(quantity) =>
-      ensure(get.stock >= quantity, OutOfStock(get.stock))
-      updateAndGet(s => State(s.stock - quantity)).stock
+      ensure(state.stock >= quantity, OutOfStock(state.stock))
+      update(s => State(s.stock - quantity))
+      state.stock
   }
 
   override val invariants = List(

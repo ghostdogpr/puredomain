@@ -1,8 +1,6 @@
 package fixtures
 
-import purelogic.*
-
-import crucible.{Aggregate, Model}
+import crucible.*
 
 final case class Editor(name: String, admin: Boolean)
 
@@ -24,15 +22,16 @@ object Document extends Aggregate[String, Editor] {
 
   def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
     case Command.Edit =>
-      ensureNot(get.locked, Locked)
-      updateAndGet(s => s.copy(editors = s.editors :+ context.name)).editors
+      ensureNot(state.locked, Locked)
+      update(s => s.copy(editors = s.editors :+ context.name))
+      state.editors
     case Command.Lock =>
       ensure(context.admin, NotAdmin(context.name))
       update(_.copy(locked = true))
   }
 
   def hasEdited(document: Id): Query[Nothing, Boolean] = query(document) {
-    get.editors.contains(context.name)
+    state.editors.contains(context.name)
   }
 }
 

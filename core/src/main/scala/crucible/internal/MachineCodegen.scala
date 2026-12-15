@@ -2,7 +2,7 @@ package crucible.internal
 
 import scala.quoted.*
 
-import purelogic.{Abort, StateReader}
+import purelogic.{Abort, Reader, StateReader}
 
 import crucible.*
 import crucible.internal.TransitionTrees.transitions
@@ -16,13 +16,13 @@ private[crucible] object MachineCodegen {
 
   // Each outer case becomes a local method that calls the next one, so that each of the user's trees is used once.
   def decide[S: Type, C: Type, E: Type, Ctx: Type, Id: Type](
-    cases: Expr[(StateReader[S], Abort[E], Call[Ctx, Id]) ?=> PartialFunction[S, PartialFunction[C, S]]],
+    cases: Expr[(StateReader[S], Abort[E], Reader[Call[Ctx, Id]]) ?=> PartialFunction[S, PartialFunction[C, S]]],
     finals: List[Type[?]],
     state: Expr[S],
     reader: Expr[StateReader[S]],
     command: Expr[C],
     abort: Expr[Abort[E]],
-    call: Expr[Call[Ctx, Id]]
+    call: Expr[Reader[Call[Ctx, Id]]]
   )(using Quotes): Expr[Option[S]] = {
     import quotes.reflect.*
     val (capabilities, vals, outers) = transitions(cases.asTerm)

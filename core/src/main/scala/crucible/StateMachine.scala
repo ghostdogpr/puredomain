@@ -2,8 +2,6 @@ package crucible
 
 import scala.language.experimental.safe
 
-import purelogic.{Abort, StateReader}
-
 import crucible.internal.Macros
 
 /**
@@ -11,7 +9,7 @@ import crucible.internal.Macros
   * reads, `C`, as an [[Aggregate]]'s does. Its states are the cases of `State`, and its commands are the cases of
   * `Command`. `machine` declares the transitions as a case for each state, whose body is a case for each command:
   * {{{
-  * import purelogic.*
+  * import crucible.*
   *
   * object Delivery extends StateMachine[OrderId, Any] {
   *   enum State {
@@ -110,16 +108,13 @@ trait StateMachine[I, C] extends Decider {
 
   final override private[crucible] def machineOf: Option[Machine[State, Command, ?, ?, ?]] = Some(machine)
 
-  final private[crucible] def decide(command: Command): Decide[NotAllowed | Error, Unit] = {
-    val state = summon[purelogic.State[State]]
-    val abort = summon[Abort[NotAllowed | Error]]
-    state.set(machine.decide(state, command, abort, summon[Call[Context, Id]]).getOrElse(abort.fail(NotAllowed(state.get, command))))
-  }
+  final private[crucible] def decide(command: Command): Decide[NotAllowed | Error, Unit] =
+    set(machine.decide(summon, command, summon, summon).getOrElse(fail(NotAllowed(state, command))))
 
   /**
     * The state machine that starts in `initial` and whose transitions are `cases`, as described above.
     */
   inline def states(inline initial: State)(
-    inline cases: (StateReader[State], Abort[Error], Call[Context, Id]) ?=> PartialFunction[State, PartialFunction[Command, State]]
+    inline cases: Read[Error, PartialFunction[State, PartialFunction[Command, State]]]
   ): Machine[State, Command, Error, Context, Id] = ${ Macros.states[State, Command, Error, Context, Id]('initial, 'cases) }
 }

@@ -1,8 +1,6 @@
 package fixtures
 
-import purelogic.*
-
-import crucible.{Model, StateMachine}
+import crucible.*
 
 final case class Agent(name: String)
 
@@ -50,7 +48,7 @@ object Ticket extends StateMachine[Int, Agent] {
   }
 
   // An enum case has the enum's type, so a rule that rejects with one case names the case's type.
-  private def mustBeAssignee: Rule[NotAssignee] = get match {
+  private def mustBeAssignee: Rule[NotAssignee] = state match {
     case Assigned(agent) => ensure[NotAssignee](agent == context.name, NotAssignee(id, context.name))
     case _               => ()
   }

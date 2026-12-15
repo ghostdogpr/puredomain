@@ -2,7 +2,7 @@ package fixtures
 
 import Account.{Command, Insufficient}
 
-import crucible.testkit.TestRuntime
+import crucible.testkit.*
 
 class CommandsSpec extends munit.FunSuite {
   private val alice = AccountId("alice")

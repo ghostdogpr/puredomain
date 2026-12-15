@@ -47,15 +47,14 @@ object Snippets {
     * A counter aggregate, listed in a model, whose `Add` command runs `decide`.
     */
   def aggregate(
-    decide: String = "val value = get.value + amount; set(State(value)); value",
+    decide: String = "set(State(state.value + amount)); state.value",
     members: String = "",
     context: String = "Any",
     model: String = "Unit"
   ): String =
     s"""package snippet
        |
-       |import crucible.{Aggregate, Model}
-       |import purelogic.*
+       |import crucible.*
        |
        |sealed trait Person
        |case class Customer(id: String) extends Person
@@ -96,8 +95,7 @@ object Snippets {
   ): String =
     s"""package snippet
        |
-       |import crucible.{Model, StateMachine}
-       |import purelogic.*
+       |import crucible.*
        |
        |object Player extends StateMachine[String, Any] {
        |  enum State {

@@ -165,17 +165,17 @@ class StateMachinesSpec extends CompileSuite {
     val pattern = guard.replace("A guard", "A pattern")
     val code    = machine(
       transitions = "case Idle if jammed() => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done }",
-      members = "private type Jam = Abort[Error]\n  private def jammed()(using Jam): Boolean = fail(Jammed)"
+      members = "private type Jam = purelogic.Abort[Error]\n  private def jammed()(using Jam): Boolean = fail(Jammed)"
     )
     assertErrors(code, Error(lineOf(code, "case Idle if"), guard))
     val byName  = machine(
       transitions = "case Idle if jammed => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done }",
-      members = "private def jammed(using abort: => Abort[Error]): Boolean = abort.fail(Jammed)"
+      members = "private def jammed(using abort: => purelogic.Abort[Error]): Boolean = abort.fail(Jammed)"
     )
     assertErrors(byName, Error(lineOf(byName, "case Idle if"), guard))
     val generic = machine(
       transitions = "case Idle if bad => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done }",
-      members = "private def bad(using abort: Abort[Bad[String]]): Boolean = abort.fail(Bad(\"jammed\"))"
+      members = "private def bad(using abort: purelogic.Abort[Bad[String]]): Boolean = abort.fail(Bad(\"jammed\"))"
     ).replace("enum Error {\n    case Jammed\n  }", "final case class Bad[A](a: A)\n  type Error = Bad[Int] | Bad[String]")
       .replace("import Command.*, Error.*, State.*", "import Command.*, State.*")
     assertErrors(generic, Error(lineOf(generic, "case Idle if"), guard))
@@ -184,16 +184,16 @@ class StateMachinesSpec extends CompileSuite {
         "final case class Bad[A](a: A)\n  type Error = Bad[Int] | Bad[String]",
         "sealed trait Err[A]\n  final case class Bad[A](a: A) extends Err[A]\n  type Error = Err[String]"
       )
-      .replace("Abort[Bad[String]]", "Abort[Err[String]]")
+      .replace("purelogic.Abort[Bad[String]]", "purelogic.Abort[Err[String]]")
     assertErrors(group, Error(lineOf(group, "case Idle if"), guard))
     assertCompiles(
       machine(transitions =
-        "case Idle if Abort[String, Boolean] { if (id.isEmpty) fail(\"no id\") else true }.isRight => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done }"
+        "case Idle if purelogic.Abort[String, Boolean] { if (id.isEmpty) fail(\"no id\") else true }.isRight => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done }"
       )
     )
     val field   = machine(
       transitions = "case Idle => { case Start => Playing(0) }\n    case Playing(Jams()) => { case Stop => Done }",
-      members = "private object Jams { def unapply(at: Int)(using abort: Abort[Error]): Boolean = abort.fail(Jammed) }"
+      members = "private object Jams { def unapply(at: Int)(using abort: purelogic.Abort[Error]): Boolean = abort.fail(Jammed) }"
     )
     assertErrors(field, Error(lineOf(field, "case Playing(Jams())"), pattern))
     val implied = machine(
@@ -248,7 +248,7 @@ class StateMachinesSpec extends CompileSuite {
     )
     assertCompiles(
       machine(
-        transitions = "case Idle if extractEither(ready()) => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done }",
+        transitions = "case Idle if ready().orFail => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done }",
         members = "private def ready(): Either[Nothing, Boolean] = Right(true)"
       )
     )
@@ -316,17 +316,17 @@ class StateMachinesSpec extends CompileSuite {
   }
 
   test("a transition whose target state can't be told from its type is reported at that expression, unless it is ascribed cases") {
-    def restart(result: String) = machine(
+    // restart is inline, so the error is reported at its call rather than inside it.
+    val code    = machine(
       transitions = "case Idle => { case Start => restart() }\n    case Playing(at) => { case Stop => Done }",
-      members = s"private def restart(): $result = Playing(0)"
+      members = "private def start(): State = Playing(0)\n  private inline def restart(): State = start()"
     )
-    val message                 =
+    val message =
       "Can't tell which state this is from its type, State: build a case of State here or ascribe it a case or a union of cases. To stay in the state, bind it in the outer case, as in case s @ Placed(_), and return s."
-    val code                    = restart("State")
     assertErrors(code, Error(lineOf(code, "restart() }"), message))
-    val stay                    = machine(transitions = "case Idle => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done; case Pause => get }")
-    assertErrors(stay, Error(lineOf(stay, "case Pause => get"), message))
-    val lost                    = machine(
+    val stay    = machine(transitions = "case Idle => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done; case Pause => state }")
+    assertErrors(stay, Error(lineOf(stay, "case Pause => state"), message))
+    val lost    = machine(
       transitions = "case Idle => { case Start => restart() }\n    case Playing(at) => { case Stop => finish }",
       moreStates = "case Lost",
       members = "private def restart(): Playing | Done.type = Playing(0)\n  private def finish: Done.type = Done"
@@ -442,8 +442,7 @@ class StateMachinesSpec extends CompileSuite {
   private def ticket(open: String): String =
     s"""package snippet
        |
-       |import crucible.{Model, StateMachine}
-       |import purelogic.*
+       |import crucible.*
        |
        |final case class Agent(name: String)
        |

@@ -1,8 +1,6 @@
 package fixtures
 
-import purelogic.*
-
-import crucible.{Aggregate, Model}
+import crucible.*
 
 final case class Guest(name: String)
 

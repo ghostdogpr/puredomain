@@ -1,8 +1,6 @@
 package fixtures
 
-import purelogic.*
-
-import crucible.{Model, StateMachine}
+import crucible.*
 
 /**
   * A gift card that is loaded once and spent until nothing is left. Spending deliberately doesn't check the balance, so

@@ -7,7 +7,7 @@ class IdsSpec extends CompileSuite {
   test("the id can't be read outside commands, queries, transitions and rules") {
     assertFails(
       aggregate("amount", members = "def name: String = id"),
-      "id and context can only be read inside a command, a query, a transition or a rule (a method returning Rule, Read or Decide)."
+      "state, id and context can only be read inside a command, a query, a transition or a rule (a method returning Rule, Read or Decide)."
     )
   }
 

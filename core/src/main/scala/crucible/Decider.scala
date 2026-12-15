@@ -1,8 +1,9 @@
 package crucible
 
+import scala.annotation.implicitNotFound
 import scala.language.experimental.safe
 
-import purelogic.{Abort, StateReader}
+import purelogic.{Abort, Reader, StateReader}
 
 /**
   * An [[Aggregate]] or a [[StateMachine]], which a model lists and a runtime runs. It decides the commands of each
@@ -17,18 +18,18 @@ trait Decider extends caps.Pure {
     * What deciding a command can do: read and set the state, reject the command with an `E`, and read the context and
     * the id.
     */
-  type Decide[E, A] = (purelogic.State[State], Abort[E], Call[Context, Id]) ?=> A
+  type Decide[E, A] = (purelogic.State[State], Abort[E], Reader[Call[Context, Id]]) ?=> A
 
   /**
     * What answering a query can do: read the state, reject the query with an `E`, and read the context and the id.
     */
-  type Read[E, A] = (StateReader[State], Abort[E], Call[Context, Id]) ?=> A
+  type Read[E, A] = (StateReader[State], Abort[E], Reader[Call[Context, Id]]) ?=> A
 
   /**
     * A business rule: a check that reads the state, the context and the id, and rejects with an `E`. Commands, queries,
     * transitions and other rules call it. It is a method, with or without the values it checks:
     * {{{
-    * private def mustBeCustomer: Rule[NotYourOrder] = ensure(get.customer.forall(_ == context), NotYourOrder(id))
+    * private def mustBeCustomer: Rule[NotYourOrder] = ensure(state.customer.forall(_ == context), NotYourOrder(id))
     * }}}
     * A rule can call the rules whose rejections are among its own. Scala gives an enum's case the type of the enum, so
     * a rule that rejects with one case names the case's type, as in `ensure[NoParcels.type](parcels > 0, NoParcels)`.
@@ -111,14 +112,14 @@ trait Decider extends caps.Pure {
     * callers can only ask the queries that the aggregate declares:
     * {{{
     * def canWithdraw(account: Id, amount: Int): Query[Closed, Boolean] = query(account) {
-    *   ensure(get.open, Closed)
-    *   get.balance >= amount
+    *   ensure(state.open, Closed)
+    *   state.balance >= amount
     * }
     * }}}
     * The body runs when a runtime asks the query, so it can't keep a capability such as a state reader. It reads the
     * method's arguments, and the state, context and id that the runtime gives it.
     */
-  final protected def query[E, A](id: Id)(body: (StateReader[State], Abort[E], Call[Context, Id]) ?-> A): Query[E, A] =
+  final protected def query[E, A](id: Id)(body: (StateReader[State], Abort[E], Reader[Call[Context, Id]]) ?-> A): Query[E, A] =
     new crucible.Query[this.type, E, A](this)(id) { def read: aggregate.Read[E, A] = body }
 
   /**
@@ -127,19 +128,37 @@ trait Decider extends caps.Pure {
     * commands and answer queries with it, and only a runtime keeps the state.
     */
   final private[crucible] def run[E, A](state: State, context: Context, id: Id)(body: Decide[E, A]): (after: State, result: Either[E, A]) =
-    Abort[E, (State, A)] { (abort: Abort[E]) ?=>
-      purelogic.State[State, A](state) { (s: purelogic.State[State]) ?=>
-        body(using s, abort, new Call(context, id))
-      }
+    Abort[E, (State, A)] {
+      purelogic.State[State, A](state)(Reader[Call[Context, Id], A](new Call(context, id))(body))
     }.fold(rejection => (state, Left(rejection)), (after, reply) => (after, Right(reply)))
+
+  /**
+    * The state of the instance, as the command, query, transition or rule reads it.
+    */
+  final def state(using @implicitNotFound(Decider.outsideCall) reader: StateReader[State]): State = reader.get
 
   /**
     * The context of the command or query being decided or answered.
     */
-  final def context(using call: Call[Context, Id]): Context = call.context
+  final def context(using @implicitNotFound(Decider.outsideCall) call: Reader[Call[Context, Id]]): Context = call.read.context
 
   /**
     * The id of the instance that decides the command or answers the query.
     */
-  final def id(using call: Call[Context, Id]): Id = call.id
+  final def id(using @implicitNotFound(Decider.outsideCall) call: Reader[Call[Context, Id]]): Id = call.read.id
+
+  /**
+    * The operations that reject a command or a query and that write the state, from PureLogic, so that user code needs
+    * no import of its own. The state is read with `state`.
+    */
+  export purelogic.Abort.{ensure, ensureNot, fail}
+  export purelogic.State.{set, update}
+  export purelogic.syntax.orFail
+}
+
+private object Decider {
+
+  // The message when `state`, `context` or `id` is read outside a call, which annotations can only take as a constant.
+  final val outsideCall =
+    "state, id and context can only be read inside a command, a query, a transition or a rule (a method returning Rule, Read or Decide)."
 }

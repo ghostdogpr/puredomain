@@ -2,7 +2,7 @@ package fixtures
 
 import Stock.Command.{Reserve, Restock}
 
-import crucible.testkit.TestRuntime
+import crucible.testkit.*
 
 class InvariantsSpec extends munit.FunSuite {
 

@@ -1,8 +1,6 @@
 package shop
 
-import purelogic.*
-
-import crucible.StateMachine
+import crucible.*
 
 /**
   * The delivery of a checked-out order. It is packed, shipped and received, or cancelled before it ships, or lost by the
@@ -58,7 +56,7 @@ object Delivery extends StateMachine[OrderId, Customer] {
   )
 
   def hasArrived(order: Id): Query[Nothing, Boolean] = query(order) {
-    get match {
+    state match {
       case Received(_) => true
       case _           => false
     }

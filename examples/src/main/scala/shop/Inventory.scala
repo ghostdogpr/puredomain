@@ -1,8 +1,6 @@
 package shop
 
-import purelogic.*
-
-import crucible.Aggregate
+import crucible.*
 
 final case class Sku(value: String)
 
@@ -28,12 +26,13 @@ object Inventory extends Aggregate[Sku, Any] {
   def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
     case Command.Restock(quantity) =>
       mustBePositive(quantity)
-      updateAndGet(_.restock(quantity)).stock
+      update(_.restock(quantity))
+      state.stock
     case Command.Reserve(quantity) =>
       mustBePositive(quantity)
-      val stock = get.stock
-      ensure(stock >= quantity, OutOfStock(id, stock))
-      updateAndGet(_.reserve(quantity)).stock
+      ensure(state.stock >= quantity, OutOfStock(id, state.stock))
+      update(_.reserve(quantity))
+      state.stock
   }
 
   override val invariants = List(
@@ -42,7 +41,7 @@ object Inventory extends Aggregate[Sku, Any] {
   )
 
   def stock(sku: Id): Query[Nothing, Int] = query(sku) {
-    get.stock
+    state.stock
   }
 
   // Without it, reserving a negative quantity would add stock.

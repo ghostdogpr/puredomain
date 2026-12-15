@@ -14,7 +14,7 @@ class CommandTypesSpec extends CompileSuite {
   test("a command can't reply with a value of the wrong type, which a method with a concrete reply type names") {
     assertFails(aggregate("\"two\""), "Found:    (\"two\" : String)\nRequired: A")
     val method =
-      "case class Receipt(value: Int)\n  private def add(amount: Int): Decide[Closed, Receipt] = { set(State(get.value + amount)); get.value }"
+      "case class Receipt(value: Int)\n  private def add(amount: Int): Decide[Closed, Receipt] = { set(State(state.value + amount)); state.value }"
     assertFails(aggregate("add(amount).value", members = method), "Required: snippet.Counter.Receipt")
   }
 

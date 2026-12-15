@@ -1,6 +1,6 @@
 package shop
 
-import crucible.testkit.{Inspection, TestRuntime}
+import crucible.testkit.*
 
 class ShopStories extends munit.FunSuite {
   private val ann   = Customer("ann")

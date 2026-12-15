@@ -5,7 +5,7 @@ import Snippets.{aggregate, lineOf, machine, query, Error}
 class QueriesSpec extends CompileSuite {
 
   test("a query that reads the state compiles") {
-    assertCompiles(aggregate(members = query("get.value")))
+    assertCompiles(aggregate(members = query("state.value")))
   }
 
   test("a query can't update the state") {
@@ -17,7 +17,7 @@ class QueriesSpec extends CompileSuite {
 
   test("a state machine's query reads its state, and can't update it") {
     def position(answer: String) = machine(members = query(answer, error = "Nothing"))
-    assertCompiles(position("get match { case Playing(at) => at; case _ => 0 }"))
+    assertCompiles(position("state match { case Playing(at) => at; case _ => 0 }"))
     assertFails(
       position("set(Idle); 0"),
       "No given instance of type purelogic.StateWriter[snippet.Player.State] was found for parameter s of method set"
@@ -30,12 +30,12 @@ class QueriesSpec extends CompileSuite {
   }
 
   test("only the aggregate builds its queries, so a caller can't read the state with a body of its own") {
-    val code = aggregate() + "\nobject Reader {\n  val peek = Counter.query(\"a\")(get.value)\n}\n"
+    val code = aggregate() + "\nobject Reader {\n  val peek = Counter.query(\"a\")(Counter.state.value)\n}\n"
     assertFails(code, "method query in trait Decider cannot be accessed as a member of snippet.Counter.type from object Reader.")
   }
 
   test("a query keeps nothing from where it is built, since it is answered later") {
-    val code = aggregate(members = "def peek(at: Id)(using state: StateReader[State]): Query[Nothing, Int] = query(at) { state.get.value }")
+    val code = aggregate(members = "def peek(using r: purelogic.StateReader[State]): Query[Nothing, Int] = query(\"a\")(state(using r).value)")
     assertFails(code, "cannot flow into capture set {}")
   }
 }

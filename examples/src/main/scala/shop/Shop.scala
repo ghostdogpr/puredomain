@@ -1,6 +1,6 @@
 package shop
 
-import crucible.Model
+import crucible.*
 
 final case class Customer(name: String)
 

@@ -7,7 +7,7 @@ import scala.language.experimental.safe
   * names the type of its ids, `I`, and of the contexts it reads, `C`. Its nested `State` and `Command` types fill the
   * type members of the same names:
   * {{{
-  * import purelogic.*
+  * import crucible.*
   *
   * object Account extends Aggregate[AccountId, Any] {
   *   case class State(balance: Int)
@@ -18,13 +18,12 @@ import scala.language.experimental.safe
   *   def initial = State(0)
   *   def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
   *     case Command.Withdraw(amount) =>
-  *       val balance = get.balance
-  *       ensure(balance >= amount, Insufficient(id, balance))
-  *       set(State(balance - amount))
-  *       balance - amount
+  *       ensure(state.balance >= amount, Insufficient(id, state.balance))
+  *       update(s => State(s.balance - amount))
+  *       state.balance
   *   }
   *   def balance(account: Id): Query[Nothing, Int] = query(account) {
-  *     get.balance
+  *     state.balance
   *   }
   * }
   * }}}

@@ -1,8 +1,6 @@
 package fixtures
 
-import purelogic.*
-
-import crucible.{Model, StateMachine}
+import crucible.*
 
 final case class Item(sku: String, price: Int)
 
@@ -47,7 +45,7 @@ object Order extends StateMachine[String, Any] {
 
   val machine = states(Draft(Nil)) {
     case Draft(items)                  => {
-      case AddItem(item) => Draft(items :+ extractEither(priced(item)))
+      case AddItem(item) => Draft(items :+ priced(item).orFail)
       case Place         =>
         ensure(items.nonEmpty, EmptyOrder)
         Placed(items, items.map(_.price).sum)
@@ -68,7 +66,7 @@ object Order extends StateMachine[String, Any] {
   }
 
   def tracking(order: Id): Query[NotShipped.type, String] = query(order) {
-    get match {
+    state match {
       case Shipped(_, tracking)   => tracking
       case Delivered(_, tracking) => tracking
       case _                      => fail(NotShipped)
@@ -78,9 +76,9 @@ object Order extends StateMachine[String, Any] {
   // A rejection held in an Either shows in the graph as the cases of its left type.
   private def priced(item: Item): Either[InvalidPrice, Item] = if (item.price <= 0) Left(InvalidPrice(item.price)) else Right(item)
 
-  // A helper's rejections show in the graph as the cases of the Abort it takes, and its targets as those of its type.
-  private def pay(items: List[Item], amount: Int, paid: Int)(using abort: Abort[WrongAmount]): Paid = {
-    abort.ensure(paid == amount, WrongAmount(amount, paid))
+  // A helper's rejections show in the graph as the cases of the Read it returns, and its targets as the cases of its reply type.
+  private def pay(items: List[Item], amount: Int, paid: Int): Read[WrongAmount, Paid] = {
+    ensure[WrongAmount](paid == amount, WrongAmount(amount, paid))
     Paid(items, amount, 0)
   }
 }

@@ -6,11 +6,11 @@ class RulesSpec extends CompileSuite {
 
   private val rules =
     """case class Full()
-      |  private def notFull: Rule[Full] = ensure(get.value < 100, Full())
+      |  private def notFull: Rule[Full] = ensure(state.value < 100, Full())
       |  private def open: Rule[Closed] = ensure(context.toString.nonEmpty && id.nonEmpty, Closed())""".stripMargin
 
   test("a rule is called from a command and a query") {
-    assertCompiles(aggregate("open; amount", members = s"$rules\n  ${query("open; get.value")}"))
+    assertCompiles(aggregate("open; amount", members = s"$rules\n  ${query("open; state.value")}"))
   }
 
   test("a rule calls the rules whose rejections are among its own") {
@@ -28,7 +28,7 @@ class RulesSpec extends CompileSuite {
   test("a rule that rejects with one case of an error enum names the case's type, since the case is of the enum's type") {
     def jams(ensure: String) = machine(
       transitions = "case Idle => { case Start => jams; Playing(0) }\n    case Playing(at) => { case Stop => Done }",
-      members = s"private def jams: Rule[Jammed.type] = $ensure(get != Done && id.nonEmpty, Jammed)"
+      members = s"private def jams: Rule[Jammed.type] = $ensure(state != Done && id.nonEmpty, Jammed)"
     )
     assertCompiles(jams("ensure[Jammed.type]"))
     assertFails(jams("ensure"), "No given instance of type purelogic.Abort[snippet.Player.Error]")

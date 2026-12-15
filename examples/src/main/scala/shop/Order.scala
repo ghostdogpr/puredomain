@@ -1,8 +1,6 @@
 package shop
 
-import purelogic.*
-
-import crucible.Aggregate
+import crucible.*
 
 final case class OrderId(value: String)
 
@@ -37,7 +35,8 @@ object Order extends Aggregate[OrderId, Customer] {
     case Command.AddItem(sku, quantity) =>
       mustBeOpenToCustomer
       ensure(quantity > 0, InvalidQuantity(sku, quantity))
-      updateAndGet(_.placedBy(context).add(sku, quantity)).quantityOf(sku)
+      update(_.placedBy(context).add(sku, quantity))
+      state.quantityOf(sku)
     case Command.RemoveItem(sku)        =>
       mustBeOpenToCustomer
       update(_.remove(sku))
@@ -53,21 +52,21 @@ object Order extends Aggregate[OrderId, Customer] {
 
   def items(order: Id): Query[NotYourOrder, Map[Sku, Int]] = query(order) {
     mustBeCustomer
-    get.items
+    state.items
   }
 
   private def checkOut(): Decide[NotYourOrder | CheckedOut | EmptyOrder, Receipt] = {
     mustBeOpenToCustomer
-    ensure(get.items.nonEmpty, EmptyOrder(id))
-    val order = updateAndGet(_.checkOut)
-    Receipt(id, context, order.items)
+    ensure(state.items.nonEmpty, EmptyOrder(id))
+    update(_.checkOut)
+    Receipt(id, context, state.items)
   }
 
   private def mustBeCustomer: Rule[NotYourOrder] =
-    ensure(get.customer.forall(_ == context), NotYourOrder(id))
+    ensure(state.customer.forall(_ == context), NotYourOrder(id))
 
   private def mustBeOpenToCustomer: Rule[NotYourOrder | CheckedOut] = {
     mustBeCustomer
-    ensureNot(get.checkedOut, CheckedOut(id))
+    ensureNot(state.checkedOut, CheckedOut(id))
   }
 }
