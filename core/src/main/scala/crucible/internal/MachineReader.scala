@@ -295,6 +295,12 @@ private[crucible] object MachineReader {
       d.problems.foreach(p => report.error(p.message(place), p.at))
     }
 
+    // The name of the case that `value` belongs to: the cases of states and of commands don't extend one another.
+    private def name[T: Type](value: Expr[T], cases: List[Case]): Expr[String] = {
+      val named = cases.map(c => CaseDef(MachineCodegen.pattern(c.tpe.asType), None, Expr(c.name).asTerm))
+      Match(value.asTerm, named :+ CaseDef(Wildcard(), None, '{ "?" }.asTerm)).asExprOf[String]
+    }
+
     private def decidesOnly(part: String, at: Position): Unit = report.error(
       s"$part can't reject the command or run a transition, since it only decides whether the case applies: reject it in the transition.",
       at
@@ -393,7 +399,9 @@ private[crucible] object MachineReader {
           (r: StateReader[S], k: C, a: Abort[E], call: Call[Ctx, Id]) => {
             val s = r.get
             ${ MachineCodegen.decide[S, C, E, Ctx, Id](cases, finals, 's, 'r, 'k, 'a, 'call) }
-          }
+          },
+          (s: S) => ${ name('s, states) },
+          (c: C) => ${ name('c, commands) }
         )
       }
     }

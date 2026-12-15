@@ -32,7 +32,8 @@ final case class Graph(name: String, initial: String, states: List[String], tran
   /**
     * The state machine as a Mermaid state diagram. Each transition is labelled with its command, its conditions in
     * brackets, and its rejections after a cross. When a command has several transitions from a state, the one without
-    * conditions is labelled `[otherwise]`. A transition that only rejects is a note on its state.
+    * conditions is labelled `[otherwise]`. A transition that only rejects is a note on its state. A state whose name
+    * Mermaid can't take as an id, such as one with a space, is declared with another id.
     */
   def mermaid: String = {
     def label(t: Graph.Transition) = {
@@ -41,10 +42,17 @@ final case class Graph(name: String, initial: String, states: List[String], tran
       val when         = if (conditions.isEmpty) "" else conditions.mkString(" [", ", ", "]")
       Graph.escape(t.command + when + (if (t.rejections.isEmpty) "" else t.rejections.mkString(" / ✗ ", ", ", "")))
     }
-    val lines                      = List("stateDiagram-v2", "  direction LR", s"  [*] --> $initial") ++
-      transitions.flatMap(t => t.to.map(to => s"  ${t.from} --> $to : ${label(t)}")) ++
-      transitions.filter(_.to.isEmpty).map(t => s"  note right of ${t.from} : ${label(t)}") ++
-      finals.map(state => s"  $state --> [*]")
+    val ids                        = states.foldLeft(Map.empty[String, String]) { (ids, state) =>
+      def fresh(id: String): String = if (states.contains(id) || ids.values.exists(_ == id)) fresh(id + "_") else id
+      ids.updated(state, if (Graph.plain(state)) state else fresh(s"s${ids.size}"))
+    }
+    def id(state: String)          = ids.getOrElse(state, state)
+    val lines                      = List("stateDiagram-v2", "  direction LR") ++
+      states.filterNot(Graph.plain).map(state => s"""  state "${Graph.escape(state)}" as ${id(state)}""") ++
+      List(s"  [*] --> ${id(initial)}") ++
+      transitions.flatMap(t => t.to.map(to => s"  ${id(t.from)} --> ${id(to)} : ${label(t)}")) ++
+      transitions.filter(_.to.isEmpty).map(t => s"  note right of ${id(t.from)} : ${label(t)}") ++
+      finals.map(state => s"  ${id(state)} --> [*]")
     lines.mkString("\n")
   }
 }
@@ -71,6 +79,12 @@ object Graph {
       case Unreachable(state)   => s"$state can't be reached from the initial state."
       case NeverFinishes(state) => s"$state never finishes: no final state, one that accepts no command, can be reached from it."
     }
+  }
+
+  // Mermaid takes a name of ASCII letters, digits and underscores, not starting with a digit, as an id.
+  private def plain(name: String): Boolean = {
+    def letter(c: Char) = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+    name.headOption.exists(letter) && name.forall(c => letter(c) || (c >= '0' && c <= '9'))
   }
 
   // These characters would end a Mermaid label or start a comment, so they become entity codes.

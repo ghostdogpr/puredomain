@@ -150,4 +150,21 @@ class StateMachinesSpec extends munit.FunSuite {
     val graph = crucible.Graph("Lamp", "Off", List("Off", "On"), List(crucible.Graph.Transition("Off", "Switch", List("On"), Nil, List("a; b: #1"))))
     assert(graph.mermaid.linesIterator.contains("  Off --> On : Switch [a#59; b#58; #35;1]"))
   }
+
+  test("a state whose name Mermaid can't read is declared with an id and drawn with its name") {
+    assertEquals(
+      Review.mermaid,
+      """stateDiagram-v2
+        |  direction LR
+        |  state "In review" as s1
+        |  state "On hold#58; legal" as s2
+        |  [*] --> Draft
+        |  Draft --> s1 : Submit [reviewer.nonEmpty && reviewer.length #60; 20]
+        |  Draft --> s1 : Submit [otherwise]
+        |  s1 --> s2 : Hold
+        |  s1 --> Published : Publish
+        |  s2 --> Published : Publish
+        |  Published --> [*]""".stripMargin
+    )
+  }
 }

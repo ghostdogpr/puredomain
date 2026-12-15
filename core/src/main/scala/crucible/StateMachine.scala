@@ -80,9 +80,16 @@ trait StateMachine[I, C] extends Decider {
     */
   type Command
 
+  final type AnyCommand = Command
+
   def machine: Machine[State, Command, Error, Context, Id]
 
   final def initial: State = machine.initial
+
+  /**
+    * The state machine as a Mermaid state diagram, which GitHub and many documentation tools draw.
+    */
+  final def mermaid: String = machine.graph.mermaid
 
   /**
     * The rejection of a command that the current state doesn't accept.
@@ -94,15 +101,16 @@ trait StateMachine[I, C] extends Decider {
     * with `NotAllowed` or an `Error`, and replies nothing.
     */
   final def apply(id: Id, command: Command): Request[this.type, NotAllowed | Error, Unit] = {
-    val to = id
-    new Request[this.type, NotAllowed | Error, Unit] {
-      val aggregate: StateMachine.this.type                  = StateMachine.this
-      val id: aggregate.Id                                   = to
-      def decide: aggregate.Decide[NotAllowed | Error, Unit] = step(command)
+    val sent = command
+    new Request[this.type, NotAllowed | Error, Unit](this)(id) {
+      def command: aggregate.AnyCommand                      = sent
+      def decide: aggregate.Decide[NotAllowed | Error, Unit] = StateMachine.this.decide(sent)
     }
   }
 
-  private def step(command: Command): Decide[NotAllowed | Error, Unit] = {
+  final override private[crucible] def machineOf: Option[Machine[State, Command, ?, ?, ?]] = Some(machine)
+
+  final private[crucible] def decide(command: Command): Decide[NotAllowed | Error, Unit] = {
     val state = summon[purelogic.State[State]]
     val abort = summon[Abort[NotAllowed | Error]]
     state.set(machine.decide(state, command, abort, summon[Call[Context, Id]]).getOrElse(abort.fail(NotAllowed(state.get, command))))

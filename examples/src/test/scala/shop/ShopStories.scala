@@ -1,6 +1,6 @@
 package shop
 
-import crucible.testkit.TestRuntime
+import crucible.testkit.{Inspection, TestRuntime}
 
 class ShopStories extends munit.FunSuite {
   private val ann   = Customer("ann")
@@ -66,6 +66,17 @@ class ShopStories extends munit.FunSuite {
     assertEquals(shop.send(Order(OrderId("43"), Order.Command.AddItem(mug, 2)), bob), Right(2))
   }
 
+  test("bob sees what reserving the last mug would do before he reserves it, and can't reserve a negative quantity") {
+    val shop = TestRuntime(Shop)
+    shop.send(Inventory(mug, Inventory.Command.Restock(1)), ann)
+    assertEquals(
+      shop.inspect(Inventory(mug, Inventory.Command.Reserve(1)), bob),
+      Inspection(Inventory.State(1), Right(0), Inventory.State(0))
+    )
+    assertEquals(shop.query(Inventory.stock(mug), bob), Right(1))
+    assertEquals(shop.send(Inventory(mug, Inventory.Command.Reserve(-1)), bob), Left(Inventory.InvalidQuantity(mug, -1)))
+  }
+
   test("ann's order is packed, shipped and received, and can't be cancelled once it is shipped") {
     import Delivery.Command.*, Delivery.State.*
     val shop = TestRuntime(Shop)
@@ -80,5 +91,23 @@ class ShopStories extends munit.FunSuite {
 
     assertEquals(shop.send(Delivery(order, Receive), ann), Right(()))
     assertEquals(shop.query(Delivery.hasArrived(order), ann), Right(true))
+  }
+
+  test("a delivery is packed, shipped and received, or cancelled or lost") {
+    assertEquals(
+      Delivery.mermaid,
+      """stateDiagram-v2
+        |  direction LR
+        |  [*] --> Waiting
+        |  Waiting --> Packed : Pack / ✗ NoParcels
+        |  Packed --> Shipped : Ship
+        |  Waiting --> Cancelled : Cancel
+        |  Packed --> Cancelled : Cancel
+        |  Shipped --> Received : Receive
+        |  Shipped --> Lost : ReportLost
+        |  Received --> [*]
+        |  Cancelled --> [*]
+        |  Lost --> [*]""".stripMargin
+    )
   }
 }

@@ -46,6 +46,67 @@ trait Decider extends caps.Pure {
   def initial: State
 
   /**
+    * The type of every command, as steps and runtimes see them.
+    */
+  type AnyCommand
+
+  /**
+    * The invariants, rules about every state, and the step invariants, rules about every accepted command. The test
+    * runtime checks them after each command, and exploration checks them on every state it reaches:
+    * {{{
+    * override val invariants = List(
+    *   invariant("the stock is never negative")(_.stock >= 0),
+    *   stepInvariant("a reservation never adds stock") { case Step(before, Reserve(_), after, _) => after.stock <= before.stock }
+    * )
+    * }}}
+    */
+  def invariants: List[Invariant[State, AnyCommand, Context]] = Nil
+
+  /**
+    * An invariant named `name`, which `holds` for every state that it matches.
+    */
+  final protected def invariant(name: String)(holds: PartialFunction[State, Boolean]): Invariant[State, AnyCommand, Context] =
+    Invariant.OfState(name, holds)
+
+  /**
+    * A step invariant named `name`, which `holds` for every step that it matches.
+    */
+  final protected def stepInvariant(name: String)(
+    holds: PartialFunction[Step[State, AnyCommand, Context], Boolean]
+  ): Invariant[State, AnyCommand, Context] =
+    Invariant.OfStep(name, holds)
+
+  /**
+    * Matches a step in a step invariant, without an import.
+    */
+  final protected val Step = crucible.Step
+
+  /**
+    * The names of the invariants that `state` breaks.
+    */
+  final private[crucible] def broken(state: State): List[String] =
+    invariants.collect { case Invariant.OfState(name, holds) if !holds.applyOrElse(state, _ => true) => name }
+
+  /**
+    * The names of the invariants that the state after `step` breaks, and of the step invariants that `step` breaks.
+    */
+  final private[crucible] def broken(step: Step[State, AnyCommand, Context]): List[String] =
+    invariants.collect {
+      case Invariant.OfState(name, holds) if !holds.applyOrElse(step.after, _ => true) => name
+      case Invariant.OfStep(name, holds) if !holds.applyOrElse(step, _ => true)        => name
+    }
+
+  /**
+    * Decides `command`, as a request for it does.
+    */
+  private[crucible] def decide(command: AnyCommand): Decide[Any, Any]
+
+  /**
+    * The machine of a state machine, which an aggregate doesn't have.
+    */
+  private[crucible] def machineOf: Option[Machine[State, AnyCommand, ?, ?, ?]] = None
+
+  /**
     * The query that `body` answers on the instance whose id is `id`. Each query is a method that calls `query`, so
     * callers can only ask the queries that the aggregate declares:
     * {{{
@@ -57,14 +118,20 @@ trait Decider extends caps.Pure {
     * The body runs when a runtime asks the query, so it can't keep a capability such as a state reader. It reads the
     * method's arguments, and the state, context and id that the runtime gives it.
     */
-  final protected def query[E, A](id: Id)(body: (StateReader[State], Abort[E], Call[Context, Id]) ?-> A): Query[E, A] = {
-    val at = id
-    new crucible.Query[this.type, E, A] {
-      val aggregate: Decider.this.type = Decider.this
-      val id: aggregate.Id             = at
-      def read: aggregate.Read[E, A]   = body
-    }
-  }
+  final protected def query[E, A](id: Id)(body: (StateReader[State], Abort[E], Call[Context, Id]) ?-> A): Query[E, A] =
+    new crucible.Query[this.type, E, A](this)(id) { def read: aggregate.Read[E, A] = body }
+
+  /**
+    * Decides `body` on the instance whose id is `id` and whose state is `state`, with `context`: the state it leaves,
+    * which is `state` when it rejects, and its rejection or its reply. Runtimes, inspections and explorations all decide
+    * commands and answer queries with it, and only a runtime keeps the state.
+    */
+  final private[crucible] def run[E, A](state: State, context: Context, id: Id)(body: Decide[E, A]): (after: State, result: Either[E, A]) =
+    Abort[E, (State, A)] { (abort: Abort[E]) ?=>
+      purelogic.State[State, A](state) { (s: purelogic.State[State]) ?=>
+        body(using s, abort, new Call(context, id))
+      }
+    }.fold(rejection => (state, Left(rejection)), (after, reply) => (after, Right(reply)))
 
   /**
     * The context of the command or query being decided or answered.

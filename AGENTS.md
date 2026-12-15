@@ -9,10 +9,16 @@ crucible is a library for writing a business's rules in Scala as pure, declarati
 The library is built on Scala 3.9 (`scala3Version`) with capture checking. User code may use Scala Next (`scalaNextVersion`) and compiles its main code in safe mode, with the settings that `userSettings` in `build.sbt` applies. Each file of `core` outside `crucible.internal` is compiled in safe mode with `import scala.language.experimental.safe`, so that user code can use it. The macros are in `crucible.internal`, outside safe mode. `core` has no casts and no method marked `@caps.assumeSafe`.
 
 - `core` (`crucible-core`, JVM, JS and Native): what user code writes. The macros are in `crucible.internal`: `MachineReader` reads a state machine's transitions into a `MachineAnalysis`, whose graph and problems are computed without macros, and generates the machine with `MachineCodegen`. `Macros` holds its public entry point.
-- `testkit` (`crucible-testkit`, JVM, JS and Native): `TestRuntime`, which runs a model in memory and synchronously.
+- `testkit` (`crucible-testkit`, JVM, JS and Native): `TestRuntime`, which runs a model in memory and synchronously and checks the invariants after each command, and `check` and `explore`, which explore every state that a model or an aggregate reaches within a bound, with samples that `crucible.testkit.internal.Derivation` derives.
 - `integration-tests/testkit` (`testkitTests`, JVM, JS and Native): a user project. Its main sources are small models in safe mode, one for each feature, and its tests run them on the test runtime. Behaviour is tested here, through what users see, and not with tests of internal classes.
 - `integration-tests/compile` (`compileTests`, JVM): the compile harness. It compiles snippets of user code as a user project compiles its main code, against `core` and `testkit`, and asserts their errors.
 - `examples` (`examples`, JVM, JS and Native): a user project with a full domain, a small shop. Its tests are stories that use the domain through the test runtime. Each behaviour is tested once, in `testkitTests`, so the stories show how the parts work together.
+
+User code should be short and read like the business's rules:
+
+- Business rules, invariants included, live in the domain definition, not in tests. A feature has one short entry point, such as `Shop.check()`, and a variant that returns its result instead of printing or failing. Return plain values, such as the Mermaid text of a diagram, and let user code decide what to do with them, rather than adding helpers that write files or special-case platforms. Add a module or a concept only when it clearly pays for itself.
+- Before implementing a change to the API that users write, show the user example usage and wait for an explicit yes: 1 to 3 short snippets of user code (the definition, the call site, and what the user sees back, such as an error or a report), smallest version first. The approved snippets are the target of the implementation.
+- A review finding that adds scope, such as a new option, helper, module or concept, is not a bug: propose it to the lead instead of adding it.
 
 ## Consistency
 

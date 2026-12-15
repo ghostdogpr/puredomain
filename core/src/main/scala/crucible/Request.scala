@@ -9,17 +9,19 @@ import scala.language.experimental.safe
   * shop.send(Order(order, CheckOut), ann)
   * }}}
   */
-abstract class Request[+G <: Decider, +E, +A] private[crucible] () {
-
+abstract class Request[+G <: Decider, +E, +A] private[crucible] (
   /**
     * The aggregate or state machine that decides the command.
     */
   val aggregate: G
-
+)(
   /**
     * The id of the instance that decides the command.
     */
   val id: aggregate.Id
+) {
+
+  private[crucible] def command: aggregate.AnyCommand
 
   private[crucible] def decide: aggregate.Decide[E, A]
 }

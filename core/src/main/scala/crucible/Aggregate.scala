@@ -50,17 +50,20 @@ trait Aggregate[I, C] extends Decider {
     */
   type Command[+E, +A]
 
+  final type AnyCommand = Command[Any, Any]
+
   def handle[E, A](command: Command[E, A]): Decide[E, A]
 
   /**
     * The request that sends `command` to the instance whose id is `id`, as in `Account(alice, Withdraw(20))`.
     */
   final def apply[E, A](id: Id, command: Command[E, A]): Request[this.type, E, A] = {
-    val to = id
-    new Request[this.type, E, A] {
-      val aggregate: Aggregate.this.type = Aggregate.this
-      val id: aggregate.Id               = to
-      def decide: aggregate.Decide[E, A] = handle(command)
+    val sent = command
+    new Request[this.type, E, A](this)(id) {
+      def command: aggregate.AnyCommand  = sent
+      def decide: aggregate.Decide[E, A] = handle(sent)
     }
   }
+
+  final private[crucible] def decide(command: AnyCommand): Decide[Any, Any] = handle(command)
 }

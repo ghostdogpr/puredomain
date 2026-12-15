@@ -3,9 +3,8 @@ package crucible.testkit
 import scala.annotation.unused
 import scala.collection.mutable
 
-import purelogic.{Abort, State}
-
-import crucible.{Call, Decider, Model, Query, Request}
+import crucible.{Decider, Model, Query, Request, Step}
+import crucible.testkit.internal.Explorer
 
 /**
   * Runs a model in memory, for tests. Each command is decided as it is sent, and each instance's state is kept until the
@@ -25,13 +24,26 @@ final class TestRuntime[C, G <: Model.Member[C]] private () {
 
   /**
     * Sends `request` with `context`. A rejection leaves the state unchanged, and a reply keeps the state that the
-    * command leaves.
+    * command leaves. A command that breaks an invariant or a step invariant of the aggregate throws an `AssertionError`
+    * that names it.
     */
-  def send[E, A](request: Request[G, E, A], context: C): Either[E, A] =
-    run(request.aggregate, request.id, context)(request.decide).map { (next, reply) =>
-      statesOf(request.aggregate)(request.id) = next
-      reply
+  def send[E, A](request: Request[G, E, A], context: C): Either[E, A] = {
+    val before  = state(request.aggregate, request.id)
+    val decided = request.aggregate.run(before, context, request.id)(request.decide)
+    decided.result.foreach { _ =>
+      val broken = request.aggregate.broken(Step(before, request.command, decided.after, context))
+      if (broken.nonEmpty) {
+        val by = Explorer.caller(context).fold("")(c => s" from $c")
+        throw new AssertionError(
+          s"""${Explorer.name(request.aggregate)} ${request.id} broke ${Explorer.rules(broken)} with ${request.command}$by:
+             |  before: $before
+             |  after:  ${decided.after}""".stripMargin
+        )
+      }
+      statesOf(request.aggregate)(request.id) = decided.after
     }
+    decided.result
+  }
 
   /**
     * Sends `request` as above, in a model whose context is `Unit`.
@@ -42,7 +54,7 @@ final class TestRuntime[C, G <: Model.Member[C]] private () {
     * Asks `query` with `context`, returning its rejection or its reply.
     */
   def query[E, A](query: Query[G, E, A], context: C): Either[E, A] =
-    run(query.aggregate, query.id, context)(query.read).map(_._2)
+    query.aggregate.run(state(query.aggregate, query.id), context, query.id)(query.read).result
 
   /**
     * Asks `query` as above, in a model whose context is `Unit`.
@@ -50,18 +62,27 @@ final class TestRuntime[C, G <: Model.Member[C]] private () {
   def query[E, A](query: Query[G, E, A])(using none: Model.NoContext[C]): Either[E, A] = this.query(query, none.context)
 
   /**
+    * Decides `request` with `context` as `send` does, without checking the invariants or keeping the state it leaves:
+    * the state before, the rejection or the reply, and the state after. The runtime is unchanged.
+    */
+  def inspect[S, E, A](request: Request[G { type State = S }, E, A], context: C): Inspection[S, E, A] = {
+    val before  = state(request.aggregate, request.id)
+    val decided = request.aggregate.run(before, context, request.id)(request.decide)
+    Inspection(before, decided.result, decided.after)
+  }
+
+  /**
+    * Inspects `request` as above, in a model whose context is `Unit`.
+    */
+  def inspect[S, E, A](request: Request[G { type State = S }, E, A])(using none: Model.NoContext[C]): Inspection[S, E, A] =
+    inspect(request, none.context)
+
+  /**
     * The current state of the instance of `aggregate` whose id is `id`. It is the aggregate's initial state until the
     * instance accepts a command.
     */
   def state(aggregate: G, id: aggregate.Id): aggregate.State =
     statesOf(aggregate).get(id).fold(aggregate.initial)(_.asInstanceOf[aggregate.State])
-
-  private def run[E, A](aggregate: G, id: aggregate.Id, context: C)(body: aggregate.Decide[E, A]): Either[E, (aggregate.State, A)] =
-    Abort[E, (aggregate.State, A)] { (abort: Abort[E]) ?=>
-      State[aggregate.State, A](state(aggregate, id)) { (state: State[aggregate.State]) ?=>
-        body(using state, abort, new Call(context, id))
-      }
-    }
 
   private def statesOf(aggregate: Decider): mutable.HashMap[Any, Any] =
     states.collectFirst { case (listed, instances) if listed eq aggregate => instances }.getOrElse {

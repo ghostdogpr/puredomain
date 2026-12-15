@@ -47,17 +47,19 @@ private[crucible] object MachineCodegen {
         )
         (tried :: rest, Apply(Ref(m), Nil).asExprOf[Option[S]])
     }
-    def pattern(t: Type[?]): Tree    = t match {
-      case '[f] =>
-        TypeRepr.of[f] match {
-          case singleton: TermRef => Ref.term(singleton)
-          case tpe                => TypedOrTest(Wildcard(), Inferred(tpe))
-        }
-    }
     val decision                     = finals match {
       case Nil => first.asTerm
       case fs  => Match(state.asTerm, List(CaseDef(Alternatives(fs.map(pattern)), None, '{ None }.asTerm), CaseDef(Wildcard(), None, first.asTerm)))
     }
     Block(vals.map(v => move.transformStatement(v)(owner).changeOwner(owner)) ++ tries, decision).asExprOf[Option[S]]
+  }
+
+  // The pattern of a case: its singleton, or a test of its type.
+  def pattern(t: Type[?])(using Quotes): quotes.reflect.Tree = {
+    import quotes.reflect.*
+    TypeRepr.of(using t) match {
+      case singleton: TermRef => Ref.term(singleton)
+      case tpe                => TypedOrTest(Wildcard(), Inferred(tpe))
+    }
   }
 }

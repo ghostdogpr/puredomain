@@ -11,17 +11,17 @@ import scala.language.experimental.safe
   * }
   * }}}
   */
-abstract class Query[+G <: Decider, +E, +A] private[crucible] () {
-
+abstract class Query[+G <: Decider, +E, +A] private[crucible] (
   /**
     * The aggregate or state machine whose instance answers the query.
     */
   val aggregate: G
-
+)(
   /**
     * The id of the instance that answers the query.
     */
   val id: aggregate.Id
+) {
 
   private[crucible] def read: aggregate.Read[E, A]
 }
