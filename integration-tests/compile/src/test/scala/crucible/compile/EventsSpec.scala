@@ -11,11 +11,11 @@ class EventsSpec extends CompileSuite {
       "enum Event { case Added(amount: Int) }\n  def evolve(state: State, event: Event): State = event match { case Event.Added(amount) => state.add(amount) }"
   )
 
-  private def view(fold: String): String =
+  private def view(fold: String, value: String = "Int", initial: String = "0"): String =
     Snippets.aggregate(decide = "emit(Event.Added(amount)); state.value", members = "enum Event { case Added(amount: Int) }") +
       s"""
-         |object Totals extends View[String, Int] {
-         |  def initial = 0
+         |object Totals extends View[String, $value] {
+         |  def initial = $initial
          |
          |  val on = from(Counter) {
          |    case (counter, Counter.Event.Added(amount)) => $fold
@@ -46,34 +46,40 @@ class EventsSpec extends CompileSuite {
     )
   }
 
+  test("a fold can't keep at for later, such as in a view's value") {
+    val code = view("at(counter)(_ => Some(() => at(counter)(_ => None)))", value = "Option[() -> Unit]", initial = "None")
+    assertErrors(
+      code,
+      Error(
+        lineOf(code, "at(counter)"),
+        "Found:    Some[() ->{changes} Unit]\nRequired: Option[() -> Unit]\n\nNote that capability `changes` cannot flow into capture set {}."
+      )
+    )
+  }
+
   test("emit is only called inside a command or a transition") {
     val message      = "emit can only be called inside a command or a transition."
-    // Scala adds the import suggestion because PureLogic has a given that builds a writer.
-    val proposal     =
-      "\n\nThe following import might make progress towards fixing the problem:\n\n  import purelogic.Rollback.WriterInScope.fromWriter\n\n"
     val members      = "enum Event { case Started }\n  private def started: Rule[Nothing] = emit(Event.Started)"
     val aggregate    = Snippets.aggregate(members = members)
-    assertErrors(aggregate, Error(lineOf(aggregate, "def started"), message + proposal))
+    assertErrors(aggregate, Error(lineOf(aggregate, "def started"), message + writerHint))
     val stateMachine = machine(members = members)
-    assertErrors(stateMachine, Error(lineOf(stateMachine, "def started"), message + proposal))
+    assertErrors(stateMachine, Error(lineOf(stateMachine, "def started"), message + writerHint))
     val evolution    = eventSourced("state.value").replace("=> state.add(amount) }", "=> emit(event); state.add(amount) }")
     assertErrors(evolution, Error(lineOf(evolution, "emit(event)"), message))
   }
 
   test("a guard or a pattern can't emit an event") {
-    val guard   =
-      "A guard can't reject the command, emit an event or run a transition, since it only decides whether the case applies: do it in the transition."
     val code    = machine(
       transitions = "case Idle if { emit(Event.Started); true } => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done }",
       members = "enum Event { case Started }"
     )
-    assertErrors(code, Error(lineOf(code, "case Idle if"), guard))
+    assertErrors(code, Error(lineOf(code, "case Idle if"), guardError))
     val pattern = machine(
       transitions = "case Idle => { case Start => Playing(0) }\n    case Playing(Emits()) => { case Stop => Done }",
       members =
         "enum Event { case Started }\n  private object Emits { def unapply(at: Int)(using purelogic.Writer[Event]): Boolean = { emit(Event.Started); true } }"
     )
-    assertErrors(pattern, Error(lineOf(pattern, "case Playing(Emits())"), guard.replace("A guard", "A pattern")))
+    assertErrors(pattern, Error(lineOf(pattern, "case Playing(Emits())"), guardError.replace("A guard", "A pattern")))
   }
 
   private def counterAndDelivery(decide: String = "emit(Event.Added(amount))", pack: String = "emit(Event.Packed(1))"): String =

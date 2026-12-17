@@ -1,0 +1,99 @@
+package crucible.compile
+
+import Snippets.{aggregate, lineOf, Error}
+
+class PoliciesSpec extends CompileSuite {
+
+  private def policy(react: String, caps: String = "Payments", members: String = "", context: String = "Any", model: String = "Unit"): String =
+    aggregate(
+      decide = "emit(Event.Added(amount)); state.value",
+      members = "enum Event { case Added(amount: Int) }",
+      context = context,
+      model = model
+    ) +
+      s"""
+         |trait Payments { def charge(counter: String): Int }
+         |object Payments extends Capability[Payments]
+         |
+         |trait Mail { def write(text: String): Unit }
+         |object Mail extends Capability[Mail]
+         |
+         |object Billing extends Policy[$caps] {
+         |  $members
+         |  val on = from(Counter) {
+         |    case (counter, Counter.Event.Added(amount)) => $react
+         |  }
+         |}
+         |
+         |val Billed = Model[$model](Counter)(Billing)
+         |""".stripMargin
+
+  test("a policy calls the capabilities that its header names, and sends commands whose rejections it matches") {
+    assertCompiles(policy("send(Counter(counter, Counter.Command.Add(Payments.charge(counter))), ())"))
+    assertCompiles(policy("Mail.write(Payments.charge(counter).toString)", caps = "(Payments, Mail)"))
+    assertCompiles(
+      policy(
+        "send(Counter(counter, Counter.Command.Add(1)), ()) match { case Left(_: Counter.Closed) => (); case Right(_) => () }",
+        caps = "Unit"
+      )
+    )
+  }
+
+  test("a policy can't reach anything but its capabilities") {
+    val prints = policy("println(amount)")
+    assertErrors(
+      prints,
+      Error(lineOf(prints, "println"), "Cannot refer to method println in object Predef from safe code since it is tagged @rejectSafe")
+    )
+    val writes = policy("Mail.write(counter)")
+    assertErrors(
+      writes,
+      Error(lineOf(writes, "Mail.write"), "Mail can only be used in the cases of a policy that names it in its header, as in Policy[Mail].")
+    )
+  }
+
+  test("a call of a method that a capability doesn't have fails where it is written") {
+    val typo = policy("Payments.chrage(counter): Unit")
+    assertErrors(
+      typo,
+      Error(
+        lineOf(typo, "Payments.chrage"),
+        "value chrage is not a member of object snippet.Payments.\nAn extension method was tried, but could not be fully constructed:\n\n    crucible.Capability.forward[snippet.Payments](snippet.Payments)"
+      )
+    )
+  }
+
+  test("a policy can't take the cases of one that names other capabilities") {
+    val code = policy("()") + "object Copied extends Policy[Unit] { val on = Billing.on }"
+    assertErrors(
+      code,
+      Error(
+        lineOf(code, "object Copied"),
+        "Found:    (snippet.Billing.on : crucible.Subscriber.Sources[snippet.Billing.Source])\nRequired: crucible.Subscriber.Sources[snippet.Copied.Source]"
+      )
+    )
+  }
+
+  test("a case can't return a command that it doesn't send") {
+    assertFails(
+      policy("Counter(counter, Counter.Command.Add(1))"),
+      "Found:    crucible.Request[snippet.Counter.type, snippet.Counter.Closed, Int]\nRequired: Unit | Either[Any, Any]"
+    )
+  }
+
+  test("a policy sends a command without a context only when its aggregate accepts Unit as one") {
+    val add      = "send(Counter(counter, Counter.Command.Add(1)))"
+    assertCompiles(policy(add))
+    assertCompiles(policy(add, context = "Unit"))
+    val customer = policy(add, context = "Customer", model = "Customer")
+    assertErrors(
+      customer,
+      Error(lineOf(customer, add), "The aggregate or state machine of this command reads a context, so send the command with one.")
+    )
+  }
+
+  test("a command is only sent inside a policy's cases") {
+    val code = policy("()", members = "def once = send(Counter(\"a\", Counter.Command.Add(1)), ())")
+    assertErrors(code, Error(lineOf(code, "def once"), "send can only be called inside a policy."))
+  }
+}

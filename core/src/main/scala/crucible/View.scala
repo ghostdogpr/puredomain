@@ -20,7 +20,7 @@ import purelogic.Writer
   *   val on = from(Inventory) {
   *     case (sku, Inventory.Event.Reserved(quantity)) => at(sku)(_.reserve(quantity))
   *   } orElse from(Order) {
-  *     case (_, Order.Event.Placed(_, items)) =>
+  *     case (_, Order.Event.Paid(items)) =>
   *       items.foreach((sku, quantity) => at(sku)(_.sell(quantity)))
   *   }
   * }
@@ -34,19 +34,15 @@ import purelogic.Writer
   * of the events of different instances, which can change, as when the view is rebuilt. A view that needs such an order
   * keeps its own ordering key, such as a time that its events carry.
   */
-trait View[K, V] extends caps.Pure {
-  final type Key   = K
-  final type Value = V
+trait View[K, V] extends Subscriber {
+  final type Key    = K
+  final type Value  = V
+  final type Source = View.Source[K, V]
 
   /**
     * The value of a key that no event changed.
     */
   def initial: V
-
-  /**
-    * The events that the view folds, from each aggregate, combined with `orElse`.
-    */
-  def on: View.Fold[K, V]
 
   /**
     * The read of the value of `key`, as in `Sales(tea)`.
@@ -58,7 +54,7 @@ trait View[K, V] extends caps.Pure {
     */
   final protected def from(aggregate: Decider)(
     fold: (changes: View.Changes[K, V]) ?-> PartialFunction[(aggregate.Id, aggregate.Event), Unit]^{changes}
-  ): View.Fold[K, V] = new View.Fold(List(new View.From[K, V](aggregate)(fold)))
+  ): Subscriber.Sources[Source] = new Subscriber.Sources[Source](List(new View.Source[K, V](aggregate)(fold)))
 
   /**
     * Changes the value of `key` with `change`.
@@ -74,24 +70,17 @@ object View {
   type Changes[K, V] = Writer[(K, V -> V)]
 
   /**
-    * The events that a view folds. Combine those of several aggregates with `orElse`.
-    */
-  final class Fold[K, V] private[crucible] (private[crucible] val sources: List[From[K, V]]) {
-    infix def orElse(other: Fold[K, V]): Fold[K, V] = new Fold(sources ++ other.sources)
-  }
-
-  /**
     * The events of one aggregate that a view folds.
     */
-  final private[crucible] class From[K, V](val source: Decider)(
-    fold: (changes: Changes[K, V]) ?-> PartialFunction[(source.Id, source.Event), Unit]^{changes}
-  ) {
+  final private[crucible] class Source[K, V](val aggregate: Decider)(
+    fold: (changes: Changes[K, V]) ?-> PartialFunction[(aggregate.Id, aggregate.Event), Unit]^{changes}
+  ) extends Subscriber.Source {
 
     /**
-      * The changes that the event `event` of the instance whose id is `id` makes, or `None` if the fold doesn't match it.
+      * The changes that `event`, with the id of its instance, makes, or `None` if the fold doesn't match it.
       */
-    def changes(id: source.Id, event: source.Event): Option[Vector[(K, V -> V)]] = {
-      val (written, matched) = Writer[(K, V -> V), Option[Unit]](fold.lift((id, event)))
+    def changes(event: (aggregate.Id, aggregate.Event)): Option[Vector[(K, V -> V)]] = {
+      val (written, matched) = Writer[(K, V -> V), Option[Unit]](fold.lift(event))
       matched.map(_ => written)
     }
   }

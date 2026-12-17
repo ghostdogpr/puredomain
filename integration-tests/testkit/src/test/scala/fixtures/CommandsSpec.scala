@@ -37,6 +37,25 @@ class CommandsSpec extends munit.FunSuite {
     assertEquals(TestRuntime(Bank).send(Account(alice, Command.Deposit(1))), Right(1))
   }
 
+  test("a command sent again with the same id returns its first outcome, a rejection included, and isn't decided again") {
+    val runtime = TestRuntime(Bank)
+    assertEquals(runtime.send(Account(alice, Command.Withdraw(5)), (), id = "1"), Left(Insufficient(alice, 0)))
+    assertEquals(runtime.send(Account(alice, Command.Deposit(10)), (), id = "2"), Right(10))
+    assertEquals(runtime.send(Account(alice, Command.Deposit(10)), (), id = "2"), Right(10))
+    assertEquals(runtime.send(Account(alice, Command.Withdraw(5)), (), id = "1"), Left(Insufficient(alice, 0)))
+    assertEquals(runtime.state(Account, alice), Account.State(10, open = true))
+  }
+
+  test("an id identifies one command of one instance") {
+    val runtime = TestRuntime(Bank)
+    runtime.send(Account(alice, Command.Deposit(10)), (), id = "1")
+    assertEquals(runtime.send(Account(bob, Command.Deposit(10)), (), id = "1"), Right(10))
+    assertEquals(
+      intercept[AssertionError](runtime.send(Account(alice, Command.Withdraw(5)), (), id = "1")).getMessage,
+      s"Account $alice was sent Withdraw(5) with the id of Deposit(10). Give each command its own id."
+    )
+  }
+
   test("a runtime can't send to, query or read an aggregate that its model doesn't list, even one with the same context") {
     assertNoDiff(
       compileErrors("""TestRuntime(Jobs).send(Account(alice, Command.Deposit(10)))"""),

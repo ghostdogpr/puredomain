@@ -30,10 +30,24 @@ private[crucible] object MachineReader {
 
     private def position(s: Symbol): Position = s.pos.getOrElse(Position.ofMacroExpansion)
 
-    private def caseOf(c: Symbol): Case = c.declaredTypes.filter(_.isTypeParam) match {
-      case _ if c.isTerm => Case(c, c.termRef)
-      case Nil           => Case(c, c.typeRef)
-      case params        => Case(c, c.typeRef.appliedTo(params.map(_ => TypeBounds.empty)))
+    private def caseOf(c: Symbol, parent: TypeRepr): Case = Case(
+      c,
+      c.declaredTypes.filter(_.isTypeParam) match {
+        case params if params.nonEmpty && !c.isTerm => reached(c, parent).appliedTo(params.map(_ => TypeBounds.empty))
+        case _                                      => reached(c, parent)
+      }
+    )
+
+    // The type of `symbol` from where the state machine reaches `parent`, through the objects that hold the symbol. The
+    // symbol's own type is the one seen inside these objects, which the generated code is outside of.
+    private def reached(symbol: Symbol, parent: TypeRepr): TypeRepr = {
+      val holder = symbol.owner
+      parent match {
+        case AppliedType(constructor, _)                                                  => reached(symbol, constructor)
+        case TypeRef(prefix, _) if holder.isClassDef && holder == parent.typeSymbol.owner => prefix.select(symbol)
+        case _ if holder.flags.is(Flags.Module) && !holder.flags.is(Flags.Package)        => reached(holder.companionModule, parent).select(symbol)
+        case _                                                                            => if (symbol.isTerm) symbol.termRef else symbol.typeRef
+      }
     }
 
     private def grouping(symbol: Symbol): Boolean =
@@ -48,7 +62,7 @@ private[crucible] object MachineReader {
             position(c)
           )
         else if (grouping(c)) leaves(c)
-        else if (!family.disjoint) List(caseOf(c))
+        else if (!family.disjoint) List(caseOf(c, t.dealias))
         else if (c.isClassDef && c.flags.is(Flags.Sealed))
           report.errorAndAbort(
             s"${c.name} must be abstract or final, so that each of the ${family.label} is one case.",
@@ -59,7 +73,7 @@ private[crucible] object MachineReader {
             s"${c.name} must be sealed, so that each of the ${family.label} is one case.",
             position(c)
           )
-        else List(caseOf(c))
+        else List(caseOf(c, t.dealias))
       }
       val symbol                             = t.dealias.typeSymbol
       if (!grouping(symbol) && !symbol.flags.is(Flags.Enum))
@@ -302,7 +316,7 @@ private[crucible] object MachineReader {
     }
 
     private def decidesOnly(part: String, at: Position): Unit = report.error(
-      s"$part can't reject the command, emit an event or run a transition, since it only decides whether the case applies: do it in the transition.",
+      s"$part can't reject the command, emit an event, schedule a command or run a transition, since it only decides whether the case applies: do it in the transition.",
       at
     )
 
@@ -324,7 +338,7 @@ private[crucible] object MachineReader {
 
     def states[Ev: Type, Ctx: Type, Id: Type](
       initial: Expr[S],
-      cases: Expr[(StateReader[S], Abort[E], purelogic.Reader[Call[Ctx, Id]], Writer[Ev]) ?=> PartialFunction[S, PartialFunction[C, S]]]
+      cases: Expr[Transitions[S, C, E, Ev, Ctx, Id]]
     ): Expr[Machine[S, C, E, Ev, Ctx, Id]] = {
       val (capabilities, vals, outers) = transitions(cases.asTerm)
       // Vals and guards run before a transition is chosen, so vals can only share transitions and guards can't reject.
@@ -339,6 +353,7 @@ private[crucible] object MachineReader {
             shared
         }
       }
+      val effects                      = shared.keySet + capabilities.writer + capabilities.deadlines
       def notCases(t: Term): Nothing   = report.errorAndAbort(
         t match {
           case _: Inlined =>
@@ -353,11 +368,10 @@ private[crucible] object MachineReader {
       val read                         = outers.map(oc => (oc, casesOf(shared)(oc.rhs).fold(notCases, identity)))
       val inners                       = read.flatMap(_._2).distinctBy(_.pos)
       (outers ++ inners).flatMap(_.guard).foreach { g =>
-        if (rejections(g).nonEmpty || trees(g).exists(t => shared.contains(t.symbol) || t.symbol == capabilities.writer))
-          decidesOnly("A guard", g.pos)
+        if (rejections(g).nonEmpty || trees(g).exists(t => effects.contains(t.symbol))) decidesOnly("A guard", g.pos)
       }
       // Patterns also run before a transition is chosen, so they can't use the Abort or a shared transition.
-      val running                      = shared.keySet + capabilities.abort + capabilities.writer
+      val running                      = effects + capabilities.abort
       (outers ++ inners).flatMap(cd => trees(cd.pattern)).collect { case u: Unapply => u }.foreach { u =>
         if ((u.fun :: u.implicits).flatMap(trees).exists(t => running.contains(t.symbol))) decidesOnly("A pattern", u.pos)
       }
@@ -393,14 +407,31 @@ private[crucible] object MachineReader {
       )
       reportProblems(analysis)
       val finals                       = states.filter(c => analysis.finals.contains(c.name)).map(_.tpe.asType)
+      // The decision is a method, because the capture checker doesn't check the body of a lambda that a macro generates.
       '{
+        def decide(
+          reader: StateReader[S],
+          command: C,
+          abort: Abort[E],
+          call: purelogic.Reader[Call[Ctx, Id]],
+          events: Writer[Ev],
+          deadlines: Writer[Deadline[C]]
+        ): Option[S] = {
+          val state = reader.get
+          ${
+            MachineCodegen.decide[S, C, E, Ev, Ctx, Id](
+              cases,
+              finals,
+              'state,
+              'command,
+              (reader = 'reader, abort = 'abort, call = 'call, writer = 'events, deadlines = 'deadlines)
+            )
+          }
+        }
         new Machine[S, C, E, Ev, Ctx, Id](
           ${ Expr(analysis.graph) },
           $initial,
-          (r: StateReader[S], k: C, a: Abort[E], call: purelogic.Reader[Call[Ctx, Id]], w: Writer[Ev]) => {
-            val s = r.get
-            ${ MachineCodegen.decide[S, C, E, Ev, Ctx, Id](cases, finals, 's, 'r, 'k, 'a, 'call, 'w) }
-          },
+          decide,
           (s: S) => ${ name('s, states) },
           (c: C) => ${ name('c, commands) }
         )

@@ -3,7 +3,7 @@ package crucible.testkit.internal
 import scala.collection.mutable
 import scala.quoted.*
 
-import crucible.{Decider, Step, View}
+import crucible.{Decider, Step, Subscriber}
 import crucible.testkit.{explore, Exploration}
 
 /**
@@ -41,7 +41,7 @@ object Explorer {
 
     // Tries a command in a state reached, keeps the state it leaves if it is new, and returns the problem it shows.
     def attempt(at: Reached, command: aggregate.AnyCommand, context: aggregate.Context, next: mutable.Growable[Reached]): Option[String] =
-      aggregate.run(at.state, context, id)(aggregate.decide(command)).toOption.flatMap { decided =>
+      aggregate.run(at.state, context, id)(aggregate.request(id, command).decide).toOption.flatMap { decided =>
         val step = Step(at.state, command, decided.after, context)
         machine.foreach(m => taken += ((m.stateName(at.state), m.commandName(command), m.stateName(decided.after))))
         if (seen.add(decided.after)) next += Reached(decided.after, step :: at.steps)
@@ -74,8 +74,9 @@ object Explorer {
     Exploration(failure.fold(s"$title: $reached.$never")(_ => s"$title: fails."), failure)
   }
 
-  // The name of an aggregate's or a view's object, such as Inventory.
-  def name(member: Decider | View[?, ?]): String = member.getClass.getName.stripSuffix("$").split("[.$]").lastOption.getOrElse("?")
+  // The name of an object that a model lists, such as Inventory, or of a capability's trait.
+  def name(member: Decider | Subscriber): String = name(member.getClass)
+  def name(named: Class[?]): String              = named.getName.stripSuffix("$").split("[.$]").lastOption.getOrElse("?")
 
   // The names of the rules that broke, quoted.
   def rules(names: List[String]): String = names.map(n => s"\"$n\"").mkString(" and ")

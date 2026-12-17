@@ -3,7 +3,7 @@ package crucible
 import scala.annotation.implicitNotFound
 import scala.language.experimental.safe
 
-import purelogic.{Abort, EventSourcing, Reader, StateReader}
+import purelogic.{Abort, EventSourcing, Reader, StateReader, Writer}
 
 /**
   * An aggregate whose state is derived from its events. A command decides which events to emit, and `evolve` gives the
@@ -39,10 +39,10 @@ trait EventSourced[I, C] extends Commands[I, C] {
   protected opaque type Emission <: caps.ExclusiveCapability = EventSourcing[Event, State, Nothing]
 
   /**
-    * What deciding a command can do: emit events, read the state, reject the command with an `E`, and read the context
-    * and the id.
+    * What deciding a command can do: emit events, schedule commands, read the state, reject the command with an `E`, and
+    * read the context and the id.
     */
-  type Decide[+E, +A] = (Emission, StateReader[State], Abort[E], Reader[Call[Context, Id]]) ?-> A
+  type Decide[+E, +A] = (Emission, StateReader[State], Abort[E], Reader[Call[Context, Id]], Writer[Deadline[AnyCommand]]) ?-> A
 
   /**
     * The state that `event` leaves, from the state before it.
@@ -60,7 +60,7 @@ trait EventSourced[I, C] extends Commands[I, C] {
   }
 
   final private[crucible] def run[E, A](state: State, context: Context, id: Id)(body: Decide[E, A]) =
-    Decider.stored[State, Event, Context, Id, E, A](state, new Call(context, id))(EventSourcing[Event, State, Nothing, A](body))
+    Decider.stored[State, Event, AnyCommand, Context, Id, E, A](state, new Call(context, id))(EventSourcing[Event, State, Nothing, A](body))
 
   final override private[crucible] def keepsHistory: Boolean = true
 }

@@ -1,5 +1,6 @@
 package fixtures
 
+import crucible.*
 import crucible.testkit.*
 
 class StateMachinesSpec extends munit.FunSuite {
@@ -166,5 +167,57 @@ class StateMachinesSpec extends munit.FunSuite {
         |  s2 --> Published : Publish
         |  Published --> [*]""".stripMargin
     )
+  }
+
+  test("a state machine declared in a method decides commands like any other, and reads the method's values") {
+    def play(tracks: Int): Unit = {
+      object Player  extends StateMachine[String, Any] {
+        enum State   {
+          case Idle
+          case Playing(track: Int)
+          case Done
+        }
+        enum Event   {
+          case Started(id: String)
+        }
+        enum Error   {
+          case NoSuchTrack
+        }
+        enum Command {
+          case Start(track: Int)
+          case Stop
+        }
+        import Command.*
+        import Error.*
+        import State.*
+
+        val machine = states(Idle) {
+          case Idle       => {
+            case Start(track) =>
+              ensure(track <= tracks, NoSuchTrack)
+              emit(Event.Started(id))
+              Playing(track)
+          }
+          case Playing(_) => { case Stop => Done }
+        }
+      }
+      object Started extends View[String, Int]         {
+        def initial = 0
+        val on      = from(Player) { case (_, Player.Event.Started(player)) => at(player)(_ + 1) }
+      }
+      import Player.Command.*, Player.Error.*, Player.State.*
+      val runtime = TestRuntime(Model[Unit](Player)(Started))
+      assertEquals(runtime.state(Player, "p"), Idle)
+      assertEquals(runtime.send(Player("p", Start(tracks + 1))), Left(NoSuchTrack))
+      assertEquals(runtime.send(Player("p", Stop)), Left(Player.NotAllowed(Idle, Stop)))
+      assertEquals(runtime.send(Player("p", Start(tracks))), Right(()))
+      assertEquals(runtime.state(Player, "p"), Playing(tracks))
+      assertEquals(runtime.read(Started("p")), 1)
+      assertEquals(runtime.send(Player("p", Stop)), Right(()))
+      assertEquals(runtime.send(Player("p", Stop)), Left(Player.NotAllowed(Done, Stop)))
+      assert(Player.mermaid.contains("Playing --> Done : Stop"), Player.mermaid)
+    }
+    play(tracks = 3)
+    play(tracks = 5)
   }
 }

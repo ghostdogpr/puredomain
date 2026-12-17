@@ -4,25 +4,28 @@ import scala.annotation.implicitNotFound
 import scala.language.experimental.safe
 
 /**
-  * A domain: the aggregates and state machines `G` that it lists, and its views `W`. Their commands and queries come
-  * with a context of type `C`, such as who sends them. A runtime runs the model and only reaches what it lists:
+  * A domain: the aggregates and state machines `G` that it lists, and its views and policies `W`. Their
+  * commands and queries come with a context of type `C`, such as who sends them. A runtime runs the model and only
+  * reaches what it lists:
   * {{{
-  * val Shop = Model[Customer](Inventory, Order, Delivery)(Sales)
+  * val Shop = Model[Customer](Inventory, Order, Delivery)(Sales, Billing)
   * }}}
   * Each aggregate names the context it reads in its header, such as `Aggregate[OrderId, Customer]`. A model only lists
   * the aggregates that read its context or a supertype of it, such as `Any` for one that reads none. When the context
-  * is `Unit`, the runtime takes commands and queries without one. The views follow in a second argument list, which a
-  * model without views leaves out.
+  * is `Unit`, the runtime takes commands and queries without one. The views and policies follow in a second argument list,
+  * which a model without any leaves out. Listing an aggregate, a view or a policy twice is the same as listing it once.
   */
-final class Model[C, G <: Model.Member[C], W <: View[?, ?]] private (
+final class Model[C, G <: Model.Member[C], W <: Subscriber] private (
   val aggregates: List[Model.Member[C]],
-  private[crucible] val views: List[W]
+  private[crucible] val subscribers: List[W]
 ) {
 
   /**
-    * The model that also lists `views`. The `Singleton` bound keeps `V`, the union of their types, from being widened.
+    * The model that also lists `subscribers`, its views and policies. The `Singleton` bound keeps `V`, the union of
+    * their types, from being widened.
     */
-  def apply[V <: View[?, ?] & Singleton](views: V*): Model[C, G, W | V] = new Model(aggregates, this.views ++ views)
+  def apply[V <: Subscriber & Singleton](subscribers: V*): Model[C, G, W | V] =
+    new Model(aggregates, Model.once(this.subscribers ++ subscribers))
 }
 object Model {
 
@@ -43,8 +46,12 @@ object Model {
       * union of their types, from being widened.
       */
     def apply[G <: Decider & Singleton](aggregates: G*)(using reads: G <:< Member[C]): Model[C, G & Member[C], Nothing] =
-      new Model(reads.liftCo[List](aggregates.toList), Nil)
+      new Model(once(reads.liftCo[List](aggregates.toList)), Nil)
   }
+
+  // Members are compared by reference, since an object may override equals.
+  private def once[M <: AnyRef](members: List[M]): List[M] =
+    members.foldLeft(List.empty[M])((kept, member) => if (kept.exists(_ eq member)) kept else kept :+ member)
 
   /**
     * Shows that a model's context is `Unit`, so a runtime takes commands and queries without one.

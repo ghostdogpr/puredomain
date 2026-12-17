@@ -150,3 +150,16 @@ object LastChange extends View[String, String] {
 }
 
 val Loyalty = Model[Unit](Points, Referral, Card)(Activity, Earnings, LastChange)
+
+/**
+  * Gives each member two bonuses for each friend they refer.
+  */
+object Bonus extends Policy[Unit] {
+  val on = from(Referral) {
+    case (member, Referral.Event.Referred(_)) =>
+      send(Points(member, Points.Command.Earn(5)))
+      send(Points(member, Points.Command.Earn(5)))
+  }
+}
+
+val Bonuses = Model[Unit](Points, Referral)(Earnings, Bonus)

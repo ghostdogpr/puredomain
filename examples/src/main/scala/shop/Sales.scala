@@ -3,7 +3,7 @@ package shop
 import crucible.*
 
 /**
-  * For each item, how many are reserved and how many were sold.
+  * For each item, how many are reserved and how many were paid for.
   */
 object Sales extends View[Sku, Sales.Item] {
   final case class Item(reserved: Int, sold: Int) {
@@ -16,7 +16,7 @@ object Sales extends View[Sku, Sales.Item] {
   val on = from(Inventory) {
     case (sku, Inventory.Event.Reserved(quantity)) => at(sku)(_.reserve(quantity))
   } orElse from(Order) {
-    case (_, Order.Event.Placed(_, items)) =>
+    case (_, Order.Event.Paid(items)) =>
       items.foreach((sku, quantity) => at(sku)(_.sell(quantity)))
   }
 }

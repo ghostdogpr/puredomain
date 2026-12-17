@@ -103,18 +103,18 @@ trait Decider extends caps.Pure {
     }
 
   /**
-    * Decides `command`, as a request for it does.
+    * The request that sends `command`, whose own rejections and reply are unknown, to the instance whose id is `id`.
     */
-  private[crucible] def decide(command: AnyCommand): Decide[Any, Any]
+  private[crucible] def request(id: Id, command: AnyCommand): Request[this.type, Any, Any]
 
   /**
     * Decides `body` on the instance whose id is `id` and whose state is `state`, with `context`: its rejection, or the
-    * state it leaves, the events it emits and its reply. Runtimes, inspections and explorations all decide commands with
-    * it, and only a runtime keeps the state.
+    * state it leaves, the events it emits, the deadlines it schedules and its reply. Runtimes, inspections and explorations
+    * all decide commands with it, and only a runtime keeps the state.
     */
   private[crucible] def run[E, A](state: State, context: Context, id: Id)(
     body: Decide[E, A]
-  ): Either[E, (after: State, events: Vector[Event], reply: A)]
+  ): Either[E, (after: State, events: Vector[Event], deadlines: Vector[Deadline[AnyCommand]], reply: A)]
 
   /**
     * Whether a runtime keeps the events of each instance, from which it can rebuild a view.
@@ -148,6 +148,19 @@ trait Decider extends caps.Pure {
     Abort[E, A](purelogic.State[State, A](state)(Reader[Call[Context, Id], A](new Call(context, id))(body))._2)
 
   /**
+    * Sends `command` to this instance once `after` has passed, with the context of the command that schedules it. A
+    * deadline can't be cancelled, so the scheduled command checks that it still applies:
+    * {{{
+    * case Command.Cancel(reason) =>
+    *   ensureNot(state.paid, AlreadyPaid(id))
+    *   update(_.cancel(reason))
+    * }}}
+    */
+  final protected def schedule(after: Duration)(command: AnyCommand)(
+    using @implicitNotFound("schedule can only be called inside a command or a transition.") deadlines: Writer[Deadline[AnyCommand]]
+  ): Unit = deadlines.write(new Deadline(after, command))
+
+  /**
     * The state of the instance, as the command, query, transition or rule reads it.
     */
   final def state(using @implicitNotFound(Decider.outsideCall) reader: StateReader[State]): State = reader.get
@@ -175,12 +188,14 @@ private object Decider {
   /**
     * Decides `body` on a state that a runtime keeps, as `run` does for an aggregate or a state machine.
     */
-  def stored[S, Ev, Ctx, Id, E, A](state: S, call: Call[Ctx, Id])(
-    body: (purelogic.State[S], Abort[E], Reader[Call[Ctx, Id]], Writer[Ev]) ?=> A
-  ): Either[E, (after: S, events: Vector[Ev], reply: A)] =
-    Abort[E, (Vector[Ev], (S, A))](Writer[Ev, (S, A)](purelogic.State[S, A](state)(Reader[Call[Ctx, Id], A](call)(body)))) match {
-      case Right((events, (after, reply))) => Right((after, events, reply))
-      case Left(rejection)                 => Left(rejection)
+  def stored[S, Ev, C, Ctx, Id, E, A](state: S, call: Call[Ctx, Id])(
+    body: (purelogic.State[S], Abort[E], Reader[Call[Ctx, Id]], Writer[Ev], Writer[Deadline[C]]) ?=> A
+  ): Either[E, (after: S, events: Vector[Ev], deadlines: Vector[Deadline[C]], reply: A)] =
+    Abort[E, (Vector[Deadline[C]], (Vector[Ev], (S, A)))](
+      Writer[Deadline[C], (Vector[Ev], (S, A))](Writer[Ev, (S, A)](purelogic.State[S, A](state)(Reader[Call[Ctx, Id], A](call)(body))))
+    ) match {
+      case Right((deadlines, (events, (after, reply)))) => Right((after, events, deadlines, reply))
+      case Left(rejection)                              => Left(rejection)
     }
 
   // The message when `state`, `context` or `id` is read outside a call, which annotations can only take as a constant.

@@ -13,7 +13,13 @@ import purelogic.{Abort, Reader, StateReader, Writer}
 final class Machine[S, C, E, Ev, Ctx, Id] @publicInBinary private[crucible] (
   val graph: Graph,
   val initial: S,
-  private[crucible] val decide: (StateReader[S]^, C, Abort[E]^, Reader[Call[Ctx, Id]]^, Writer[Ev]^) -> Option[S],
+  private[crucible] val decide: (StateReader[S]^, C, Abort[E]^, Reader[Call[Ctx, Id]]^, Writer[Ev]^, Writer[Deadline[C]]^) -> Option[S],
   private[crucible] val stateName: S -> String,
   private[crucible] val commandName: C -> String
 )
+
+/**
+  * The cases that a user writes for a [[Machine]], and what they can do.
+  */
+private[crucible] type Transitions[S, C, E, Ev, Ctx, Id] =
+  (StateReader[S], Abort[E], Reader[Call[Ctx, Id]], Writer[Ev], Writer[Deadline[C]]) ?=> PartialFunction[S, PartialFunction[C, S]]

@@ -137,6 +137,13 @@ object Snippets {
 }
 
 abstract class CompileSuite extends munit.FunSuite {
+  protected val guardError =
+    "A guard can't reject the command, emit an event, schedule a command or run a transition, since it only decides whether the case applies: do it in the transition."
+
+  // Scala adds this import suggestion because PureLogic has a given that builds a writer.
+  protected val writerHint =
+    "\n\nThe following import might make progress towards fixing the problem:\n\n  import purelogic.Rollback.WriterInScope.fromWriter\n\n"
+
   def assertCompiles(code: String)(using munit.Location): Unit = assertEquals(Snippets.compile(code), Nil)
 
   def assertErrors(code: String, expected: Snippets.Error*)(using munit.Location): Unit =

@@ -40,15 +40,16 @@ import purelogic.{Abort, Reader, Writer}
   * context declares `Any`.
   *
   * A command can emit events of its `Event` type with `emit`, which the views of the model fold once the command is
-  * accepted. A rejected command emits nothing.
+  * accepted. It can also send a command to its own instance later with `schedule`. A rejected command emits and schedules
+  * nothing.
   */
 trait Aggregate[I, C] extends Commands[I, C] {
 
   /**
-    * What deciding a command can do: read and set the state, emit events, reject the command with an `E`, and read the
-    * context and the id.
+    * What deciding a command can do: read and set the state, emit events, schedule commands, reject the
+    * command with an `E`, and read the context and the id.
     */
-  type Decide[+E, +A] = (purelogic.State[State], Abort[E], Reader[Call[Context, Id]], Writer[Event]) ?-> A
+  type Decide[+E, +A] = (purelogic.State[State], Abort[E], Reader[Call[Context, Id]], Writer[Event], Writer[Deadline[AnyCommand]]) ?-> A
 
   final private[crucible] def run[E, A](state: State, context: Context, id: Id)(body: Decide[E, A]) =
     Decider.stored(state, new Call(context, id))(body)
@@ -97,5 +98,5 @@ private[crucible] trait Commands[I, C] extends Decider {
     }
   }
 
-  final private[crucible] def decide(command: AnyCommand): Decide[Any, Any] = handle(command)
+  final private[crucible] def request(id: Id, command: AnyCommand): Request[this.type, Any, Any] = apply(id, command)
 }

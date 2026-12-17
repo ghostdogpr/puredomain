@@ -1,0 +1,20 @@
+package crucible
+
+import scala.language.experimental.safe
+
+/**
+  * A length of time, written as `30.minutes`. Safe mode refuses the durations of Scala's library.
+  */
+final case class Duration private[crucible] (millis: Long)
+
+extension (n: Int) {
+  def seconds: Duration = Duration(n * 1_000L)
+  def minutes: Duration = Duration(n * 60_000L)
+  def hours: Duration   = Duration(n * 3_600_000L)
+  def days: Duration    = Duration(n * 86_400_000L)
+
+  def second: Duration = n.seconds
+  def minute: Duration = n.minutes
+  def hour: Duration   = n.hours
+  def day: Duration    = n.days
+}

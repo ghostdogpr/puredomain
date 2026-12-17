@@ -161,32 +161,30 @@ class StateMachinesSpec extends CompileSuite {
   }
 
   test("a guard that may reject the command, or a value declared before the cases that doesn't share transitions, is reported there") {
-    val guard   =
-      "A guard can't reject the command, emit an event or run a transition, since it only decides whether the case applies: do it in the transition."
-    val pattern = guard.replace("A guard", "A pattern")
+    val pattern = guardError.replace("A guard", "A pattern")
     val code    = machine(
       transitions = "case Idle if jammed() => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done }",
       members = "private type Jam = purelogic.Abort[Error]\n  private def jammed()(using Jam): Boolean = fail(Jammed)"
     )
-    assertErrors(code, Error(lineOf(code, "case Idle if"), guard))
+    assertErrors(code, Error(lineOf(code, "case Idle if"), guardError))
     val byName  = machine(
       transitions = "case Idle if jammed => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done }",
       members = "private def jammed(using abort: => purelogic.Abort[Error]): Boolean = abort.fail(Jammed)"
     )
-    assertErrors(byName, Error(lineOf(byName, "case Idle if"), guard))
+    assertErrors(byName, Error(lineOf(byName, "case Idle if"), guardError))
     val generic = machine(
       transitions = "case Idle if bad => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done }",
       members = "private def bad(using abort: purelogic.Abort[Bad[String]]): Boolean = abort.fail(Bad(\"jammed\"))"
     ).replace("enum Error {\n    case Jammed\n  }", "final case class Bad[A](a: A)\n  type Error = Bad[Int] | Bad[String]")
       .replace("import Command.*, Error.*, State.*", "import Command.*, State.*")
-    assertErrors(generic, Error(lineOf(generic, "case Idle if"), guard))
+    assertErrors(generic, Error(lineOf(generic, "case Idle if"), guardError))
     val group   = generic
       .replace(
         "final case class Bad[A](a: A)\n  type Error = Bad[Int] | Bad[String]",
         "sealed trait Err[A]\n  final case class Bad[A](a: A) extends Err[A]\n  type Error = Err[String]"
       )
       .replace("purelogic.Abort[Bad[String]]", "purelogic.Abort[Err[String]]")
-    assertErrors(group, Error(lineOf(group, "case Idle if"), guard))
+    assertErrors(group, Error(lineOf(group, "case Idle if"), guardError))
     assertCompiles(
       machine(transitions =
         "case Idle if purelogic.Abort[String, Boolean] { if (id.isEmpty) fail(\"no id\") else true }.isRight => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done }"
@@ -213,7 +211,7 @@ class StateMachinesSpec extends CompileSuite {
                                           |      case Idle if stop.isDefinedAt(Stop) => { case Start => Playing(0) }
                                           |      case Playing(at)                    => stop
                                           |    }""".stripMargin)
-    assertErrors(running, Error(lineOf(running, "case Idle if"), guard))
+    assertErrors(running, Error(lineOf(running, "case Idle if"), guardError))
     val called  = machine(transitions = """val stop: PartialFunction[Command, State] = { case Stop => if (id.isEmpty) fail(Jammed) else Done }
                                          |
                                          |    {
@@ -340,6 +338,77 @@ class StateMachinesSpec extends CompileSuite {
       machine(transitions = "case Idle => { case Start => set(Done); Playing(0) }\n    case Playing(at) => { case Stop => Done }"),
       "Not found: set"
     )
+  }
+
+  test("a state can't keep emit, schedule, fail or a read of the state or the id for later, in a transition or a shared one") {
+    def holding(transition: String, shared: Boolean = false): String             = {
+      val idle =
+        if (shared) s"val hold: PartialFunction[Command, State] = { $transition }\n\n    {\n    case Idle => hold"
+        else s"case Idle => { $transition }"
+      machine(
+        transitions =
+          s"$idle\n    case Held(_) => { case Stop => Playing(0) }\n    case Playing(_) => { case Stop => Done }${if (shared) "\n    }" else ""}",
+        moreStates = "case Held(run: () => Unit)",
+        members = "enum Event { case Started }"
+      )
+    }
+    def refused(call: String, capability: String, shared: Boolean = false): Unit = {
+      val code = holding(s"case Start => Held(() => $call)", shared)
+      assertErrors(
+        code,
+        Error(
+          lineOf(code, "case Start => Held"),
+          s"Found:    snippet.Player.State^{$capability}\nRequired: snippet.Player.State\n\nNote that capability `$capability` cannot flow into capture set {}."
+        )
+      )
+    }
+    refused("emit(Event.Started)", "events")
+    refused("schedule(1.minute)(Stop)", "deadlines")
+    refused("fail(Jammed)", "abort")
+    refused("{ val now = state }", "reader")
+    refused("{ val now = id }", "call")
+    refused("emit(Event.Started)", "events", shared = true)
+    val used                                                                     = "case Start => emit(Event.Started); schedule(1.minute)(Stop); ensure(id.isEmpty, Jammed); Held(() => ())"
+    assertCompiles(holding(used))
+    assertCompiles(holding(used, shared = true))
+    assertCompiles(holding(used).replace(s"{ $used }", s"({ $used }: PartialFunction[Command, State]) orElse { case Stop => Done }"))
+    val chained                                                                  = holding(used, shared = true)
+      .replace(
+        "\n\n    {",
+        "\n    val again: hold.type = hold\n    val both: PartialFunction[Command, State] = again orElse { case Stop => emit(Event.Started); Done }\n\n    {"
+      )
+      .replace("case Idle => hold", "case Idle => both")
+    assertCompiles(chained)
+  }
+
+  test("a partial function and a type test that a transition uses itself are compiled as written") {
+    def starting(body: String): String = machine(
+      transitions = s"case Idle => {\n      case Start =>\n        $body\n        Playing(0)\n    }\n    case Playing(_) => { case Stop => Done }",
+      members = "enum Event { case Started }"
+    )
+    val stopping                       = "{ case Stop => emit(Event.Started); Done }"
+    List(s"val own: PartialFunction[Command, State] = $stopping", s"val own = ($stopping: PartialFunction[Command, State])").foreach { own =>
+      val code = starting(own)
+      assertEquals(Snippets.compile(code).map(_.line).distinct, List(lineOf(code, "val own")))
+    }
+    assertFails(starting("id match { case _: Null => (); case _ => () }"), "class Null cannot be used in runtime type tests")
+  }
+
+  test("a state machine can be declared in a method or in a class, be a class, and take its states from a trait") {
+    val code    = machine(
+      transitions = "case Idle => { case Start => emit(Event.Started); Playing(0) }\n    case Playing(at) => { case Stop => Done }",
+      members = "enum Event { case Started }"
+    ).replace("\nval Players = Model[Unit](Player)\n", "")
+    val start   = code.indexOf("object Player")
+    val imports = code.take(start)
+    val player  = code.drop(start)
+    assertCompiles(s"${imports}def graph(): String = {\n$player\n  Player.mermaid\n}\n")
+    assertCompiles(s"${imports}class Owner {\n$player\n}\n")
+    assertCompiles(imports + player.replace("object Player", "class Player"))
+    val states  = "enum State {\n    case Idle\n    case Playing(at: Int)\n    case Done\n    \n  }"
+    assert(player.contains(states))
+    val shared  = player.replace(states, "").replace("StateMachine[String, Any]", "StateMachine[String, Any] with Playback")
+    assertCompiles(s"${imports}def graph(): String = {\n  trait Playback { $states }\n$shared\n  Player.mermaid\n}\n")
   }
 
   test("a state machine's request is rejected with NotAllowed or an Error and replies nothing") {

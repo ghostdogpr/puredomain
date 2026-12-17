@@ -3,7 +3,7 @@ package crucible
 import scala.annotation.implicitNotFound
 import scala.language.experimental.safe
 
-import purelogic.{Abort, Reader, StateReader, Writer}
+import purelogic.{Abort, Reader, Writer}
 
 import crucible.internal.Macros
 
@@ -67,7 +67,8 @@ import crucible.internal.Macros
   * for a sealed group or `_` for every state that a case names, or in a val declared first and combined with `orElse`.
   * A transition can call a [[Decider.Rule]], and the graph shows its rejections.
   *
-  * A transition can emit events of the `Event` type with `emit`, before it returns the next state.
+  * A transition can emit events of the `Event` type with `emit`, and send a command to its own instance later with
+  * `schedule`, before it returns the next state.
   */
 trait StateMachine[I, C] extends Decider {
   final type Id      = I
@@ -79,9 +80,10 @@ trait StateMachine[I, C] extends Decider {
   type Error
 
   /**
-    * What deciding a command can do: run a transition, which sets the state and emits events, and reject the command.
+    * What deciding a command can do: run a transition, which sets the state, emits events and schedules commands, and
+    * reject the command.
     */
-  type Decide[+E, +A] = (purelogic.State[State], Abort[E], Reader[Call[Context, Id]], Writer[Event]) ?-> A
+  type Decide[+E, +A] = (purelogic.State[State], Abort[E], Reader[Call[Context, Id]], Writer[Event], Writer[Deadline[Command]]) ?-> A
 
   /**
     * The commands: an enum, a sealed trait or a sealed abstract class, whose cases don't extend one another.
@@ -112,14 +114,14 @@ trait StateMachine[I, C] extends Decider {
     val sent = command
     new Request[this.type, NotAllowed | Error, Unit](this)(id) {
       def command: aggregate.AnyCommand                      = sent
-      def decide: aggregate.Decide[NotAllowed | Error, Unit] = StateMachine.this.decide(sent)
+      def decide: aggregate.Decide[NotAllowed | Error, Unit] =
+        purelogic.State.set(machine.decide(summon, sent, summon, summon, summon, summon).getOrElse(fail(NotAllowed(state, sent))))
     }
   }
 
   final override private[crucible] def machineOf: Option[Machine[State, Command, ?, ?, ?, ?]] = Some(machine)
 
-  final private[crucible] def decide(command: Command): Decide[NotAllowed | Error, Unit] =
-    purelogic.State.set(machine.decide(summon, command, summon, summon, summon).getOrElse(fail(NotAllowed(state, command))))
+  final private[crucible] def request(id: Id, command: Command): Request[this.type, Any, Any] = apply(id, command)
 
   final private[crucible] def run[E, A](state: State, context: Context, id: Id)(body: Decide[E, A]) =
     Decider.stored(state, new Call(context, id))(body)
@@ -133,9 +135,6 @@ trait StateMachine[I, C] extends Decider {
     * The state machine that starts in `initial` and whose transitions are `cases`, as described above.
     */
   inline def states(inline initial: State)(
-    inline cases: (StateReader[State], Abort[Error], Reader[Call[Context, Id]], Writer[Event]) ?=> PartialFunction[
-      State,
-      PartialFunction[Command, State]
-    ]
+    inline cases: Transitions[State, Command, Error, Event, Context, Id]
   ): Machine[State, Command, Error, Event, Context, Id] = ${ Macros.states[State, Command, Error, Event, Context, Id]('initial, 'cases) }
 }

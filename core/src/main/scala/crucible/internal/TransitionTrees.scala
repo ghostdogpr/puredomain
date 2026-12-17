@@ -9,7 +9,7 @@ import scala.quoted.*
   */
 private[crucible] object TransitionTrees {
 
-  type Capabilities[Symbol] = (reader: Symbol, abort: Symbol, call: Symbol, writer: Symbol)
+  type Capabilities[Symbol] = (reader: Symbol, abort: Symbol, call: Symbol, writer: Symbol, deadlines: Symbol)
 
   def transitions(using q: Quotes)(
     cases: q.reflect.Term
@@ -23,10 +23,10 @@ private[crucible] object TransitionTrees {
       case other                                                                             => report.errorAndAbort(shape, other.pos)
     }
     peel(cases) match {
-      case Block(List(DefDef(_, List(TermParamClause(List(reader, abort, call, writer))), _, Some(rhs))), Closure(_, _)) =>
+      case Block(List(DefDef(_, List(TermParamClause(List(reader, abort, call, writer, deadlines))), _, Some(rhs))), Closure(_, _)) =>
         val (vals, outers) = body(rhs, Nil)
-        ((reader = reader.symbol, abort = abort.symbol, call = call.symbol, writer = writer.symbol), vals, outers)
-      case other                                                                                                         => report.errorAndAbort(shape, other.pos)
+        ((reader = reader.symbol, abort = abort.symbol, call = call.symbol, writer = writer.symbol, deadlines = deadlines.symbol), vals, outers)
+      case other                                                                                                                    => report.errorAndAbort(shape, other.pos)
     }
   }
 
