@@ -18,7 +18,7 @@ import scala.language.experimental.safe
 final class Model[C, G <: Model.Member[C], W <: Subscriber] private (
   val aggregates: List[Model.Member[C]],
   private[crucible] val subscribers: List[W]
-) {
+) extends caps.Pure {
 
   /**
     * The model that also lists `subscribers`, its views and policies. The `Singleton` bound keeps `V`, the union of

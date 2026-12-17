@@ -1,6 +1,6 @@
 package crucible
 
-import scala.annotation.implicitNotFound
+import scala.annotation.{implicitNotFound, unused}
 import scala.language.experimental.safe
 
 import purelogic.{Abort, Reader, StateReader, Writer}
@@ -120,6 +120,12 @@ trait Decider extends caps.Pure {
     * Whether a runtime keeps the events of each instance, from which it can rebuild a view.
     */
   private[crucible] def keepsHistory: Boolean = false
+
+  /**
+    * The state that `events` leave, from the state before them. Only a kept history is replayed, so an aggregate that keeps
+    * none has no events to replay.
+    */
+  private[crucible] def replay(state: State, @unused events: Vector[Event]): State = state
 
   /**
     * The machine of a state machine, which an aggregate doesn't have.

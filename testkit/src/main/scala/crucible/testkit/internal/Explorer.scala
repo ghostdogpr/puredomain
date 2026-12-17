@@ -3,7 +3,8 @@ package crucible.testkit.internal
 import scala.collection.mutable
 import scala.quoted.*
 
-import crucible.{Decider, Step, Subscriber}
+import crucible.{Decider, Step}
+import crucible.internal.Members
 import crucible.testkit.{explore, Exploration}
 
 /**
@@ -75,8 +76,7 @@ object Explorer {
   }
 
   // The name of an object that a model lists, such as Inventory, or of a capability's trait.
-  def name(member: Decider | Subscriber): String = name(member.getClass)
-  def name(named: Class[?]): String              = named.getName.stripSuffix("$").split("[.$]").lastOption.getOrElse("?")
+  export Members.name
 
   // The names of the rules that broke, quoted.
   def rules(names: List[String]): String = names.map(n => s"\"$n\"").mkString(" and ")
@@ -86,26 +86,16 @@ object Explorer {
 
   private def plural(n: Int, what: String): String = if (n == 1) s"1 $what" else s"$n ${what}s"
 
-  // The aggregates of a model are the singletons in the union that it lists. Any other type, such as an abstract one,
-  // would make the exploration check nothing, so it is an error.
   def model[G: Type](upTo: Expr[Int])(using Quotes): Expr[List[Exploration]] = {
     import quotes.reflect.*
-    def members(t: TypeRepr): List[Expr[Exploration]] = t.dealias match {
-      case AnnotatedType(a, _)                                          => members(a)
-      case AndType(a, b)                                                => members(a) ++ members(b)
-      case OrType(a, b)                                                 => members(a) ++ members(b)
-      // An object that a model lists comes as its module class.
-      case one if one.typeSymbol.flags.is(Flags.Module)                 => List(explore(Ref(one.typeSymbol.companionModule)))
-      // The bound Model.Member[C] that a model adds to the union.
-      case bound if bound.typeSymbol == TypeRepr.of[Decider].typeSymbol => Nil
-      case other                                                        =>
-        report.errorAndAbort(
-          s"The aggregates of the model are unknown here, since its type lists ${other.show(using Printer.TypeReprShortCode)}, which isn't an object: explore or check a model whose type lists the objects of its aggregates."
-        )
+    val aggregates                                  = Members.objects(TypeRepr.of[G]) { other =>
+      report.errorAndAbort(
+        s"The aggregates of the model are unknown here, since its type lists $other, which isn't an object: explore or check a model whose type lists the objects of its aggregates."
+      )
     }
-    def explore(aggregate: Term): Expr[Exploration]   = aggregate.tpe.asType match {
+    def explore(aggregate: Term): Expr[Exploration] = aggregate.tpe.asType match {
       case '[d] => '{ ${ aggregate.asExprOf[d & Decider] }.explore($upTo) }
     }
-    Expr.ofList(members(TypeRepr.of[G]))
+    Expr.ofList(aggregates.map(a => explore(Ref(a))))
   }
 }

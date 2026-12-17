@@ -1,0 +1,231 @@
+package crucible.runtime.internal
+
+import scala.concurrent.duration.*
+
+import kyo.compat.*
+
+import crucible.Model
+import crucible.runtime.{Formats, IdReuse, Store}
+import crucible.runtime.Store.*
+import crucible.runtime.internal.Cache.Snapshot
+import crucible.runtime.internal.Operations.*
+
+/**
+  * Decides the commands and answers the queries of the instances of `aggregate`, on the states that it caches or loads.
+  */
+final private[runtime] class Instances[C, V, D <: Model.Member[C]](val aggregate: D)(
+  store: Store { type Stored = V },
+  contexts: Format[C, V],
+  formats: Formats.Aggregate[C, V, aggregate.Id, aggregate.State, aggregate.Event, aggregate.AnyCommand],
+  views: List[ViewValues[V, ?, ?]]
+) {
+  private type Current = Snapshot[aggregate.State]
+
+  private val cache = new Cache[Key[V], aggregate.State]
+
+  private def name: String = formats.name
+
+  // Sends the commands that the instances schedule.
+  private val scheduled: Work[V] = new Work[V](s"scheduled/$name")(id => s"A command scheduled by $name $id")(fire)
+
+  // Each folds the events of a view. Its queue is named after both, so that a runtime whose version of the view doesn't read
+  // this aggregate leaves its events to the others.
+  private val folds: List[Work[V]] = views.map(folding(_))
+
+  private def folding[K, A](view: ViewValues[V, K, A]): Work[V] =
+    new Work[V](s"events/${view.name}/$name")(id => s"Folding the events of $name $id into ${view.name}")(fold(view))
+
+  /**
+    * The background work of these instances.
+    */
+  def work: List[Work[V]] = scheduled :: folds
+
+  /**
+    * Decides `command` with `decide`, again as long as its instance changed before its outcome was saved.
+    */
+  def send[E, A](id: aggregate.Id, command: aggregate.AnyCommand, context: C, as: Option[String])(
+    decide: aggregate.Decide[E, A]
+  ): CIO[Either[E, A]] =
+    instance(id).flatMap(new Sending[E, A](_, id, command, context, as, taken = None)(decide).settle)
+
+  /**
+    * Sends the first scheduled command of `taken`, unless another runtime did. When its instance changes meanwhile, the
+    * command is released.
+    */
+  private def fire(taken: Claim[V]): CIO[Unit] =
+    runCodec(taken.entries.headOption.map(store.records.decode) match {
+      case Some(Record(_, List(command, context))) => (formats.id.decode(taken.id), formats.command.decode(command), contexts.decode(context))
+      case other                                   => throw new IllegalArgumentException(s"$other isn't a scheduled command.")
+    }).flatMap { (id, command, context) =>
+      new Sending[Any, Any](instance(taken.id), id, command, context, as = None, Some(taken))(
+        aggregate.request(id, command).decide
+      ).attemptOnStored.flatMap(_.fold(release(store)(taken))(_ => CIO.unit))
+    }
+
+  def answer[E, A](id: aggregate.Id, context: C)(read: aggregate.Read[E, A]): CIO[Either[E, A]] =
+    instance(id).flatMap(latest).flatMap(current => CIO.defer(aggregate.answer(current.state, context, id)(read)))
+
+  /**
+    * Folds the events of `taken` into `values`. The first case of the view that matches an event folds it.
+    */
+  private def fold[K, A](values: ViewValues[V, K, A])(taken: Claim[V]): CIO[Unit] =
+    runCodec((formats.id.decode(taken.id), taken.entries.map(formats.event.decode))).flatMap { (id, events) =>
+      CIO
+        .defer {
+          val folds = values.view.on.all.filter(_.aggregate eq aggregate)
+          events.flatMap { event =>
+            // The events are those of the aggregate that the fold names, but the compiler can't tell.
+            folds.iterator.flatMap(from => from.changes((id, event).asInstanceOf[(from.aggregate.Id, from.aggregate.Event)])).take(1).flatten
+          }
+        }
+        .flatMap(values.fold(taken, _))
+    }
+
+  // The history of an event-sourced instance is kept, and the state of any other one.
+  private def instance(id: V): Key[V] = Key(List(if (aggregate.keepsHistory) "history" else "state", name), id)
+
+  private def instance(id: aggregate.Id): CIO[Key[V]] = runCodec(instance(formats.id.encode(id)))
+
+  /**
+    * The stored state of `instance`, which is only decoded if it isn't the cached one.
+    */
+  private def latest(instance: Key[V]): CIO[Current] =
+    CIO
+      .defer(cache.get(instance).getOrElse(Snapshot(0L, aggregate.initial)))
+      .flatMap { known =>
+        if (aggregate.keepsHistory)
+          stored(store)(_.read(instance, known.version)).flatMap { history =>
+            runCodec(history.map(formats.event.decode)).flatMap { events =>
+              CIO.defer(Snapshot(known.version + events.size, aggregate.replay(known.state, events)))
+            }
+          }
+        else
+          stored(store)(_.get(Set(instance))).flatMap { kept =>
+            runCodec(
+              kept.get(instance).fold(known)(v => if (v.version == known.version) known else Snapshot(v.version, formats.state.decode(v.value)))
+            )
+          }
+      }
+      .flatMap(current => CIO.defer(cache.put(instance, current)))
+
+  /**
+    * A command sent to `instance`. Its receipt is kept with `as`, the id that the caller gave it. If it was scheduled, it is
+    * the first entry of `taken`.
+    */
+  final private class Sending[E, A](
+    instance: Key[V],
+    id: aggregate.Id,
+    command: aggregate.AnyCommand,
+    context: C,
+    as: Option[String],
+    taken: Option[Claim[V]]
+  )(decide: aggregate.Decide[E, A]) {
+
+    def settle: CIO[Either[E, A]] = cache.get(instance).fold(attemptOnStored)(attempt(_, fresh = false)).flatMap(orAgain)
+
+    def attemptOnStored: CIO[Option[Either[E, A]]] = latest(instance).fold(attempt(_, fresh = true), failed(_).map(Some(_)))
+
+    private def orAgain(outcome: Option[Either[E, A]]): CIO[Either[E, A]] = outcome.fold(attemptOnStored.flatMap(orAgain))(CIO.value(_))
+
+    /**
+      * Decides the command on `current` and saves what it changes, or returns `None` if `current` isn't the stored state.
+      */
+    private def attempt(current: Current, fresh: Boolean): CIO[Option[Either[E, A]]] =
+      decided(current).fold(
+        {
+          case (outcome, Some((after, batch))) =>
+            stored(store)(_.write(batch)).fold(
+              {
+                case Result.Done          => CIO.defer(cache.put(instance, after)).map(_ => Some(outcome))
+                case Result.Conflict      => CIO.value(None)
+                case Result.Exists(first) => repeated(first).map(Some(_))
+              },
+              // The write may have been done even so, or done before.
+              failed(_).map(Some(_))
+            )
+          // Nothing is saved, so a decision on a cached state is checked here.
+          case (outcome, None)                 =>
+            if (fresh) CIO.value(Some(outcome))
+            else latest(instance).map(stored => Option.when(stored.version == current.version)(outcome))
+        },
+        // What fails on a cached state may not fail on the stored one.
+        error => if (fresh) failed(error).map(Some(_)) else CIO.value(None)
+      )
+
+    /**
+      * The outcome of the command on `current`, with what it leaves and what to write, if anything.
+      */
+    private def decided(current: Current): CIO[(Either[E, A], Option[(Current, Batch[V])])] =
+      CIO.defer(aggregate.run(current.state, context, id)(decide)).flatMap { decision =>
+        val outcome = decision.map(_.reply)
+        val after   = decision.fold(_ => current.state, _.after)
+        val events  = decision.fold(_ => Vector.empty, _.events)
+        val planned = decision.fold(_ => Vector.empty, _.deadlines)
+        // By reference, since equal states can still differ, such as maps in another order.
+        val changed = events.nonEmpty || (after.asInstanceOf[AnyRef] ne current.state.asInstanceOf[AnyRef])
+        runCodec {
+          lazy val sender = contexts.encode(context)
+          val write       = Option.when(changed || planned.nonEmpty || as.isDefined || taken.isDefined) {
+            val encodedEvents     = events.map(formats.event.encode)
+            val commands          = planned.map { d =>
+              Entries(
+                scheduled.queue,
+                instance.id,
+                Vector(store.records.encode(Record(Nil, List(formats.command.encode(d.command), sender)))),
+                d.after.millis.millis
+              )
+            }
+            val version           = Map(instance -> current.version)
+            val receipts          = as.map(as => (key = receipt(as), value = encoded(outcome, sender)))
+            // The version is that of the history of an event-sourced instance, and that of the state of any other one.
+            val (values, streams) =
+              if (aggregate.keepsHistory)
+                (Values(insert = receipts), Streams(expect = version, append = if (changed) Map(instance -> encodedEvents) else Map.empty))
+              else
+                (
+                  Values(insert = receipts, expect = version, put = if (changed) Map(instance -> formats.state.encode(after)) else Map.empty),
+                  Streams[V]()
+                )
+            val batch             = Batch(
+              values,
+              streams,
+              Queues(
+                add = folds.filter(_ => events.nonEmpty).map(work => Entries(work.queue, instance.id, encodedEvents)).toVector ++ commands,
+                finish = taken.map(claim => (claim = claim, done = 1))
+              )
+            )
+            (Snapshot(current.version + batch.values.put.size + batch.streams.append.values.map(_.size).sum, after), batch)
+          }
+          (outcome, write)
+        }
+      }
+
+    private def receipt(as: String): Key[V] = Key(List("receipt", name, as), instance.id)
+
+    private def encoded(outcome: Either[E, A], sender: V): V = {
+      val (rejection, value) = formats.outcomes(command).encode(outcome)
+      store.records.encode(Record(rejection.toList, List(formats.command.encode(command), sender, value)))
+    }
+
+    /**
+      * The first outcome of a command that fails now, if it was sent before with the same id, when the state was another one.
+      * Otherwise it fails with `error`, even if the receipt can't be read.
+      */
+    private def failed(error: Throwable): CIO[Either[E, A]] = as.map(receipt).fold(CIO.fail(error)) { key =>
+      stored(store)(_.get(Set(key))).fold(_.get(key).fold(CIO.fail(error))(first => repeated(first.value)), _ => CIO.fail(error))
+    }
+
+    /**
+      * The outcome in the receipt `first`, which has the id of this command, if it is that of the same one.
+      */
+    private def repeated(first: V): CIO[Either[E, A]] =
+      runCodec(store.records.decode(first) match {
+        case Record(names, List(sent, sender, outcome)) => (formats.command.decode(sent), contexts.decode(sender), names.headOption, outcome)
+        case other                                      => throw new IllegalArgumentException(s"$other isn't a receipt.")
+      }).flatMap { (sent, sender, rejection, outcome) =>
+        // The outcome has the types of this command's, since it is the outcome of the same one.
+        if (sent == command && sender == context) runCodec(formats.outcomes(command).decode(rejection, outcome).asInstanceOf[Either[E, A]])
+        else CIO.fail(IdReuse(name, id.toString, as.getOrElse("")))
+      }
+  }
+}

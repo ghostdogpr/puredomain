@@ -52,7 +52,7 @@ class ViewsSpec extends munit.FunSuite {
       compileErrors("""TestRuntime(Jobs).read(Earnings("ann"))"""),
       """|error:
          |Found:    crucible.View.Entry[fixtures.Earnings.type]
-         |Required: crucible.View.Entry[Nothing]
+         |Required: crucible.View.Entry[Nothing & crucible.View[?, ?]]
          |TestRuntime(Jobs).read(Earnings("ann"))
          |                              ^
          |""".stripMargin
@@ -61,7 +61,7 @@ class ViewsSpec extends munit.FunSuite {
       compileErrors("""TestRuntime(Jobs).rebuild(Earnings)"""),
       """|error:
          |Found:    fixtures.Earnings.type
-         |Required: Nothing
+         |Required: Nothing & crucible.View[?, ?]
          |TestRuntime(Jobs).rebuild(Earnings)
          |                         ^
          |""".stripMargin

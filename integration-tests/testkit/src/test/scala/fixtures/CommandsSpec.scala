@@ -39,19 +39,19 @@ class CommandsSpec extends munit.FunSuite {
 
   test("a command sent again with the same id returns its first outcome, a rejection included, and isn't decided again") {
     val runtime = TestRuntime(Bank)
-    assertEquals(runtime.send(Account(alice, Command.Withdraw(5)), (), id = "1"), Left(Insufficient(alice, 0)))
-    assertEquals(runtime.send(Account(alice, Command.Deposit(10)), (), id = "2"), Right(10))
-    assertEquals(runtime.send(Account(alice, Command.Deposit(10)), (), id = "2"), Right(10))
-    assertEquals(runtime.send(Account(alice, Command.Withdraw(5)), (), id = "1"), Left(Insufficient(alice, 0)))
+    assertEquals(runtime.send(Account(alice, Command.Withdraw(5)), id = "1"), Left(Insufficient(alice, 0)))
+    assertEquals(runtime.send(Account(alice, Command.Deposit(10)), id = "2"), Right(10))
+    assertEquals(runtime.send(Account(alice, Command.Deposit(10)), id = "2"), Right(10))
+    assertEquals(runtime.send(Account(alice, Command.Withdraw(5)), id = "1"), Left(Insufficient(alice, 0)))
     assertEquals(runtime.state(Account, alice), Account.State(10, open = true))
   }
 
   test("an id identifies one command of one instance") {
     val runtime = TestRuntime(Bank)
-    runtime.send(Account(alice, Command.Deposit(10)), (), id = "1")
-    assertEquals(runtime.send(Account(bob, Command.Deposit(10)), (), id = "1"), Right(10))
+    runtime.send(Account(alice, Command.Deposit(10)), id = "1")
+    assertEquals(runtime.send(Account(bob, Command.Deposit(10)), id = "1"), Right(10))
     assertEquals(
-      intercept[AssertionError](runtime.send(Account(alice, Command.Withdraw(5)), (), id = "1")).getMessage,
+      intercept[AssertionError](runtime.send(Account(alice, Command.Withdraw(5)), id = "1")).getMessage,
       s"Account $alice was sent Withdraw(5) with the id of Deposit(10). Give each command its own id."
     )
   }
@@ -90,8 +90,7 @@ class CommandsSpec extends munit.FunSuite {
       """|error:
          |Found:    crucible.Request[fixtures.Account.type, fixtures.Account.Closed.type, Int]
          |Required: crucible.Request[
-         |  object fixtures.Points | object fixtures.Referral | object fixtures.Card,
-         |  Any, Any]
+         |  fixtures.Points.type | fixtures.Referral.type | fixtures.Card.type, Any, Any]
          |TestRuntime(Loyalty).send(Account(alice, Command.Deposit(10)))
          |                                ^
          |""".stripMargin

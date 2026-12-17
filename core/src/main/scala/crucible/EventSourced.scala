@@ -63,4 +63,6 @@ trait EventSourced[I, C] extends Commands[I, C] {
     Decider.stored[State, Event, AnyCommand, Context, Id, E, A](state, new Call(context, id))(EventSourcing[Event, State, Nothing, A](body))
 
   final override private[crucible] def keepsHistory: Boolean = true
+
+  final override private[crucible] def replay(state: State, events: Vector[Event]): State = events.foldLeft(state)(evolve)
 }

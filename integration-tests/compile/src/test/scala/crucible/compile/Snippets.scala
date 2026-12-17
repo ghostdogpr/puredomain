@@ -14,16 +14,19 @@ object Snippets {
 
   final case class Error(line: Int, message: String)
 
-  // Warnings don't fail the compilation, so that each test sees only the errors it is about.
-  private val options = List("-language:experimental.safe", "-color:never")
+  private val safeMode = "-language:experimental.safe"
 
-  def compile(code: String): List[Error] = {
+  // Warnings don't fail the compilation, so that each test sees only the errors it is about.
+  private val options = List("-color:never")
+
+  def compile(code: String, safe: Boolean = true): List[Error] = {
     val dir = Files.createTempDirectory("crucible-snippet")
     try {
       val source   = dir.resolve("Snippet.scala")
       Files.writeString(source, code)
       val reporter = new StoreReporter()
-      val args     = options ++ List("-classpath", classpath, "-d", Files.createDirectory(dir.resolve("out")).toString, source.toString)
+      val args     = options ++ Option
+        .when(safe)(safeMode) ++ List("-classpath", classpath, "-d", Files.createDirectory(dir.resolve("out")).toString, source.toString)
       new Driver().process(args.toArray, reporter)
 
       // The reporter keeps the latest error first. An error in code inlined from the library is at the user's inline call,
@@ -128,6 +131,31 @@ object Snippets {
        |""".stripMargin
 
   /**
+    * Code of an application that wires and calls the runtime of `Counters`, with a store that only keeps what it has a `Text`
+    * for. Such code isn't in safe mode.
+    */
+  def application(main: String): String =
+    s"""
+       |object Application {
+       |  import crucible.runtime.*
+       |
+       |  final class Text[A] extends Store.Format[A, String] {
+       |    def encode(value: A): String  = value.toString
+       |    def decode(stored: String): A = sys.error(stored)
+       |  }
+       |  object Text {
+       |    given text: [A <: java.io.Serializable | AnyVal] => Text[A] = new Text[A]
+       |  }
+       |  trait TextStore extends Store {
+       |    type Stored    = String
+       |    type Format[A] = Text[A]
+       |  }
+       |
+       |  $main
+       |}
+       |""".stripMargin
+
+  /**
     * Code that compiles only if `expr` is inferred as exactly `tpe`, since a Box is invariant.
     */
   def exactly(expr: String, tpe: String): String =
@@ -148,6 +176,9 @@ abstract class CompileSuite extends munit.FunSuite {
 
   def assertErrors(code: String, expected: Snippets.Error*)(using munit.Location): Unit =
     assertEquals(Snippets.compile(code), expected.toList)
+
+  def assertApplicationErrors(code: String, expected: Snippets.Error*)(using munit.Location): Unit =
+    assertEquals(Snippets.compile(code, safe = false), expected.toList)
 
   def assertFails(code: String, expected: String)(using munit.Location): Unit = {
     val errors = Snippets.compile(code)

@@ -1,0 +1,33 @@
+package app
+
+import scala.annotation.tailrec
+import scala.util.Using
+
+abstract class RuntimeSuite extends munit.FunSuite with Stores {
+
+  /**
+    * Runs `body` with `runtimes`, as the nodes of one application, and closes them after it.
+    */
+  protected def running[R <: AutoCloseable, A](runtimes: R*)(body: => A): A = Using.Manager { use =>
+    runtimes.foreach(use(_))
+    body
+  }.get
+
+  /**
+    * Waits for what runtimes do in the background.
+    */
+  @tailrec final protected def eventually[A](actual: => A, expected: A, attempts: Int = 500)(using munit.Location): Unit =
+    if (attempts == 0 || actual == expected) assertEquals(actual, expected)
+    else {
+      Thread.sleep(10)
+      eventually(actual, expected, attempts - 1)
+    }
+
+  /**
+    * Runs `tasks` at the same time, and returns their results.
+    */
+  protected def together[A](tasks: Seq[() => A]): Seq[A] =
+    Using.resource(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) { threads =>
+      tasks.map(task => threads.submit(() => task())).map(_.get())
+    }
+}
