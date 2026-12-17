@@ -1,31 +1,19 @@
 package app
 
-import java.util.concurrent.TimeoutException
-
 import fixtures.*
 import fixtures.Account.{Closed, Command, Insufficient}
 import kyo.compat.CIO
-import zio.{durationInt, Cause, Exit, IO, Promise, Unsafe, ZIO}
+import zio.{durationInt, Promise, ZIO}
 
 import crucible.runtime.{Runtime, RuntimeFailure, Store, StoreFailure}
 
 /**
   * A check that the shared runtime works with ZIO. The direct backend's tests cover its behaviour.
   */
-class ZioSpec extends munit.FunSuite with InMemory {
+class ZioSpec extends ZioSuite {
   import WatchedStore.Call
 
   private val alice = AccountId("alice")
-
-  private def run[A](effect: IO[Any, A]): A = {
-    val exit = Unsafe.unsafe { unsafe ?=>
-      zio.Runtime.default.unsafe.run(effect.disconnect.timeoutFailCause(Cause.die(new TimeoutException))(10.seconds))
-    }
-    exit match {
-      case Exit.Success(a)     => a
-      case Exit.Failure(cause) => fail(cause.prettyPrint)
-    }
-  }
 
   private def send[E, A](request: crucible.Request[Account.type, E, A]): ZIO[Runtime[Bank.type], E | RuntimeFailure, A] =
     ZIO.serviceWithZIO[Runtime[Bank.type]](_.send(request, ()))

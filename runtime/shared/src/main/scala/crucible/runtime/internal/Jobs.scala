@@ -26,8 +26,7 @@ final private[runtime] class Jobs[C, V](
   store: Store { type Stored = V },
   capabilities: Seq[Any],
   targets: Decider -> Instances[C, V, ?],
-  letters: DeadLetters[V],
-  await: Jobs.Await
+  letters: DeadLetters[V]
 ) {
   import Jobs.*
 
@@ -97,12 +96,10 @@ final private[runtime] class Jobs[C, V](
     private var unsent   = Option.empty[IdReuse | StoreFailure]
 
     def outcome: CIO[Ending[V]] =
-      CIO
-        .blocking {
-          try handled(policy): Unit
-          finally open = false
-        }
-        .fold(_ => ended(None), error => ended(Some(error)))
+      Bridge { () =>
+        try handled(policy): Unit
+        finally open = false
+      }.fold(_ => ended(None), error => ended(Some(error)))
 
     // A store that fails leaves the job to be taken again, and a send that the receipt of another command refuses means
     // that the policy changed what it sends, so retrying it would change nothing.
@@ -122,7 +119,7 @@ final private[runtime] class Jobs[C, V](
 
     def send[E, A](request: Request[?, E, A], context: request.aggregate.Context): Either[E, A] = {
       val as = key()
-      try await(targets(request.aggregate).sendFor(request, context, as))
+      try Bridge.run(targets(request.aggregate).sendFor(request, context, as))
       catch {
         case error: (IdReuse | StoreFailure) =>
           unsent = unsent.orElse(Some(error))
@@ -168,11 +165,6 @@ final private[runtime] class Jobs[C, V](
 }
 
 private[runtime] object Jobs {
-
-  /**
-    * How a policy's send waits for its outcome, which only the direct backend can do.
-    */
-  type Await = [A] => CIO[A] => A
 
   def queue(policy: String, aggregate: String): String = s"policy/$policy/$aggregate"
 

@@ -2,6 +2,7 @@ package app
 
 import java.io.IOException
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
 
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
@@ -35,6 +36,12 @@ class WatchedStore[V](open: () => Store { type Stored = V }) extends Store {
   // by mistake.
   @volatile var lease: Option[FiniteDuration]            = None
   @volatile var before: PartialFunction[Call, CIO[Unit]] = PartialFunction.empty
+
+  /**
+    * Makes the next write fail, even one that finishes a job, as when its runtime crashes before it, and sets `crashed`.
+    */
+  def crashBeforeNextWrite(crashed: AtomicBoolean): Unit =
+    before = { case Call.Write | Call.Finish(_) if crashed.compareAndSet(false, true) => CIO.fail(new IOException("crash")) }
 
   private def reach[A](call: Call)(run: CIO[A]): CIO[A] = {
     made.add(call): Unit

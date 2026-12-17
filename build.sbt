@@ -58,7 +58,6 @@ lazy val runtime = (projectMatrix in file("runtime"))
     Seq(VirtualAxis.jvm, zioBackend),
     backendRow("runtime", "zio")(
       name           := "crucible-runtime-zio",
-      // It only sends commands so far, to check that the shared sources work with ZIO.
       publish / skip := true,
       libraryDependencies ++= Seq("io.getkyo" %% "kyo-compat-zio" % kyoCompatVersion, "dev.zio" %% "zio" % zioVersion)
     )

@@ -85,15 +85,13 @@ private[runtime] object Engine {
   private lazy val logger = System.getLogger("crucible.runtime")
 
   /**
-    * Opens the engine of `model`, which runs its policies only with `await`. It fails, naming each problem, when the model
-    * can't run.
+    * Opens the engine of `model`. It fails, naming each problem, when the model can't run.
     */
   def open[C, G <: Model.Member[C], W <: Subscriber, V, F[_]](
     model: Model[C, G, W],
     store: Store { type Stored = V },
     formats: Formats[C, G, W, V, F],
-    capabilities: Seq[Any],
-    await: Option[Jobs.Await]
+    capabilities: Seq[Any]
   ): CIO[Engine[C, V]] = {
     val policies = model.subscribers.collect { case policy: Policy[?] => policy }
     val problems = Members.problems(model, capabilities)
@@ -110,18 +108,9 @@ private[runtime] object Engine {
 
     val instances = model.aggregates.map(aggregate => instancesOf(listed(formats.aggregates)(_.aggregate, aggregate)))
     val letters   = new DeadLetters[V](store, policies.map(Members.name))
-    val jobs      = for {
-      waits               <- await.toList
-      (policy, aggregate) <- reads
-    } yield new Jobs[C, V](
-      policy,
-      listed(formats.aggregates)(_.aggregate, aggregate),
-      store,
-      capabilities,
-      listed(instances)(_.aggregate, _),
-      letters,
-      waits
-    )
+    val jobs      = reads.map { (policy, aggregate) =>
+      new Jobs[C, V](policy, listed(formats.aggregates)(_.aggregate, aggregate), store, capabilities, listed(instances)(_.aggregate, _), letters)
+    }
     CLatch.init(1).flatMap { stop =>
       CLatch.init(1).flatMap { stopped =>
         val engine = new Engine[C, V](store, instances, values, jobs, letters, stop, stopped)

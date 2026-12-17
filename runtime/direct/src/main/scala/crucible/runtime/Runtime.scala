@@ -3,7 +3,7 @@ package crucible.runtime
 export purelogic.Abort
 
 import crucible.{Model, Query, Request, Subscriber, View}
-import crucible.runtime.internal.{Backend, Engine}
+import crucible.runtime.internal.Engine
 
 /**
   * The runtime of the model `M`, as in `Runtime[Shop.type]`:
@@ -59,7 +59,7 @@ object Runtime extends SendOnce {
     */
   def apply[C, G <: Model.Member[C], W <: Subscriber](model: Model[C, G, W], store: Store, capabilities: Any*)(
     using formats: Formats[C, G, W, store.Stored, store.Format]
-  ): Runtime[model.type] = new Runtime[model.type](Engine.open(model, store, formats, capabilities, Some(Backend.await)).lower)
+  ): Runtime[model.type] = new Runtime[model.type](Engine.open(model, store, formats, capabilities).lower)
 
   extension [C, G <: Model.Member[C], W <: Subscriber](runtime: Runtime[? <: Model[C, G, W]]) {
 

@@ -2,14 +2,13 @@ package app
 
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
+import java.util.concurrent.atomic.AtomicBoolean
 
 import scala.concurrent.duration.DurationInt
 import scala.jdk.CollectionConverters.*
 
 import fixtures.*
 import fixtures.Refund.Command.Ask
-import kyo.compat.*
 
 import crucible.CallContext
 import crucible.runtime.*
@@ -44,18 +43,6 @@ abstract class PoliciesSpec extends RuntimeSuite {
   }
 
   /**
-    * Makes the next write to `store` fail, even one that finishes a job, as when its runtime crashes before it.
-    */
-  private def crashBeforeNextWrite(store: WatchedStore[Kept], crashed: AtomicBoolean): Unit = {
-    val writes = new AtomicInteger(0)
-    store.before = {
-      case Call.Write | Call.Finish(_) if writes.incrementAndGet() == 1 =>
-        crashed.set(true)
-        CIO.fail(new IOException("crash"))
-    }
-  }
-
-  /**
     * A store whose leases are short, so that what a crash leaves is taken again soon.
     */
   private def crashing(): WatchedStore[Kept] = {
@@ -68,7 +55,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
     val (store, transfers, notices) = (crashing(), FakeTransfers(), FakeNotices())
     val crashed                     = new AtomicBoolean(false)
     // The write after the first notice is the one that finishes the job.
-    notices.before = () => if (notices.told.size == 1) crashBeforeNextWrite(store, crashed)
+    notices.before = () => if (notices.told.size == 1) store.crashBeforeNextWrite(crashed)
     val refunding                   = Runtime(Refunding, store, transfers, notices)
     running(refunding) {
       refunding.send(Refund("ann", Ask(10)))
@@ -80,6 +67,34 @@ abstract class PoliciesSpec extends RuntimeSuite {
       assertNotEquals(transferred, told)
       assertEquals(refunding.query(Refund.transfers("ann")), List("t-ann-10"))
     }
+  }
+
+  test("a capability that keeps its thread's interruption doesn't stop the commands that the policy sends after it") {
+    val (transfers, notices) = (FakeTransfers(), FakeNotices())
+    transfers.before = (_, _) => Thread.currentThread().interrupt()
+    val refunding            = Runtime(Refunding, newStore(), transfers, notices)
+    running(refunding) {
+      refunding.send(Refund("ann", Ask(10)))
+      eventually(notices.told.size, 1)
+      assertEquals(refunding.query(Refund.transfers("ann")), List("t-ann-10"))
+    }
+  }
+
+  test("closing a runtime interrupts the policies that run, and returns once they have ended") {
+    val (transfers, notices) = (FakeTransfers(), FakeNotices())
+    val ended                = new AtomicBoolean(false)
+    transfers.before = (_, _) =>
+      try Thread.sleep(60000)
+      finally {
+        Thread.sleep(100)
+        ended.set(true)
+      }
+    val refunding            = Runtime(Refunding, newStore(), transfers, notices)
+    running(refunding) {
+      refunding.send(Refund("ann", Ask(10)))
+      eventually(transfers.calls.size, 1)
+    }
+    assert(ended.get)
   }
 
   test("a policy sends a command without a context to an aggregate that reads none, in a model that has one") {
@@ -103,7 +118,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
     val (first, transfers, notices) = (shared.node(), FakeTransfers(), FakeNotices())
     val crashed                     = new AtomicBoolean(false)
     first.lease = Some(500.millis)
-    notices.before = () => if (notices.told.size == 1) crashBeforeNextWrite(first, crashed)
+    notices.before = () => if (notices.told.size == 1) first.crashBeforeNextWrite(crashed)
     val before                      = Runtime(Refunding, first, transfers, notices)
     before.send(Refund("ann", Ask(10)))
     eventually(crashed.get, true)
