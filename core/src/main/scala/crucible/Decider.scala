@@ -2,6 +2,7 @@ package crucible
 
 import scala.annotation.{implicitNotFound, unused}
 import scala.language.experimental.safe
+import scala.util.NotGiven
 
 import purelogic.{Abort, Reader, StateReader, Writer}
 
@@ -122,6 +123,11 @@ trait Decider extends caps.Pure {
   private[crucible] def keepsHistory: Boolean = false
 
   /**
+    * Whether it reads no context, with `Unit`, so that a runtime decides with `()` whatever its callers send.
+    */
+  private[crucible] def readsNone: Boolean
+
+  /**
     * The state that `events` leave, from the state before them. Only a kept history is replayed, so an aggregate that keeps
     * none has no events to replay.
     */
@@ -189,12 +195,22 @@ trait Decider extends caps.Pure {
   export purelogic.syntax.orFail
 }
 
-private object Decider {
+object Decider {
+
+  /**
+    * Whether an aggregate or a state machine whose context is `C` reads none.
+    */
+  final class Reads[C] private[Decider] (private[crucible] val none: Boolean)
+
+  object Reads {
+    given Reads[Unit]                             = new Reads(true)
+    given [C] => NotGiven[C =:= Unit] => Reads[C] = new Reads(false)
+  }
 
   /**
     * Decides `body` on a state that a runtime keeps, as `run` does for an aggregate or a state machine.
     */
-  def stored[S, Ev, C, Ctx, Id, E, A](state: S, call: Call[Ctx, Id])(
+  private[crucible] def stored[S, Ev, C, Ctx, Id, E, A](state: S, call: Call[Ctx, Id])(
     body: (purelogic.State[S], Abort[E], Reader[Call[Ctx, Id]], Writer[Ev], Writer[Deadline[C]]) ?=> A
   ): Either[E, (after: S, events: Vector[Ev], deadlines: Vector[Deadline[C]], reply: A)] =
     Abort[E, (Vector[Deadline[C]], (Vector[Ev], (S, A)))](
@@ -205,9 +221,9 @@ private object Decider {
     }
 
   // The message when `state`, `context` or `id` is read outside a call, which annotations can only take as a constant.
-  final val outsideCall =
+  final private[crucible] val outsideCall =
     "state, id and context can only be read inside a command, a query, a transition or a rule (a method returning Rule, Read or Decide)."
 
   // The message when `emit` is called outside a command or a transition.
-  final val outsideDecision = "emit can only be called inside a command or a transition."
+  final private[crucible] val outsideDecision = "emit can only be called inside a command or a transition."
 }

@@ -5,6 +5,7 @@ import crucible.runtime.*
 class InMemoryStoreSpec       extends StoreSpec with InMemory
 class InMemoryConcurrencySpec extends ConcurrencySpec with InMemory
 class InMemoryBackgroundSpec  extends BackgroundSpec with InMemory
+class InMemoryPoliciesSpec    extends PoliciesSpec with InMemory
 class InMemorySendingSpec     extends SendingSpec with InMemory {
 
   test("the store in memory keeps the values themselves, so they need no format") {

@@ -10,7 +10,7 @@ import scala.reflect.ClassTag
   * its companion object, a [[Capability]]:
   * {{{
   * trait Payments {
-  *   def charge(order: OrderId, customer: Customer): Payment
+  *   def charge(order: OrderId, customer: Customer)(using CallContext): Payment
   * }
   * object Payments extends Capability[Payments]
   *
@@ -32,9 +32,18 @@ import scala.reflect.ClassTag
   * `from` and `orElse` match events as they do in a [[View]]. A guard only decides whether a case applies: a command that
   * it sends is sent even when the case doesn't apply. A model lists its policies with its views, as in
   * `Model[Customer](Inventory, Order)(Sales, Billing)`.
+  *
+  * A handling of an event that fails or crashes runs again from the start, as `retries` says. Its calls keep their
+  * [[CallContext]] keys and its sends their ids, so each applies once, and a run that sends another command in the same
+  * place fails without retries.
   */
 trait Policy[Caps](using private[crucible] val needs: Policy.Needs[Policy.Listed[Caps]]) extends Subscriber {
   final type Source = Policy.Source[Caps]
+
+  /**
+    * How a runtime retries the handling of an event that fails.
+    */
+  val retries: Retries = Retries.default
 
   /**
     * Reacts to the events of `aggregate` that `react` matches, with the id of the instance that emitted each.
@@ -52,13 +61,12 @@ trait Policy[Caps](using private[crucible] val needs: Policy.Needs[Policy.Listed
   ): Either[E, A] = job.send(request, context)
 
   /**
-    * Sends `request` as above, to an aggregate or a state machine that accepts `()` as its context, such as one that reads
-    * none.
+    * Sends `request` as above, to an aggregate or a state machine that reads none, with `Unit`.
     */
   final protected def send[E, A](request: Request[?, E, A])(
     using @implicitNotFound("send can only be called inside a policy.") job: Policy.Job,
     @implicitNotFound("The aggregate or state machine of this command reads a context, so send the command with one.")
-    none: Unit <:< request.aggregate.Context
+    none: Unit =:= request.aggregate.Context
   ): Either[E, A] = send(request, none(()))
 }
 
@@ -70,6 +78,7 @@ object Policy {
   trait Job {
     private[crucible] def send[E, A](request: Request[?, E, A], context: request.aggregate.Context): Either[E, A]
     private[crucible] def capability[C](tag: ClassTag[C]): C
+    private[crucible] def call(): CallContext
   }
 
   /**

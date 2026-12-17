@@ -6,7 +6,7 @@ import crucible.*
   * How the shop is paid: the outcome of a charge.
   */
 trait Payments {
-  def charge(order: OrderId, customer: Customer): Payment
+  def charge(order: OrderId, customer: Customer)(using CallContext): Payment
 }
 
 enum Payment {

@@ -4,7 +4,7 @@ import crucible.*
 import crucible.testkit.*
 
 final class FakePayments(outcome: Payment = Payment.Charged("p-1")) extends Payments {
-  def charge(order: OrderId, customer: Customer): Payment = outcome
+  def charge(order: OrderId, customer: Customer)(using CallContext): Payment = outcome
 }
 
 class ShopStories extends munit.FunSuite {

@@ -2,6 +2,7 @@ package fixtures
 
 import Document.{Command, Locked, NotAdmin}
 
+import crucible.Model
 import crucible.testkit.*
 
 class ContextsSpec extends munit.FunSuite {
@@ -41,6 +42,23 @@ class ContextsSpec extends munit.FunSuite {
     val runtime = TestRuntime(Wiki)
     assertEquals(runtime.send(Account(AccountId("alice"), Account.Command.Deposit(10)), ann), Right(10))
     assertEquals(runtime.query(Account.balance(AccountId("alice")), bob), Right(10))
+    // So another caller who sends the same command with the same id gets the first reply.
+    assertEquals(runtime.send(Account(AccountId("alice"), Account.Command.Deposit(5)), ann, id = "1"), Right(15))
+    assertEquals(runtime.send(Account(AccountId("alice"), Account.Command.Deposit(5)), bob, id = "1"), Right(15))
+    assertEquals(runtime.query(Account.balance(AccountId("alice")), bob), Right(15))
+  }
+
+  test("an aggregate that doesn't read the context decides without the caller's, when a sequence or generic code lists it") {
+    def assemble[G <: Model.Member[Guest] & Singleton](members: List[G]) = Model[Guest](members*)
+    val listed: List[Stock.type | Room.type]                             = List(Stock, Room)
+    for (model <- List(Model[Guest](listed*), assemble(listed)))
+      assertNoDiff(
+        intercept[AssertionError](TestRuntime(model).send(Stock("tea", Stock.Command.Restock(-1)), Guest("ann"))).getMessage,
+        """|Stock tea broke "the stock is never negative" with Restock(-1):
+           |  before: State(0)
+           |  after:  State(-1)
+           |""".stripMargin
+      )
   }
 
   test("a model with a context is sent each command and query with one") {

@@ -7,7 +7,7 @@ import crucible.*
 /**
   * An aggregate that keeps any value, such as one that can't be encoded, or one that is equal to the last but shown differently.
   */
-object Cell extends Aggregate[String, Any] {
+object Cell extends Aggregate[String, Unit] {
   final case class State(value: Serializable) {
     def set(value: Serializable): State = copy(value)
   }

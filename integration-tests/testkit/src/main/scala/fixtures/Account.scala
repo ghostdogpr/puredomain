@@ -4,7 +4,7 @@ import crucible.*
 
 final case class AccountId(value: String)
 
-object Account extends Aggregate[AccountId, Any] {
+object Account extends Aggregate[AccountId, Unit] {
   case class State(balance: Int, open: Boolean) {
     def deposit(amount: Int): State  = copy(balance = balance + amount)
     def withdraw(amount: Int): State = copy(balance = balance - amount)

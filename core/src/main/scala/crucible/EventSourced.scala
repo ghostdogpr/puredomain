@@ -9,7 +9,7 @@ import purelogic.{Abort, EventSourcing, Reader, StateReader, Writer}
   * An aggregate whose state is derived from its events. A command decides which events to emit, and `evolve` gives the
   * state that each event leaves. It is written as an [[Aggregate]] is, without setting the state:
   * {{{
-  * object Inventory extends EventSourced[Sku, Any] {
+  * object Inventory extends EventSourced[Sku, Unit] {
   *   final case class State(stock: Int) {
   *     def restock(quantity: Int): State = State(stock + quantity)
   *   }

@@ -171,7 +171,7 @@ class StateMachinesSpec extends munit.FunSuite {
 
   test("a state machine declared in a method decides commands like any other, and reads the method's values") {
     def play(tracks: Int): Unit = {
-      object Player  extends StateMachine[String, Any] {
+      object Player  extends StateMachine[String, Unit] {
         enum State   {
           case Idle
           case Playing(track: Int)
@@ -201,7 +201,7 @@ class StateMachinesSpec extends munit.FunSuite {
           case Playing(_) => { case Stop => Done }
         }
       }
-      object Started extends View[String, Int]         {
+      object Started extends View[String, Int]          {
         def initial = 0
         val on      = from(Player) { case (_, Player.Event.Started(player)) => at(player)(_ + 1) }
       }

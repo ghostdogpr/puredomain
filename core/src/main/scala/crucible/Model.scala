@@ -1,7 +1,9 @@
 package crucible
 
-import scala.annotation.implicitNotFound
+import scala.annotation.{implicitNotFound, publicInBinary}
 import scala.language.experimental.safe
+
+import crucible.internal.Macros
 
 /**
   * A domain: the aggregates and state machines `G` that it lists, and its views and policies `W`. Their
@@ -11,9 +13,9 @@ import scala.language.experimental.safe
   * val Shop = Model[Customer](Inventory, Order, Delivery)(Sales, Billing)
   * }}}
   * Each aggregate names the context it reads in its header, such as `Aggregate[OrderId, Customer]`. A model only lists
-  * the aggregates that read its context or a supertype of it, such as `Any` for one that reads none. When the context
-  * is `Unit`, the runtime takes commands and queries without one. The views and policies follow in a second argument list,
-  * which a model without any leaves out. Listing an aggregate, a view or a policy twice is the same as listing it once.
+  * the aggregates that read its context, and those that read none, with `Unit`. When the model's context is `Unit`, the
+  * runtime takes commands and queries without one. The views and policies follow in a second argument list, which a
+  * model without any leaves out. Listing an aggregate, a view or a policy twice is the same as listing it once.
   */
 final class Model[C, G <: Model.Member[C], W <: Subscriber] private (
   val aggregates: List[Model.Member[C]],
@@ -30,9 +32,9 @@ final class Model[C, G <: Model.Member[C], W <: Subscriber] private (
 object Model {
 
   /**
-    * An aggregate or a state machine that a model with the context `C` can list, because it reads `C` or a supertype.
+    * An aggregate or a state machine that a model with the context `C` can list, because it reads `C` or `Unit`.
     */
-  type Member[C] = Decider { type Context >: C }
+  type Member[C] = Decider { type Context = C } | Decider { type Context = Unit }
 
   /**
     * Starts the model whose context is of type `C`. The next argument list names its aggregates.
@@ -42,15 +44,17 @@ object Model {
   final class Listing[C] private[Model] () {
 
     /**
-      * The model that lists `aggregates`, which must each read `C` or a supertype. The `Singleton` bound keeps `G`, the
-      * union of their types, from being widened.
+      * The model that lists `aggregates`, which must each read `C` or `Unit`. The `Singleton` bound keeps `G`, the union
+      * of their types, from being widened.
       */
-    def apply[G <: Decider & Singleton](aggregates: G*)(using reads: G <:< Member[C]): Model[C, G & Member[C], Nothing] =
-      new Model(once(reads.liftCo[List](aggregates.toList)), Nil)
+    inline def apply[G <: Decider & Singleton](aggregates: G*): Model[C, G & Member[C], Nothing] =
+      ${ Macros.listing[C, G]('aggregates) }
   }
 
+  @publicInBinary private[crucible] def listed[C, G <: Member[C]](aggregates: List[G]): Model[C, G, Nothing] = new Model(once(aggregates), Nil)
+
   // Members are compared by reference, since an object may override equals.
-  private def once[M <: AnyRef](members: List[M]): List[M] =
+  private[crucible] def once[M <: AnyRef](members: List[M]): List[M] =
     members.foldLeft(List.empty[M])((kept, member) => if (kept.exists(_ eq member)) kept else kept :+ member)
 
   /**

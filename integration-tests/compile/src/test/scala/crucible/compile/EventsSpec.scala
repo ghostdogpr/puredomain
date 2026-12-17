@@ -85,7 +85,7 @@ class EventsSpec extends CompileSuite {
   private def counterAndDelivery(decide: String = "emit(Event.Added(amount))", pack: String = "emit(Event.Packed(1))"): String =
     Snippets.aggregate(decide = s"$decide; state.value", members = "enum Event { case Added(amount: Int) }") +
       s"""
-         |object Delivery extends StateMachine[String, Any] {
+         |object Delivery extends StateMachine[String, Unit] {
          |  enum State { case Waiting; case Packed }
          |  enum Event { case Packed(parcels: Int) }
          |  enum Command { case Pack }
@@ -125,7 +125,7 @@ class EventsSpec extends CompileSuite {
   test("an event-sourced aggregate can't emit through another one's emit, even with the same types") {
     val code = eventSourced("Down.emit(Event.Added(amount)); state.value") +
       """
-        |object Down extends EventSourced[String, Any] {
+        |object Down extends EventSourced[String, Unit] {
         |  type State = Counter.State
         |  type Event = Counter.Event
         |  enum Command[+E, +A] { case Add extends Command[Nothing, Unit] }

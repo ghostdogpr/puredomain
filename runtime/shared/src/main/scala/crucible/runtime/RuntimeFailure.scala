@@ -17,7 +17,7 @@ final case class StoreFailure(cause: Throwable) extends RuntimeFailure(s"The sto
 final case class CodecFailure(cause: Throwable) extends RuntimeFailure(s"A value couldn't be stored or read: $cause", cause)
 
 /**
-  * The command was sent with the id of another one, or of the same one with another context.
+  * The command was sent with the id of another one, or of the same one with another context, to an aggregate that reads one.
   */
 final case class IdReuse(aggregate: String, instance: String, id: String)
   extends RuntimeFailure(

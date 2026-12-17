@@ -407,7 +407,7 @@ class StateMachinesSpec extends CompileSuite {
     assertCompiles(imports + player.replace("object Player", "class Player"))
     val states  = "enum State {\n    case Idle\n    case Playing(at: Int)\n    case Done\n    \n  }"
     assert(player.contains(states))
-    val shared  = player.replace(states, "").replace("StateMachine[String, Any]", "StateMachine[String, Any] with Playback")
+    val shared  = player.replace(states, "").replace("StateMachine[String, Unit]", "StateMachine[String, Unit] with Playback")
     assertCompiles(s"${imports}def graph(): String = {\n  trait Playback { $states }\n$shared\n  Player.mermaid\n}\n")
   }
 

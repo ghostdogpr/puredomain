@@ -8,7 +8,7 @@ final case class Item(sku: String, price: Int)
   * An order that is placed, paid, shipped and delivered, or cancelled before it is paid, or refunded once paid. Refunds
   * add up, and the one that reaches the amount paid ends the order.
   */
-object Order extends StateMachine[String, Any] {
+object Order extends StateMachine[String, Unit] {
   enum State {
     case Draft(items: List[Item])
     case Placed(items: List[Item], amount: Int)

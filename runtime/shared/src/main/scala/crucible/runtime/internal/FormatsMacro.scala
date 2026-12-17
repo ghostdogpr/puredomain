@@ -145,9 +145,9 @@ object FormatsMacro {
       )
     val aggregates        = Members.objects(TypeRepr.of[G])(unknown)
     val (policies, views) = Members.objects(TypeRepr.of[W])(unknown).partition(_.termRef <:< TypeRepr.of[Policy[?]])
-    if (policies.nonEmpty)
+    if (policies.nonEmpty && !Backend.runsPolicies)
       report.errorAndAbort(s"This runtime doesn't run policies yet. Leave ${policies.map(_.name).mkString(" and ")} out of the model.")
-    (aggregates ++ views).groupBy(_.name).foreach { (name, same) =>
+    (aggregates ++ views ++ policies).groupBy(_.name).foreach { (name, same) =>
       if (same.sizeIs > 1)
         report.errorAndAbort(
           s"The model lists ${same.map(_.fullName.replace("$", "")).mkString(" and ")}, which would both be stored as $name. Rename one."

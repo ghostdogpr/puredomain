@@ -1,10 +1,12 @@
 package crucible.runtime.internal
 
+import java.util.UUID
+
 import scala.concurrent.duration.*
 
 import kyo.compat.*
 
-import crucible.Model
+import crucible.{Model, Request}
 import crucible.runtime.{Formats, IdReuse, Store}
 import crucible.runtime.Store.*
 import crucible.runtime.internal.Cache.Snapshot
@@ -12,14 +14,18 @@ import crucible.runtime.internal.Operations.*
 
 /**
   * Decides the commands and answers the queries of the instances of `aggregate`, on the states that it caches or loads.
+  * Their events go to the queues of `views` and `policies`.
   */
 final private[runtime] class Instances[C, V, D <: Model.Member[C]](val aggregate: D)(
   store: Store { type Stored = V },
   contexts: Format[C, V],
   formats: Formats.Aggregate[C, V, aggregate.Id, aggregate.State, aggregate.Event, aggregate.AnyCommand],
-  views: List[ViewValues[V, ?, ?]]
+  views: List[ViewValues[V, ?, ?]],
+  policies: List[String]
 ) {
   private type Current = Snapshot[aggregate.State]
+
+  private val none = aggregate.readsNone
 
   private val cache = new Cache[Key[V], aggregate.State]
 
@@ -43,10 +49,10 @@ final private[runtime] class Instances[C, V, D <: Model.Member[C]](val aggregate
   /**
     * Decides `command` with `decide`, again as long as its instance changed before its outcome was saved.
     */
-  def send[E, A](id: aggregate.Id, command: aggregate.AnyCommand, context: C, as: Option[String])(
+  def send[E, A](id: aggregate.Id, command: aggregate.AnyCommand, context: C | Unit, as: Option[String])(
     decide: aggregate.Decide[E, A]
   ): CIO[Either[E, A]] =
-    instance(id).flatMap(new Sending[E, A](_, id, command, context, as, taken = None)(decide).settle)
+    instance(id).flatMap(new Sending[E, A](_, id, command, reading(context), as, taken = None)(decide).settle)
 
   /**
     * Sends the first scheduled command of `taken`, unless another runtime did. When its instance changes meanwhile, the
@@ -54,16 +60,34 @@ final private[runtime] class Instances[C, V, D <: Model.Member[C]](val aggregate
     */
   private def fire(taken: Claim[V]): CIO[Unit] =
     runCodec(taken.entries.headOption.map(store.records.decode) match {
-      case Some(Record(_, List(command, context))) => (formats.id.decode(taken.id), formats.command.decode(command), contexts.decode(context))
-      case other                                   => throw new IllegalArgumentException(s"$other isn't a scheduled command.")
+      case Some(Record(_, command :: context)) => (formats.id.decode(taken.id), formats.command.decode(command), unkept(context))
+      case other                               => throw new IllegalArgumentException(s"$other isn't a scheduled command.")
     }).flatMap { (id, command, context) =>
       new Sending[Any, Any](instance(taken.id), id, command, context, as = None, Some(taken))(
         aggregate.request(id, command).decide
       ).attemptOnStored.flatMap(_.fold(release(store)(taken))(_ => CIO.unit))
     }
 
+  /**
+    * Sends the command of `request` for a policy, once with the id `as`.
+    */
+  def sendFor[E, A](request: Request[?, E, A], context: Any, as: String): CIO[Either[E, A]] = {
+    val own = request.asInstanceOf[Request[aggregate.type, E, A]]
+    send(own.id, own.command, context.asInstanceOf[C | Unit], Some(as))(own.decide)
+  }
+
+  private def reading(context: C | Unit): aggregate.Context = (if (none) () else context).asInstanceOf[aggregate.Context]
+
+  private def kept(context: aggregate.Context): List[V] = if (none) Nil else List(contexts.encode(context.asInstanceOf[C]))
+
+  private def unkept(kept: List[V]): aggregate.Context = (kept match {
+    case Nil           => ()
+    case List(context) => contexts.decode(context)
+    case other         => throw new IllegalArgumentException(s"$other isn't a context.")
+  }).asInstanceOf[aggregate.Context]
+
   def answer[E, A](id: aggregate.Id, context: C)(read: aggregate.Read[E, A]): CIO[Either[E, A]] =
-    instance(id).flatMap(latest).flatMap(current => CIO.defer(aggregate.answer(current.state, context, id)(read)))
+    instance(id).flatMap(latest).flatMap(current => CIO.defer(aggregate.answer(current.state, reading(context), id)(read)))
 
   /**
     * Folds the events of `taken` into `values`. The first case of the view that matches an event folds it.
@@ -109,14 +133,14 @@ final private[runtime] class Instances[C, V, D <: Model.Member[C]](val aggregate
       .flatMap(current => CIO.defer(cache.put(instance, current)))
 
   /**
-    * A command sent to `instance`. Its receipt is kept with `as`, the id that the caller gave it. If it was scheduled, it is
-    * the first entry of `taken`.
+    * A command sent to `instance`. Its receipt is kept with `as`, the id that the caller gave it. If it was
+    * scheduled, it is the first entry of `taken`.
     */
   final private class Sending[E, A](
     instance: Key[V],
     id: aggregate.Id,
     command: aggregate.AnyCommand,
-    context: C,
+    context: aggregate.Context,
     as: Option[String],
     taken: Option[Claim[V]]
   )(decide: aggregate.Decide[E, A]) {
@@ -164,19 +188,19 @@ final private[runtime] class Instances[C, V, D <: Model.Member[C]](val aggregate
         // By reference, since equal states can still differ, such as maps in another order.
         val changed = events.nonEmpty || (after.asInstanceOf[AnyRef] ne current.state.asInstanceOf[AnyRef])
         runCodec {
-          lazy val sender = contexts.encode(context)
-          val write       = Option.when(changed || planned.nonEmpty || as.isDefined || taken.isDefined) {
+          lazy val from = kept(context)
+          val write     = Option.when(changed || planned.nonEmpty || as.isDefined || taken.isDefined) {
             val encodedEvents     = events.map(formats.event.encode)
             val commands          = planned.map { d =>
               Entries(
                 scheduled.queue,
                 instance.id,
-                Vector(store.records.encode(Record(Nil, List(formats.command.encode(d.command), sender)))),
+                Vector(store.records.encode(Record(Nil, formats.command.encode(d.command) :: from))),
                 d.after.millis.millis
               )
             }
             val version           = Map(instance -> current.version)
-            val receipts          = as.map(as => (key = receipt(as), value = encoded(outcome, sender)))
+            val receipts          = as.map(as => (key = receipt(as), value = encoded(outcome, from)))
             // The version is that of the history of an event-sourced instance, and that of the state of any other one.
             val (values, streams) =
               if (aggregate.keepsHistory)
@@ -186,11 +210,14 @@ final private[runtime] class Instances[C, V, D <: Model.Member[C]](val aggregate
                   Values(insert = receipts, expect = version, put = if (changed) Map(instance -> formats.state.encode(after)) else Map.empty),
                   Streams[V]()
                 )
+            val jobs              = policies.filter(_ => events.nonEmpty).map { queue =>
+              Entries(queue, instance.id, encodedEvents.map(Jobs.queued(store, UUID.randomUUID().toString, _)))
+            }
             val batch             = Batch(
               values,
               streams,
               Queues(
-                add = folds.filter(_ => events.nonEmpty).map(work => Entries(work.queue, instance.id, encodedEvents)).toVector ++ commands,
+                add = folds.filter(_ => events.nonEmpty).map(work => Entries(work.queue, instance.id, encodedEvents)).toVector ++ jobs ++ commands,
                 finish = taken.map(claim => (claim = claim, done = 1))
               )
             )
@@ -202,9 +229,9 @@ final private[runtime] class Instances[C, V, D <: Model.Member[C]](val aggregate
 
     private def receipt(as: String): Key[V] = Key(List("receipt", name, as), instance.id)
 
-    private def encoded(outcome: Either[E, A], sender: V): V = {
+    private def encoded(outcome: Either[E, A], from: List[V]): V = {
       val (rejection, value) = formats.outcomes(command).encode(outcome)
-      store.records.encode(Record(rejection.toList, List(formats.command.encode(command), sender, value)))
+      store.records.encode(Record(rejection.toList, (formats.command.encode(command) :: from) :+ value))
     }
 
     /**
@@ -220,11 +247,11 @@ final private[runtime] class Instances[C, V, D <: Model.Member[C]](val aggregate
       */
     private def repeated(first: V): CIO[Either[E, A]] =
       runCodec(store.records.decode(first) match {
-        case Record(names, List(sent, sender, outcome)) => (formats.command.decode(sent), contexts.decode(sender), names.headOption, outcome)
-        case other                                      => throw new IllegalArgumentException(s"$other isn't a receipt.")
-      }).flatMap { (sent, sender, rejection, outcome) =>
+        case Record(names, sent :: (from :+ outcome)) => (formats.command.decode(sent), unkept(from), names.headOption, outcome)
+        case other                                    => throw new IllegalArgumentException(s"$other isn't a receipt.")
+      }).flatMap { (sent, from, rejection, outcome) =>
         // The outcome has the types of this command's, since it is the outcome of the same one.
-        if (sent == command && sender == context) runCodec(formats.outcomes(command).decode(rejection, outcome).asInstanceOf[Either[E, A]])
+        if (sent == command && from == context) runCodec(formats.outcomes(command).decode(rejection, outcome).asInstanceOf[Either[E, A]])
         else CIO.fail(IdReuse(name, id.toString, as.getOrElse("")))
       }
   }

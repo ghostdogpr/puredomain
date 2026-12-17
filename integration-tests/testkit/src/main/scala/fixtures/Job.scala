@@ -6,7 +6,7 @@ import crucible.*
   * A job whose states are a sealed trait that groups some of them. A paused job goes back to the queue if it hasn't made
   * progress yet.
   */
-object Job extends StateMachine[String, Any] {
+object Job extends StateMachine[String, Unit] {
   sealed trait State
 
   object State {

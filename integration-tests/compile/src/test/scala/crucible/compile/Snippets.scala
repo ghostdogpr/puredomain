@@ -52,7 +52,7 @@ object Snippets {
   def aggregate(
     decide: String = "set(state.add(amount)); state.value",
     members: String = "",
-    context: String = "Any",
+    context: String = "Unit",
     model: String = "Unit",
     parent: String = "Aggregate"
   ): String =
@@ -103,7 +103,7 @@ object Snippets {
        |
        |import crucible.*
        |
-       |object Player extends StateMachine[String, Any] {
+       |object Player extends StateMachine[String, Unit] {
        |  enum State {
        |    case Idle
        |    case Playing(at: Int)

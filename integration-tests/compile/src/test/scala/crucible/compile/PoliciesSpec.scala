@@ -4,7 +4,7 @@ import Snippets.{aggregate, lineOf, Error}
 
 class PoliciesSpec extends CompileSuite {
 
-  private def policy(react: String, caps: String = "Payments", members: String = "", context: String = "Any", model: String = "Unit"): String =
+  private def policy(react: String, caps: String = "Payments", members: String = "", context: String = "Unit", model: String = "Unit"): String =
     aggregate(
       decide = "emit(Event.Added(amount)); state.value",
       members = "enum Event { case Added(amount: Int) }",
@@ -12,10 +12,10 @@ class PoliciesSpec extends CompileSuite {
       model = model
     ) +
       s"""
-         |trait Payments { def charge(counter: String): Int }
+         |trait Payments { def charge(counter: String)(using CallContext): Int }
          |object Payments extends Capability[Payments]
          |
-         |trait Mail { def write(text: String): Unit }
+         |trait Mail { def write(text: String)(using CallContext): Unit }
          |object Mail extends Capability[Mail]
          |
          |object Billing extends Policy[$caps] {
@@ -81,10 +81,10 @@ class PoliciesSpec extends CompileSuite {
     )
   }
 
-  test("a policy sends a command without a context only when its aggregate accepts Unit as one") {
+  test("a policy sends a command without a context only when its aggregate reads none, with Unit, even in a model that has one") {
     val add      = "send(Counter(counter, Counter.Command.Add(1)))"
     assertCompiles(policy(add))
-    assertCompiles(policy(add, context = "Unit"))
+    assertCompiles(policy(add, model = "Customer"))
     val customer = policy(add, context = "Customer", model = "Customer")
     assertErrors(
       customer,

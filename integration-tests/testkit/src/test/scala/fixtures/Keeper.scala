@@ -3,7 +3,7 @@ package fixtures
 import crucible.*
 
 trait Later {
-  def keep(send: () => Unit): Unit
+  def keep(send: () => Unit)(using CallContext): Unit
 }
 
 object Later extends Capability[Later]
@@ -11,7 +11,7 @@ object Later extends Capability[Later]
 /**
   * A task that counts what is added to it, and runs a function that its command holds.
   */
-object Task extends Aggregate[String, Any] {
+object Task extends Aggregate[String, Unit] {
   type State = Int
 
   enum Event {

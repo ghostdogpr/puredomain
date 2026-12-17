@@ -17,6 +17,31 @@ object Macros {
   )(using Quotes): Expr[Machine[S, C, E, Ev, Ctx, Id]] = new MachineReader.Reader[S, C, E]().states(initial, cases)
 
   /**
+    * The model with the context `C` that lists `aggregates`, or an error with a line for each that reads neither `C` nor
+    * `Unit`.
+    */
+  def listing[C: Type, G <: Decider: Type](aggregates: Expr[Seq[G]])(using Quotes): Expr[Model[C, G & Model.Member[C], Nothing]] = {
+    import quotes.reflect.*
+    def short(t: TypeRepr): String           = t.show(using Printer.TypeReprShortCode)
+    // The context of an abstract type is shown by its upper bound.
+    def context(t: TypeRepr): String         = t.memberType(t.typeSymbol.typeMember("Context")) match {
+      case TypeBounds(_, upper) => short(upper.dealias)
+      case alias                => short(alias.dealias)
+    }
+    def members(t: TypeRepr): List[TypeRepr] = t.dealias match {
+      case OrType(left, right) => members(left) ++ members(right)
+      case AnnotatedType(t, _) => members(t)
+      case t                   => List(t)
+    }
+    val wrongs                               = members(TypeRepr.of[G]).filterNot(_ <:< TypeRepr.of[Model.Member[C]]).map { t =>
+      val name = if (t.termSymbol.exists) t.termSymbol.name else short(t)
+      s"$name reads ${Members.article(context(t))}. An aggregate reads the model's context, ${short(TypeRepr.of[C])}, or none, with Unit."
+    }
+    if (wrongs.nonEmpty) report.errorAndAbort(wrongs.distinct.mkString("\n"))
+    '{ Model.listed[C, G & Model.Member[C]](${ aggregates.asExprOf[Seq[G & Model.Member[C]]] }.toList) }
+  }
+
+  /**
     * The capability `T` that the cases of a policy are given, or an error at the call that uses it.
     */
   def capability[T: Type](using Quotes): Expr[T] = {

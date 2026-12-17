@@ -22,7 +22,7 @@ object Runtime {
   ): ZLayer[Any, RuntimeFailure, Runtime[model.type]] =
     ZLayer.scoped {
       ZIO
-        .acquireRelease(ZIO.suspendSucceed(Engine.open(model, store, formats).lower.refineToOrDie[RuntimeFailure]))(_.close.lower.orDie)
+        .acquireRelease(ZIO.suspendSucceed(Engine.open(model, store, formats, Nil, None).lower.refineToOrDie[RuntimeFailure]))(_.close.lower.orDie)
         .map(new Runtime[model.type](_))
     }
 

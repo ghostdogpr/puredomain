@@ -32,7 +32,7 @@ class RuntimesSpec extends CompileSuite {
   }
 
   test("a command is sent with the context of the model, whatever its type") {
-    val code = aggregate(context = "Any", model = "Customer") +
+    val code = aggregate(context = "Unit", model = "Customer") +
       application("def serve(counters: Runtime[Counters.type])(using Abort[Any]) = counters.send(Counter(\"a\", Counter.Command.Add(1)))")
     assertApplicationErrors(
       code,
@@ -47,7 +47,7 @@ class RuntimesSpec extends CompileSuite {
 
   test("what a model doesn't list, and a context of another type, are named where they are used, by the test runtime too") {
     val code                    = aggregate(members = query("state.value", error = "Nothing"), model = "Customer").replace("(Counter)\n", "(Counter)(Sums)\n") +
-      """object Tally extends Aggregate[String, Any] {
+      """object Tally extends Aggregate[String, Unit] {
         |  case class State(value: Int)
         |  enum Command[+E, +A] { case Up extends Command[Nothing, Int] }
         |  def initial = State(0)
@@ -150,26 +150,38 @@ class RuntimesSpec extends CompileSuite {
     )
   }
 
-  test("a model with policies, or with two members of the same name, is refused where the runtime is created") {
-    val policy = aggregate().replace("Model[Unit](Counter)", "Model[Unit](Counter)(Alerts)") +
-      "object Alerts extends Policy[Unit] { val on = from(Counter) { case _ => () } }" +
-      application("def memory = Runtime(Counters, Store.inMemory())")
-    assertApplicationErrors(policy, Error(lineOf(policy, "def memory"), "This runtime doesn't run policies yet. Leave Alerts out of the model."))
-    val same   = aggregate().replace("Model[Unit](Counter)", "Model[Unit](Counter)(Other.Counter)") +
-      "object Other { object Counter extends View[Int, Int] { def initial = 0; val on = from(snippet.Counter) { case _ => () } } }" +
-      application("def memory = Runtime(Counters, Store.inMemory())")
-    assertApplicationErrors(
-      same,
-      Error(
-        lineOf(same, "def memory"),
-        "The model lists snippet.Counter and snippet.Other.Counter, which would both be stored as Counter. Rename one."
+  test("a model with two members of the same name, a view or a policy too, is refused where the runtime is created") {
+    for (member <- List("View[Int, Int] { def initial = 0", "Policy[Unit] {")) {
+      val same = aggregate().replace("Model[Unit](Counter)", "Model[Unit](Counter)(Other.Counter)") +
+        s"object Other { object Counter extends $member; val on = from(snippet.Counter) { case _ => () } } }" +
+        application("def memory = Runtime(Counters, Store.inMemory())")
+      assertApplicationErrors(
+        same,
+        Error(
+          lineOf(same, "def memory"),
+          "The model lists snippet.Counter and snippet.Other.Counter, which would both be stored as Counter. Rename one."
+        )
       )
-    )
+    }
+  }
+
+  test("a runtime of a model with policies is given the capabilities that they call") {
+    val code = aggregate().replace("Model[Unit](Counter)", "Model[Unit](Counter)(Billing)") +
+      """trait Payments { def charge(counter: String)(using CallContext): Int }
+        |object Payments extends Capability[Payments]
+        |object Billing extends Policy[Payments] { val on = from(Counter) { case _ => () } }
+        |""".stripMargin +
+      application("""final class Card extends Payments { def charge(counter: String)(using call: CallContext): Int = 1 }
+                    |  def memory = Runtime(Counters, Store.inMemory(), new Card)
+                    |  def texts(store: TextStore) = Runtime(Counters, store, new Card)""".stripMargin)
+    assertApplicationErrors(code)
   }
 
   test("a runtime needs the own types of its model and of its store") {
-    val code = domain + application("""def widened(store: Store) = Runtime(Counters, store)
-                                      |  def inline = Runtime(Model[Unit](Counter), Store.inMemory())""".stripMargin)
+    val code = domain + application(
+      """def widened(store: Store) = Runtime(Counters, store)
+                                      |  def generic[G <: Model.Member[Unit]](model: Model[Unit, G, Nothing]) = Runtime(model, Store.inMemory())""".stripMargin
+    )
     assertApplicationErrors(
       code,
       Error(
@@ -177,8 +189,8 @@ class RuntimesSpec extends CompileSuite {
         "The type of the store doesn't say how it stores values. Give the runtime a store whose type is its own, such as InMemoryStore, instead of Store."
       ),
       Error(
-        lineOf(code, "def inline"),
-        "The members of the model are unknown here, since its type lists Singleton, which isn't an object. Declare the model as a val whose type lists its objects, such as val Shop = Model[Customer](Order)."
+        lineOf(code, "def generic"),
+        "The members of the model are unknown here, since its type lists G, which isn't an object. Declare the model as a val whose type lists its objects, such as val Shop = Model[Customer](Order)."
       )
     )
   }

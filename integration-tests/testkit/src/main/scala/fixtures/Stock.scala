@@ -5,7 +5,7 @@ import crucible.*
 /**
   * The stock of an item. It deliberately accepts quantities that aren't positive, so that its rules break.
   */
-object Stock extends Aggregate[String, Any] {
+object Stock extends Aggregate[String, Unit] {
   final case class State(stock: Int) {
     def restock(quantity: Int): State = State(stock + quantity)
     def reserve(quantity: Int): State = State(stock - quantity)

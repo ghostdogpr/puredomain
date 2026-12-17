@@ -8,7 +8,7 @@ final case class Sku(value: String)
   * The stock of one item, derived from its restocks and reservations. Any customer may restock or reserve it, so it
   * reads no context. Quantities are positive.
   */
-object Inventory extends EventSourced[Sku, Any] {
+object Inventory extends EventSourced[Sku, Unit] {
   final case class State(stock: Int) {
     def restock(quantity: Int): State = State(stock + quantity)
     def reserve(quantity: Int): State = State(stock - quantity)

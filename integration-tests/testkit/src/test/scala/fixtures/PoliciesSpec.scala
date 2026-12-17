@@ -2,21 +2,22 @@ package fixtures
 
 import scala.collection.mutable
 
+import crucible.CallContext
 import crucible.testkit.*
 
 class PoliciesSpec extends munit.FunSuite {
 
   final private class FakePayments(answer: Answer) extends Payments {
-    val charged                         = mutable.ListBuffer.empty[String]
-    def charge(booking: String): Answer = {
+    val charged                                            = mutable.ListBuffer.empty[String]
+    def charge(booking: String)(using CallContext): Answer = {
       charged += booking
       answer
     }
   }
 
   final private class FakeMail extends Mail {
-    val written                               = mutable.ListBuffer.empty[(String, String)]
-    def write(to: String, text: String): Unit = written += ((to, text))
+    val written                                                  = mutable.ListBuffer.empty[(String, String)]
+    def write(to: String, text: String)(using CallContext): Unit = written += ((to, text))
   }
 
   test("a policy reacts to the events of two aggregates, calls its capabilities and sends commands that are decided before send returns") {
@@ -26,6 +27,25 @@ class PoliciesSpec extends munit.FunSuite {
     assertEquals(runtime.state(Seat, 7), Seat.State(Some("ann")))
     assertEquals(runtime.state(Booking, "ann"), Booking.State.Confirmed("p-1"))
     assertEquals(mail.written.toList, List("ann" -> "confirmed"))
+  }
+
+  test("each call of a policy has its own key, which is the same each time a test runs") {
+    def keys(): List[String] = {
+      val keys      = mutable.ListBuffer.empty[String]
+      val transfers = new Transfers {
+        def transfer(to: String, amount: Int)(using call: CallContext): String = {
+          keys += call.key
+          s"t-$to"
+        }
+      }
+      val notices   = new Notices { def tell(to: String, text: String)(using call: CallContext): Unit = keys += call.key }
+      val runtime   = TestRuntime(Refunding, transfers, notices)
+      runtime.send(Refund("ann", Refund.Command.Ask(10)))
+      runtime.send(Refund("bob", Refund.Command.Ask(20)))
+      keys.toList
+    }
+    assertEquals(keys(), List("Refunds/1/0", "Refunds/1/2", "Refunds/2/0", "Refunds/2/2"))
+    assertEquals(keys(), keys())
   }
 
   test("a policy sees the rejection of a command it sends") {
@@ -58,11 +78,20 @@ class PoliciesSpec extends munit.FunSuite {
   test("a runtime fails when it isn't given a capability that a policy needs, naming each") {
     assertNoDiff(
       intercept[AssertionError](TestRuntime(Cinema)).getMessage,
-      """|BoxOffice needs Payments.
-         |BoxOffice needs Mail.
+      """|BoxOffice needs a Payments. Give the runtime one.
+         |BoxOffice needs a Mail. Give the runtime one.
          |""".stripMargin
     )
-    assertEquals(intercept[AssertionError](TestRuntime(Cinema, FakeMail())).getMessage, "BoxOffice needs Payments.")
+    assertEquals(intercept[AssertionError](TestRuntime(Cinema, FakeMail())).getMessage, "BoxOffice needs a Payments. Give the runtime one.")
+  }
+
+  test("a runtime fails when the retries of a policy are invalid, as a runtime would refuse them, with its other problems") {
+    val invalid = "Hasty's retries are invalid: attempts is 0, and must be at least 1, max is shorter than first."
+    assertEquals(intercept[AssertionError](TestRuntime(Hastily)).getMessage, invalid)
+    assertEquals(
+      intercept[AssertionError](TestRuntime(crucible.Model[Unit](Points)(Hasty))).getMessage,
+      s"Hasty reads events from Refund. Add Refund to this model.\n$invalid"
+    )
   }
 
   test("a runtime fails when a policy reads the events of an aggregate that its model doesn't list, or sends it a command") {
@@ -80,7 +109,7 @@ class PoliciesSpec extends munit.FunSuite {
 
   test("a policy can't send a command once it has handled the event, or while a command that it sent is decided") {
     var kept    = List.empty[() => Unit]
-    val later   = new Later { def keep(send: () => Unit): Unit = kept = send :: kept }
+    val later   = new Later { def keep(send: () => Unit)(using CallContext): Unit = kept = send :: kept }
     val runtime = TestRuntime(crucible.Model[Unit](Task)(Keeper), later)
     val message = "Keeper can only send commands while it handles an event."
     runtime.send(Task("a", Task.Command.Add))
@@ -92,7 +121,7 @@ class PoliciesSpec extends munit.FunSuite {
   test("a policy can't send a command once it failed to handle the event") {
     var kept    = List.empty[() => Unit]
     val later   = new Later {
-      def keep(send: () => Unit): Unit = {
+      def keep(send: () => Unit)(using CallContext): Unit = {
         kept = send :: kept
         throw new IllegalStateException("down")
       }
@@ -105,7 +134,7 @@ class PoliciesSpec extends munit.FunSuite {
 
   test("the events of a command that a capability sends to the runtime are handled after those before them") {
     var call    = () => ()
-    val later   = new Later { def keep(send: () => Unit): Unit = call() }
+    val later   = new Later { def keep(send: () => Unit)(using CallContext): Unit = call() }
     val mail    = new FakeMail
     val runtime = TestRuntime(crucible.Model[Unit](Task)(Keeper, Journal), later, mail)
     call = () => {

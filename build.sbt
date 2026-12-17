@@ -34,6 +34,7 @@ lazy val root = project
   .aggregate(runtime.projectRefs *)
   .aggregate(runtimeTests.projectRefs *)
   .aggregate(compileTests)
+  .aggregate(examplesApp)
 
 lazy val core = library(projectMatrix in file("core"), "crucible-core")
   .settings(libraryDependencies += "com.github.ghostdogpr" %% "purelogic" % purelogicVersion)
@@ -110,6 +111,18 @@ def userProject(matrix: ProjectMatrix): ProjectMatrix =
     .jvmPlatform(Seq(scalaNextVersion), Nil, userRow(VirtualAxis.jvm, jvmSettings :+ (Test / fork := true)))
     .jsPlatform(Seq(scalaNextVersion), Nil, userRow(VirtualAxis.js, Nil))
     .nativePlatform(Seq(scalaNextVersion), Nil, userRow(VirtualAxis.native, nativeSettings))
+
+// It wires a runtime, so it isn't in safe mode.
+lazy val examplesApp = project
+  .in(file("examples-app"))
+  .dependsOn(examples.finder(VirtualAxis.jvm)(scalaNextVersion), runtime.finder(VirtualAxis.jvm, directBackend)(scala3Version))
+  .settings(commonSettings, runtimeSettings)
+  .settings(
+    publish / skip                         := true,
+    scalaVersion                           := scalaNextVersion,
+    libraryDependencies += "org.scalameta" %% "munit" % munitVersion % Test,
+    Test / fork                            := true
+  )
 
 def userRow(platform: VirtualAxis.PlatformAxis, settings: Seq[Def.Setting[?]]): Project => Project =
   _.dependsOn(core.finder(platform)(scala3Version), testkit.finder(platform)(scala3Version) % Test).settings(settings)

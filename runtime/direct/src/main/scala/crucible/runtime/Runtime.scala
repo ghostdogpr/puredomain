@@ -3,7 +3,7 @@ package crucible.runtime
 export purelogic.Abort
 
 import crucible.{Model, Query, Request, Subscriber, View}
-import crucible.runtime.internal.Engine
+import crucible.runtime.internal.{Backend, Engine}
 
 /**
   * The runtime of the model `M`, as in `Runtime[Shop.type]`:
@@ -23,25 +23,43 @@ import crucible.runtime.internal.Engine
 final class Runtime[M <: Model[?, ?, ?]] private (private val engine: Engine.ForModel[M]) extends AutoCloseable {
 
   /**
-    * Stops folding events and firing deadlines. Other runtimes that share the store, or the next one, take over.
+    * Stops folding events, firing deadlines and running policies. Other runtimes that share the store, or the next one, take
+    * over.
     */
   def close(): Unit = engine.close.lower
+
+  /**
+    * The events that the policies failed to handle, by any runtime that shares the store.
+    */
+  def deadLetters: List[DeadLetter] = engine.deadLetters.lower
+
+  /**
+    * Queues the event of `letter` again for its policy, with a new budget of retries and the same keys. It returns `false`
+    * if the letter was replayed or dropped already, and doesn't wait for the policy.
+    */
+  def replay(letter: DeadLetter): Boolean = engine.replay(letter).lower
+
+  /**
+    * Removes `letter`, and returns `false` if it was replayed or dropped already.
+    */
+  def drop(letter: DeadLetter): Boolean = engine.drop(letter).lower
 }
 
 object Runtime extends SendOnce {
 
   /**
-    * Runs `model` on `store`, until it is closed:
+    * Runs `model` on `store`, until it is closed. Its policies call `capabilities`, each found by the trait it extends:
     * {{{
-    * Using.resource(Runtime(Shop, store))(shop => serve(shop))
+    * Using.resource(Runtime(Shop, store, BankPayments(bank)))(shop => serve(shop))
     * }}}
     * Several runtimes, on one node or on many, can run the same model on the same store. The store must be able to keep every
-    * type of the model, or this is a compile error. During a rolling deploy, a change to what a view reads only counts for
-    * the commands handled after every older node has stopped.
+    * type of the model, or this is a compile error.
+    * It fails, naming each problem, when the model can't run with them. During a rolling deploy, a change to what a view
+    * reads only counts for the commands handled after every older node has stopped.
     */
-  def apply[C, G <: Model.Member[C], W <: Subscriber](model: Model[C, G, W], store: Store)(
+  def apply[C, G <: Model.Member[C], W <: Subscriber](model: Model[C, G, W], store: Store, capabilities: Any*)(
     using formats: Formats[C, G, W, store.Stored, store.Format]
-  ): Runtime[model.type] = new Runtime[model.type](Engine.open(model, store, formats).lower)
+  ): Runtime[model.type] = new Runtime[model.type](Engine.open(model, store, formats, capabilities, Some(Backend.await)).lower)
 
   extension [C, G <: Model.Member[C], W <: Subscriber](runtime: Runtime[? <: Model[C, G, W]]) {
 

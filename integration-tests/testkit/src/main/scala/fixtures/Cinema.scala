@@ -3,7 +3,7 @@ package fixtures
 import crucible.*
 
 trait Payments {
-  def charge(booking: String): Answer
+  def charge(booking: String)(using CallContext): Answer
 }
 
 enum Answer {
@@ -14,7 +14,7 @@ enum Answer {
 object Payments extends Capability[Payments]
 
 trait Mail {
-  def write(to: String, text: String): Unit
+  def write(to: String, text: String)(using CallContext): Unit
 }
 
 object Mail extends Capability[Mail]
@@ -22,7 +22,7 @@ object Mail extends Capability[Mail]
 /**
   * A seat, which one booking holds at a time.
   */
-object Seat extends Aggregate[Int, Any] {
+object Seat extends Aggregate[Int, Unit] {
   final case class State(booking: Option[String]) {
     def heldBy(booking: String): State = State(Some(booking))
     def free: State                    = State(None)
@@ -53,7 +53,7 @@ object Seat extends Aggregate[Int, Any] {
 /**
   * A booking of a seat, which expires when nothing confirms or refuses it within 10 minutes.
   */
-object Booking extends StateMachine[String, Any] {
+object Booking extends StateMachine[String, Unit] {
   enum State {
     case New
     case Requested(seat: Int)

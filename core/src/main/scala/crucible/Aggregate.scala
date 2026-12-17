@@ -12,7 +12,7 @@ import purelogic.{Abort, Reader, Writer}
   * {{{
   * import crucible.*
   *
-  * object Account extends Aggregate[AccountId, Any] {
+  * object Account extends Aggregate[AccountId, Unit] {
   *   case class State(balance: Int) {
   *     def withdraw(amount: Int): State = State(balance - amount)
   *   }
@@ -36,8 +36,8 @@ import purelogic.{Abort, Reader, Writer}
   * as `Account(alice, Withdraw(20))`, and asks a query that a method builds, such as `Account.balance(alice)`.
   *
   * Each command and query comes with the model's context, such as who sends it, and the aggregate reads it with
-  * `context`. A model only lists the aggregate if the model's context is of type `C`, so an aggregate that reads no
-  * context declares `Any`.
+  * `context`. A model only lists the aggregate if the model's context is of type `C`, or if `C` is `Unit`, as for an
+  * aggregate that reads no context.
   *
   * A command can emit events of its `Event` type with `emit`, which the views of the model fold once the command is
   * accepted. It can also send a command to its own instance later with `schedule`. A rejected command emits and schedules
@@ -68,9 +68,11 @@ trait Aggregate[I, C] extends Commands[I, C] {
 /**
   * What an [[Aggregate]] and an [[EventSourced]] aggregate share: their commands and how a caller sends them.
   */
-private[crucible] trait Commands[I, C] extends Decider {
+private[crucible] trait Commands[I, C](using reads: Decider.Reads[C]) extends Decider {
   final type Id      = I
   final type Context = C
+
+  final private[crucible] def readsNone: Boolean = reads.none
 
   /**
     * The commands, as one enum. Each case declares its rejections, a union or `Nothing`, and its reply, so a

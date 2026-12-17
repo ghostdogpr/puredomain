@@ -21,7 +21,12 @@ final class Sample[A] private (val first: A, private val more: List[A]) {
   def values: List[A] = first :: more
 }
 
-object Sample extends LowPrioritySamples {
+object Sample {
+
+  /**
+    * The context of an aggregate that reads none, whose only sample is `()`.
+    */
+  given unit: Sample[Unit] = Sample(())
 
   /**
     * The samples `first` and `more`, in this order, each once.
@@ -65,12 +70,4 @@ object Sample extends LowPrioritySamples {
 
   @publicInBinary private[testkit] def option[A](sample: Sample[A]): Sample[Option[A]] = new Sample(None, sample.values.map(Some(_)))
   @publicInBinary private[testkit] def list[A](sample: Sample[A]): Sample[List[A]]     = new Sample(Nil, sample.values.map(List(_)))
-}
-
-trait LowPrioritySamples {
-
-  /**
-    * The context of an aggregate that reads none, such as `Any`, whose only sample is `()`.
-    */
-  given unit[A >: Unit]: Sample[A] = Sample(())
 }

@@ -4,19 +4,21 @@ import scala.concurrent.duration.*
 
 import kyo.compat.*
 
-import crucible.{Decider, Model, Query, Request, Subscriber, View}
+import crucible.{Decider, Model, Policy, Query, Request, Subscriber, View}
 import crucible.internal.Members
 import crucible.runtime.{Formats, Store}
 import crucible.runtime.internal.Operations.*
 
 /**
   * Runs a model on a store, in the effect of the backend: it decides commands, answers queries and reads views for callers,
-  * and folds events and fires deadlines in the background, until it is closed.
+  * and folds events, fires deadlines and runs the jobs of policies in the background, until it is closed.
   */
 final private[runtime] class Engine[C, V] private (
   store: Store { type Stored = V },
   instances: List[Instances[C, V, ?]],
   values: List[ViewValues[V, ?, ?]],
+  jobs: List[Jobs[C, V]],
+  letters: DeadLetters[V],
   stop: CLatch,
   stopped: CLatch
 ) {
@@ -32,6 +34,8 @@ final private[runtime] class Engine[C, V] private (
   def read(entry: View.Entry[View[?, ?]]): CIO[entry.view.Value] =
     listed(values)(_.view, entry.view).asInstanceOf[ViewValues[V, entry.view.Key, entry.view.Value]].read(entry.key)
 
+  export letters.{all as deadLetters, drop, replay}
+
   /**
     * Stops the background work, and returns once it has stopped. What it was doing is left in the store, where any runtime
     * can take it.
@@ -45,7 +49,7 @@ final private[runtime] class Engine[C, V] private (
   private def of(aggregate: Model.Member[C]): Instances[C, V, aggregate.type] =
     listed(instances)(_.aggregate, aggregate).asInstanceOf[Instances[C, V, aggregate.type]]
 
-  private val work: Map[String, Work[V]] = instances.flatMap(_.work).map(one => one.queue -> one).toMap
+  private val work: Map[String, Work[V]] = (instances.flatMap(_.work) ++ jobs.map(_.work)).map(one => one.queue -> one).toMap
   private val queues                     = work.keys.toList
 
   private def step: CIO[Unit] =
@@ -56,7 +60,7 @@ final private[runtime] class Engine[C, V] private (
           background.attempt(one.handle(taken))(logged(s"${one.describe(taken.id)} failed. It is tried again in $Lease.", _))
         case None               => CIO.sleep(Poll)
       }
-    })(e => logged("The store can't be reached for views and deadlines.", e).flatMap(_ => CIO.sleep(Pause)))
+    })(e => logged("The store can't be reached for views, deadlines and policies.", e).flatMap(_ => CIO.sleep(Pause)))
 
   private def logged(message: String, error: Throwable): CIO[Unit] = CIO.defer(logger.log(System.Logger.Level.ERROR, message, error))
 }
@@ -80,25 +84,47 @@ private[runtime] object Engine {
 
   private lazy val logger = System.getLogger("crucible.runtime")
 
+  /**
+    * Opens the engine of `model`, which runs its policies only with `await`. It fails, naming each problem, when the model
+    * can't run.
+    */
   def open[C, G <: Model.Member[C], W <: Subscriber, V, F[_]](
     model: Model[C, G, W],
     store: Store { type Stored = V },
-    formats: Formats[C, G, W, V, F]
+    formats: Formats[C, G, W, V, F],
+    capabilities: Seq[Any],
+    await: Option[Jobs.Await]
   ): CIO[Engine[C, V]] = {
-    val unlisted = Members.unlistedSources(model)
-    if (unlisted.nonEmpty) throw new IllegalArgumentException(unlisted.mkString("\n"))
+    val policies = model.subscribers.collect { case policy: Policy[?] => policy }
+    val problems = Members.problems(model, capabilities)
+    if (problems.nonEmpty) throw new IllegalArgumentException(problems.mkString("\n"))
     val values   = model.subscribers.collect { case view: View[?, ?] => new ViewValues(listed(formats.views)(_.view, view), store) }
+    val reads    = policies.flatMap(policy => Model.once(policy.on.all.map(_.aggregate)).map((policy, _)))
 
     // Its type parameters name the types of the member.
     def instancesOf[I, S, Ev, Cmd](one: Formats.Aggregate[C, V, I, S, Ev, Cmd]): Instances[C, V, ?] = {
       val folding = values.filter(_.view.on.all.exists(_.aggregate eq one.aggregate))
-      new Instances[C, V, one.aggregate.type](one.aggregate)(store, formats.context, one, folding)
+      val queues  = reads.collect { case (policy, aggregate) if aggregate eq one.aggregate => Jobs.queue(Members.name(policy), one.name) }
+      new Instances[C, V, one.aggregate.type](one.aggregate)(store, formats.context, one, folding, queues)
     }
 
     val instances = model.aggregates.map(aggregate => instancesOf(listed(formats.aggregates)(_.aggregate, aggregate)))
+    val letters   = new DeadLetters[V](store, policies.map(Members.name))
+    val jobs      = for {
+      waits               <- await.toList
+      (policy, aggregate) <- reads
+    } yield new Jobs[C, V](
+      policy,
+      listed(formats.aggregates)(_.aggregate, aggregate),
+      store,
+      capabilities,
+      listed(instances)(_.aggregate, _),
+      letters,
+      waits
+    )
     CLatch.init(1).flatMap { stop =>
       CLatch.init(1).flatMap { stopped =>
-        val engine = new Engine[C, V](store, instances, values, stop, stopped)
+        val engine = new Engine[C, V](store, instances, values, jobs, letters, stop, stopped)
         engine.start.map(_ => engine)
       }
     }

@@ -6,7 +6,7 @@ import crucible.*
   * The points of each member, derived from what they earn and spend. Earning deliberately accepts points that aren't
   * positive, so that its rule breaks.
   */
-object Points extends EventSourced[String, Any] {
+object Points extends EventSourced[String, Unit] {
   final case class State(balance: Int) {
     def earn(points: Int): State  = State(balance + points)
     def spend(points: Int): State = State(balance - points)
@@ -50,7 +50,7 @@ object Points extends EventSourced[String, Any] {
 /**
   * The friends that a member referred, each once.
   */
-object Referral extends Aggregate[String, Any] {
+object Referral extends Aggregate[String, Unit] {
   final case class State(friends: List[String]) {
     def refer(friend: String): State = State(friends :+ friend)
   }
@@ -80,7 +80,7 @@ object Referral extends Aggregate[String, Any] {
 /**
   * A member's card, which can be blocked.
   */
-object Card extends StateMachine[String, Any] {
+object Card extends StateMachine[String, Unit] {
   enum State {
     case Active
     case Blocked(reason: String)

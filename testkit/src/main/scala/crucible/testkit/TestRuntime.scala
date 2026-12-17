@@ -4,7 +4,7 @@ import scala.annotation.tailrec
 import scala.collection.mutable
 import scala.reflect.ClassTag
 
-import crucible.{Decider, Duration, Model, Policy, Query, Request, Step, Subscriber, View}
+import crucible.{CallContext, Decider, Duration, Model, Policy, Query, Request, Step, Subscriber, View}
 import crucible.internal.Members
 import crucible.testkit.internal.Explorer
 
@@ -20,8 +20,9 @@ import crucible.testkit.internal.Explorer
   * runtime.query(Account.balance(alice))      // Right(10)
   * runtime.state(Account, alice)              // Account.State(10)
   * }}}
-  * The runtime calls the capabilities it is given, usually fakes, when a policy does. Its time is fixed, and only
-  * `advance` moves it.
+  * The runtime calls the capabilities it is given, usually fakes, when a policy does, each with a key that is the same in
+  * each run of the test. What a fake throws reaches the test unless the policy catches it: nothing is retried. Its time is
+  * fixed, and only `advance` moves it.
   */
 final class TestRuntime[M <: Model[?, ?, ?]] private (
   aggregates: List[Decider],
@@ -40,6 +41,7 @@ final class TestRuntime[M <: Model[?, ?, ?]] private (
   // The events that the views and the policies haven't handled yet, in the order they were emitted.
   private val emitted   = mutable.Queue.empty[Emitted]
   private var settling  = false
+  private var jobs      = 0
   // The milliseconds since the runtime was created, and the commands that are sent when it reaches theirs.
   private var now       = 0L
   private val scheduled = mutable.ArrayBuffer.empty[(at: Long, send: () -> Unit)]
@@ -91,6 +93,10 @@ final class TestRuntime[M <: Model[?, ?, ?]] private (
     }
   }
 
+  // The model only lists aggregates that read its context or none, but the compiler can't tell.
+  private def reading(aggregate: Decider)(context: Any): aggregate.Context =
+    (if (aggregate.readsNone) () else context).asInstanceOf[aggregate.Context]
+
   private def by(context: Any): String = Explorer.caller(context).fold("")(c => s" from $c")
 
   // Has the views and the policies handle the events of `outcome`, and those of the commands that the policies send. When a
@@ -103,7 +109,10 @@ final class TestRuntime[M <: Model[?, ?, ?]] private (
           val next = emitted.dequeue()
           if (next.aggregate.keepsHistory) history += next
           values.foreach((view, kept) => fold(view, kept, next))
-          policies.foreach(new Job(_).handle(next))
+          policies.foreach { policy =>
+            jobs += 1
+            new Job(policy, jobs).handle(next)
+          }
         }
       finally settling = false
     }
@@ -120,10 +129,11 @@ final class TestRuntime[M <: Model[?, ?, ?]] private (
         kept(key) = change(kept.get(key).fold(view.initial)(_.asInstanceOf[V]))
       })
 
-  final private class Job[Caps](policy: Policy[Caps]) extends Policy.Job {
+  final private class Job[Caps](policy: Policy[Caps], number: Int) extends Policy.Job {
     // Whether the policy can send now: not while a command that it sent is decided, nor once it has handled the event.
     // Capture checking can't track a policy's send, so a function that a case stores could still call it then.
-    private var open = true
+    private var open     = true
+    private var position = 0
 
     def handle(event: Emitted): Unit =
       try policy.on.all.exists(from => event.of(from.aggregate).exists(from.handle(_)(policy.needs, this))): Unit
@@ -135,6 +145,7 @@ final class TestRuntime[M <: Model[?, ?, ?]] private (
         val to = Explorer.name(request.aggregate)
         throw new AssertionError(s"${Explorer.name(policy)} sends commands to $to. Add $to to this model.")
       }
+      position += 1
       open = false
       val outcome = decide(request, context)
       open = true
@@ -142,7 +153,12 @@ final class TestRuntime[M <: Model[?, ?, ?]] private (
     }
 
     def capability[A](tag: ClassTag[A]): A =
-      find(capabilities, tag).getOrElse(throw new AssertionError(needs(policy, tag)))
+      Members.find(capabilities, tag).getOrElse(throw new AssertionError(s"${Explorer.name(policy)} has no ${Members.name(tag.runtimeClass)}."))
+
+    def call(): CallContext = {
+      position += 1
+      new CallContext(s"${Explorer.name(policy)}/$number/${position - 1}")
+    }
   }
 }
 
@@ -150,18 +166,11 @@ object TestRuntime extends SendOnce {
 
   /**
     * A runtime for `model`, in which no instance has accepted a command yet, and whose policies call `capabilities`, each
-    * found by the trait it extends. It fails, naming each, when a policy needs a capability that isn't given, or when a
-    * view or a policy handles the events of an aggregate that the model doesn't list, since no command could reach that
-    * aggregate.
+    * found by the trait it extends. It fails, naming each problem, where a runtime would refuse to run them.
     */
   def apply[C, G <: Model.Member[C], W <: Subscriber](model: Model[C, G, W], capabilities: Any*): TestRuntime[model.type] = {
-    val missing  = for {
-      case policy: Policy[?] <- model.subscribers
-      tag <- policy.needs.tags
-      if find(capabilities, tag).isEmpty
-    } yield needs(policy, tag)
-    val problems = Members.unlistedSources(model) ++ missing
-    if (problems.nonEmpty) throw new AssertionError(problems.distinct.mkString("\n"))
+    val problems = Members.problems(model, capabilities)
+    if (problems.nonEmpty) throw new AssertionError(problems.mkString("\n"))
     new TestRuntime[model.type](model.aggregates, model.subscribers, capabilities)
   }
 
@@ -172,7 +181,8 @@ object TestRuntime extends SendOnce {
       * command leaves and has the views and the policies handle the events it emitted, in order. A command that breaks an
       * invariant or a step invariant of its aggregate throws an `AssertionError` that names it.
       */
-    def send[E, A](request: Request[G, E, A], context: C): Either[E, A] = runtime.settled(runtime.decide(request, context))
+    def send[E, A](request: Request[G, E, A], context: C): Either[E, A] =
+      runtime.settled(runtime.decide(request, runtime.reading(request.aggregate)(context)))
 
     /**
       * Sends `request` as above, once: sending it again to the same instance with the same `id` and the same
@@ -180,10 +190,11 @@ object TestRuntime extends SendOnce {
       */
     def send[E, A](request: Request[G, E, A], context: C, id: String): Either[E, A] = {
       val receipts = runtime.instance(request.aggregate)(request.id).receipts
-      val receipt  = receipts.getOrElseUpdate(id, (request.command, context, runtime.decide(request, context)))
-      if (receipt.command != request.command || receipt.context != context) {
+      val read     = runtime.reading(request.aggregate)(context)
+      val receipt  = receipts.getOrElseUpdate(id, (request.command, read, runtime.decide(request, read)))
+      if (receipt.command != request.command || receipt.context != read) {
         throw new AssertionError(
-          s"${Explorer.name(request.aggregate)} ${request.id} was sent ${request.command}${runtime.by(context)} with the id of ${receipt.command}${runtime.by(receipt.context)}. Give each command its own id."
+          s"${Explorer.name(request.aggregate)} ${request.id} was sent ${request.command}${runtime.by(read)} with the id of ${receipt.command}${runtime.by(receipt.context)}. Give each command its own id."
         )
       }
       // The outcome has the types of the request's, since it is the outcome of the same command.
@@ -199,7 +210,7 @@ object TestRuntime extends SendOnce {
       * Asks `query` with `context`, returning its rejection or its reply.
       */
     def query[E, A](query: Query[G, E, A], context: C): Either[E, A] =
-      query.aggregate.answer(runtime.state(query.aggregate, query.id), context, query.id)(query.read)
+      query.aggregate.answer(runtime.state(query.aggregate, query.id), runtime.reading(query.aggregate)(context), query.id)(query.read)
 
     /**
       * Asks `query` as above, in a model whose context is `Unit`.
@@ -237,7 +248,7 @@ object TestRuntime extends SendOnce {
     def inspect[S, Ev, E, A](request: Request[G { type State = S; type Event = Ev }, E, A], context: C): Inspection[S, E, A, Ev] = {
       val before = runtime.state(request.aggregate, request.id)
       request.aggregate
-        .run(before, context, request.id)(request.decide)
+        .run(before, runtime.reading(request.aggregate)(context), request.id)(request.decide)
         .fold(
           rejection => Inspection(before, Left(rejection), before, Vector.empty),
           d => Inspection(before, Right(d.reply), d.after, d.events)
@@ -258,10 +269,6 @@ object TestRuntime extends SendOnce {
       */
     def state(aggregate: G, id: aggregate.Id): aggregate.State = runtime.instance(aggregate)(id).state
   }
-
-  private def find[A](capabilities: Seq[Any], tag: ClassTag[A]): Option[A] = capabilities.collectFirst { case tag(found) => found }
-
-  private def needs(policy: Policy[?], tag: ClassTag[?]): String = s"${Explorer.name(policy)} needs ${Explorer.name(tag.runtimeClass)}."
 
   final private class Instance[S](var state: S) {
     val receipts = mutable.HashMap.empty[String, (command: Any, context: Any, outcome: Either[Any, Any])]

@@ -6,7 +6,7 @@ import crucible.*
   * An aggregate with bugs: it divides by what it is given, and one of its views fails on the events of "bad" and of
   * "broken", with an error that isn't an exception for the second one.
   */
-object Fault extends Aggregate[String, Any] {
+object Fault extends Aggregate[String, Unit] {
   final case class State(results: List[Int]) {
     def add(result: Int): State = copy(results :+ result)
   }
