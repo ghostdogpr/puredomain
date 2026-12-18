@@ -4,13 +4,13 @@ val scalaNextVersion = "3.10.1"
 
 val hikariVersion         = "7.1.0"
 val jsoniterVersion       = "2.45.0"
-val kyoCompatVersion      = "1.0.0-RC7"
 val magnumVersion         = "2.0.0"
 val munitVersion          = "1.3.7"
 val munitZioVersion       = "0.4.1"
+val nativeCryptoVersion   = "0.2.0"
 val postgresqlVersion     = "42.7.15"
 val purelogicVersion      = "0.4.1"
-val sageCompatVersion     = "0.6.0"
+val secureRandomVersion   = "1.0.0"
 val testcontainersVersion = "2.0.5"
 val zioVersion            = "2.1.28"
 
@@ -35,8 +35,8 @@ lazy val root = project
   .aggregate(testkitTests.projectRefs *)
   .aggregate(examples.projectRefs *)
   .aggregate(runtime.projectRefs *)
-  .aggregate(postgres.projectRefs *)
   .aggregate(runtimeTests.projectRefs *)
+  .aggregate(zio, postgres, zioTests)
   .aggregate(compileTests)
   .aggregate(examplesApp)
 
@@ -45,97 +45,81 @@ lazy val core = library(projectMatrix in file("core"), "crucible-core")
 
 lazy val testkit = library(projectMatrix in file("testkit"), "crucible-testkit").dependsOn(core)
 
-// The runtime, whose shared sources are compiled for each backend with those of the backend.
+// The runtime, in direct style, whose shared sources are compiled with the Background of JS or the one that the JVM and
+// Native share. Its macros derive the JSON codecs where the runtime is created, in the application.
 lazy val runtime = (projectMatrix in file("runtime"))
   .dependsOn(core)
-  .settings(commonSettings, librarySettings, runtimeSettings)
+  .settings(name := "crucible-runtime", commonSettings, librarySettings)
   .settings(
     libraryDependencies ++= Seq(
-      // Its macros derive the JSON codecs where the runtime is created, in the application.
       "com.github.plokhotnyuk.jsoniter-scala" %% "jsoniter-scala-core"   % jsoniterVersion,
       "com.github.plokhotnyuk.jsoniter-scala" %% "jsoniter-scala-macros" % jsoniterVersion
     )
   )
-  .customRow(
+  .jvmPlatform(Seq(scala3Version), runtimeSettings :+ jvmNativeSources)
+  // The ids of jobs and dead letters are random UUIDs, which need a SecureRandom on Scala.js and on Scala Native, where it
+  // uses OpenSSL.
+  .jsPlatform(
     Seq(scala3Version),
-    Seq(VirtualAxis.jvm, directBackend),
-    backendRow("runtime", "direct")(
-      name                                           := "crucible-runtime-direct",
-      libraryDependencies += "com.github.ghostdogpr" %% "sage-compat-direct" % sageCompatVersion
-    )
+    Seq(libraryDependencies += ("org.scala-js" %% "scalajs-java-securerandom" % secureRandomVersion).cross(CrossVersion.for3Use2_13))
   )
-  .customRow(
+  .nativePlatform(
     Seq(scala3Version),
-    Seq(VirtualAxis.jvm, zioBackend),
-    backendRow("runtime", "zio")(
-      name           := "crucible-runtime-zio",
-      publish / skip := true,
-      libraryDependencies ++= Seq("io.getkyo" %% "kyo-compat-zio" % kyoCompatVersion, "dev.zio" %% "zio" % zioVersion)
-    )
+    nativeSettings ++ Seq(jvmNativeSources, libraryDependencies += "com.github.lolgab" %% "scala-native-crypto" % nativeCryptoVersion)
   )
 
-// The Postgres store, compiled for each backend like the runtime, on whose row of the same backend it depends.
-lazy val postgres = (projectMatrix in file("postgres"))
+lazy val jvmNativeSources = Compile / unmanagedSourceDirectories += (Compile / sourceDirectory).value / "scalajvm-native"
+
+lazy val runtimeJvm = runtime.finder(VirtualAxis.jvm)(scala3Version)
+
+lazy val zio = project
+  .in(file("zio"))
+  .dependsOn(runtimeJvm)
   .settings(commonSettings, librarySettings, runtimeSettings)
-  .settings(libraryDependencies += "com.augustnagro" %% "magnum" % magnumVersion)
-  .customRow(
-    Seq(scala3Version),
-    Seq(VirtualAxis.jvm, directBackend),
-    backendRow("postgres", "direct")(name := "crucible-postgres-direct")
-      .andThen(_.dependsOn(runtime.finder(VirtualAxis.jvm, directBackend)(scala3Version)))
-  )
-  .customRow(
-    Seq(scala3Version),
-    Seq(VirtualAxis.jvm, zioBackend),
-    backendRow("postgres", "zio")(name := "crucible-postgres-zio", publish / skip := true)
-      .andThen(_.dependsOn(runtime.finder(VirtualAxis.jvm, zioBackend)(scala3Version)))
-  )
+  .settings(name := "crucible-zio", publish / skip := true, libraryDependencies += "dev.zio" %% "zio" % zioVersion)
 
-// A user's application, which runs the models of testkitTests on each backend, on each store. The tests run Postgres in
-// Docker.
+lazy val postgres = project
+  .in(file("postgres"))
+  .dependsOn(runtimeJvm)
+  .settings(commonSettings, librarySettings, runtimeSettings)
+  .settings(name := "crucible-postgres", libraryDependencies += "com.augustnagro" %% "magnum" % magnumVersion)
+
+// A user's application, which runs the models of testkitTests. On the JVM, its tests run them on each store, with Postgres
+// in Docker, and a smaller one runs on every platform.
 lazy val runtimeTests = (projectMatrix in file("integration-tests/runtime"))
+  .settings(commonSettings, publish / skip := true, libraryDependencies += "org.scalameta" %% "munit" % munitVersion % Test)
+  .jvmPlatform(
+    Seq(scalaNextVersion),
+    Nil,
+    applicationRow(VirtualAxis.jvm, runtimeSettings)
+      .andThen(
+        _.dependsOn(postgres).settings(
+          libraryDependencies ++= Seq(
+            "org.postgresql"     % "postgresql"                % postgresqlVersion     % Test,
+            "org.testcontainers" % "testcontainers-postgresql" % testcontainersVersion % Test,
+            "com.zaxxer"         % "HikariCP"                  % hikariVersion         % Test
+          ),
+          Test / fork := true
+        )
+      )
+  )
+  .jsPlatform(Seq(scalaNextVersion), Nil, applicationRow(VirtualAxis.js, Nil))
+  .nativePlatform(Seq(scalaNextVersion), Nil, applicationRow(VirtualAxis.native, nativeSettings))
+
+def applicationRow(platform: VirtualAxis.PlatformAxis, settings: Seq[Def.Setting[?]]): Project => Project =
+  _.dependsOn(runtime.finder(platform)(scala3Version), testkitTests.finder(platform)(scalaNextVersion)).settings(settings)
+
+// A ZIO application, whose tests cover what depends on ZIO, on the stores of runtimeTests.
+lazy val zioTests = project
+  .in(file("integration-tests/zio"))
+  .dependsOn(zio, runtimeTests.finder(VirtualAxis.jvm)(scalaNextVersion) % "test->test")
   .settings(commonSettings, runtimeSettings)
   .settings(
-    publish / skip := true,
-    libraryDependencies ++= Seq(
-      "org.scalameta"     %% "munit"                     % munitVersion          % Test,
-      "org.postgresql"     % "postgresql"                % postgresqlVersion     % Test,
-      "org.testcontainers" % "testcontainers-postgresql" % testcontainersVersion % Test,
-      "com.zaxxer"         % "HikariCP"                  % hikariVersion         % Test
-    ),
-    Test / fork    := true
+    publish / skip                              := true,
+    scalaVersion                                := scalaNextVersion,
+    libraryDependencies += "com.github.poslegm" %% "munit-zio" % munitZioVersion % Test,
+    Test / fork                                 := true
   )
-  .customRow(Seq(scalaNextVersion), Seq(VirtualAxis.jvm, directBackend), applicationRow("direct", directBackend))
-  .customRow(
-    Seq(scalaNextVersion),
-    Seq(VirtualAxis.jvm, zioBackend),
-    applicationRow("zio", zioBackend).andThen(_.settings(libraryDependencies += "com.github.poslegm" %% "munit-zio" % munitZioVersion % Test))
-  )
-
-def applicationRow(name: String, backend: VirtualAxis): Project => Project =
-  backendRow("integration-tests/runtime", name)().andThen(
-    _.dependsOn(
-      runtime.finder(VirtualAxis.jvm, backend)(scala3Version),
-      postgres.finder(VirtualAxis.jvm, backend)(scala3Version),
-      testkitTests.finder(VirtualAxis.jvm)(scalaNextVersion)
-    )
-  )
-
-// Kyo's sbt plugin, which would define the backends and their sources, isn't published for sbt 2.
-lazy val directBackend = backend("direct")
-lazy val zioBackend    = backend("zio")
-
-def backend(name: String): VirtualAxis = new VirtualAxis.WeakAxis {
-  def directorySuffix = s"-$name"
-  def idSuffix        = name.capitalize
-}
-
-def backendRow(base: String, name: String)(settings: Setting[?]*): Project => Project = {
-  def sources(config: String) =
-    Def.setting(Seq("shared", name).map(dir => (ThisBuild / baseDirectory).value / base / dir / "src" / config / "scala"))
-  _.settings(Compile / unmanagedSourceDirectories := sources("main").value, Test / unmanagedSourceDirectories := sources("test").value)
-    .settings(settings)
-}
 
 def library(matrix: ProjectMatrix, artifact: String): ProjectMatrix =
   matrix
@@ -160,7 +144,7 @@ def userProject(matrix: ProjectMatrix): ProjectMatrix =
 // It wires a runtime, so it isn't in safe mode.
 lazy val examplesApp = project
   .in(file("examples-app"))
-  .dependsOn(examples.finder(VirtualAxis.jvm)(scalaNextVersion), runtime.finder(VirtualAxis.jvm, directBackend)(scala3Version))
+  .dependsOn(examples.finder(VirtualAxis.jvm)(scalaNextVersion), runtimeJvm)
   .settings(commonSettings, runtimeSettings)
   .settings(
     publish / skip                         := true,
@@ -177,7 +161,7 @@ lazy val compileTests = project
   .dependsOn(
     core.finder(VirtualAxis.jvm)(scala3Version),
     testkit.finder(VirtualAxis.jvm)(scala3Version),
-    runtime.finder(VirtualAxis.jvm, directBackend)(scala3Version)
+    runtimeJvm
   )
   .settings(commonSettings, runtimeSettings)
   .settings(
@@ -227,7 +211,7 @@ lazy val jvmSettings = Def.settings(
   scalacOptions ++= Seq("-release", "17")
 )
 
-// The direct backend runs on virtual threads, so the runtime requires JDK 21.
+// The runtime works in the background on virtual threads, so it requires JDK 21.
 lazy val runtimeSettings = Def.settings(
   scalacOptions ++= Seq("-release", "21")
 )

@@ -1,0 +1,256 @@
+package app
+
+import java.io.IOException
+import java.util.concurrent.{CopyOnWriteArrayList, CountDownLatch}
+import java.util.concurrent.atomic.AtomicBoolean
+
+import scala.concurrent.duration.DurationInt
+import scala.jdk.CollectionConverters.*
+
+import fixtures.*
+import fixtures.Refund.Command.Ask
+
+import crucible.CallKey
+import crucible.runtime.*
+
+abstract class PoliciesSpec extends RuntimeSuite {
+  import WatchedStore.Call
+
+  /**
+    * Records each call with its key, and runs `before` in it, which can throw or make the runtime crash.
+    */
+  final private class FakeTransfers extends Transfers {
+    val calls                                   = new CopyOnWriteArrayList[(to: String, amount: Int, key: String, at: Long)]
+    @volatile var before: (String, Int) => Unit = (_, _) => ()
+
+    def transfer(to: String, amount: Int)(using call: CallKey): String = {
+      calls.add((to, amount, call.key, System.currentTimeMillis())): Unit
+      before(to, amount)
+      s"t-$to-$amount"
+    }
+
+    def payments: List[(String, Int)] = calls.asScala.map(c => (c.to, c.amount)).toList
+  }
+
+  final private class FakeNotices extends Notices {
+    val told                         = new CopyOnWriteArrayList[(to: String, text: String, key: String)]
+    @volatile var before: () => Unit = () => ()
+
+    def tell(to: String, text: String)(using call: CallKey): Unit = {
+      told.add((to, text, call.key)): Unit
+      before()
+    }
+  }
+
+  /**
+    * A store whose leases are short, so that what a crash leaves is taken again soon.
+    */
+  private def crashingStore(): WatchedStore[Kept] = {
+    val store = newStore()
+    store.lease = Some(100.millis)
+    store
+  }
+
+  test("a job rerun after a crash makes its calls again with the same keys, and its sends are applied once") {
+    val (store, transfers, notices) = (crashingStore(), FakeTransfers(), FakeNotices())
+    val crashed                     = new AtomicBoolean(false)
+    // The write after the first notice is the one that finishes the job.
+    notices.before = () => if (notices.told.size == 1) store.crashBeforeNextWrite(crashed)
+    val refunding                   = Runtime(Refunding, store, transfers, notices)
+    useRuntimes(refunding) {
+      refunding.send(Refund("ann", Ask(10)))
+      eventually(notices.told.size, 2)
+      assert(crashed.get)
+      assertEquals(transfers.payments, List(("ann", 10), ("ann", 10)))
+      val (transferred, told) = (transfers.calls.asScala.map(_.key).toList, notices.told.asScala.map(_.key).toList)
+      assertEquals((transferred.distinct.size, told.distinct.size), (1, 1))
+      assertNotEquals(transferred, told)
+      assertEquals(refunding.query(Refund.transfers("ann")), List("t-ann-10"))
+    }
+  }
+
+  test("a capability that keeps its thread's interruption doesn't stop the commands that the policy sends after it") {
+    val (transfers, notices) = (FakeTransfers(), FakeNotices())
+    transfers.before = (_, _) => Thread.currentThread().interrupt()
+    val refunding            = Runtime(Refunding, newStore(), transfers, notices)
+    useRuntimes(refunding) {
+      refunding.send(Refund("ann", Ask(10)))
+      eventually(notices.told.size, 1)
+      assertEquals(refunding.query(Refund.transfers("ann")), List("t-ann-10"))
+    }
+  }
+
+  test("closing a runtime interrupts the policies that run, and returns once they have ended") {
+    val (transfers, notices) = (FakeTransfers(), FakeNotices())
+    val ended                = new AtomicBoolean(false)
+    transfers.before = (_, _) =>
+      try Thread.sleep(60000)
+      finally {
+        Thread.sleep(100)
+        ended.set(true)
+      }
+    val refunding            = Runtime(Refunding, newStore(), transfers, notices)
+    useRuntimes(refunding) {
+      refunding.send(Refund("ann", Ask(10)))
+      eventually(transfers.calls.size, 1)
+    }
+    assert(ended.get)
+  }
+
+  test("closing a runtime stops a policy before its next call, even if the store swallowed the interruption") {
+    val (store, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
+    val settling                    = new CountDownLatch(1)
+    store.before = {
+      case Call.Write if !transfers.calls.isEmpty =>
+        settling.countDown()
+        try Thread.sleep(60000)
+        catch { case _: InterruptedException => () }
+    }
+    notices.before = () => Thread.sleep(60000)
+    val refunding                   = Runtime(Refunding, store, transfers, notices)
+    useRuntimes(refunding) {
+      refunding.send(Refund("ann", Ask(10)))
+      settling.await()
+    }
+    assertEquals(notices.told.size, 0)
+  }
+
+  test("a policy sends a command without a context to an aggregate that reads none, in a model that has one") {
+    val (transfers, notices) = (FakeTransfers(), FakeNotices())
+    val signed               = Runtime(Signed, newStore(), transfers, notices)
+    useRuntimes(signed) {
+      signed.send(Refund("ann", Ask(10)), "ann", id = "1")
+      eventually(notices.told.size, 1)
+      assertEquals(signed.query(Refund.transfers("ann"), "bob"), List("t-ann-10"))
+      // The aggregate reads no context, so another caller who sends the same command with the id gets the first reply.
+      signed.send(Refund("ann", Ask(10)), "bob", id = "1")
+      // The events of an instance are handled in order, so a second refund of 10 would come before this one.
+      signed.send(Refund("ann", Ask(20)), "ann")
+      eventually(notices.told.size, 2)
+      assertEquals(transfers.payments, List(("ann", 10), ("ann", 20)))
+    }
+  }
+
+  test("a rerun that sends another command where the first run sent one fails its job with IdReuse, and dead-letters it at once") {
+    val shared                      = newStore()
+    val (first, transfers, notices) = (shared.node(), FakeTransfers(), FakeNotices())
+    val crashed                     = new AtomicBoolean(false)
+    first.lease = Some(500.millis)
+    notices.before = () => if (notices.told.size == 1) first.crashBeforeNextWrite(crashed)
+    val before                      = Runtime(Refunding, first, transfers, notices)
+    before.send(Refund("ann", Ask(10)))
+    eventually(crashed.get, true)
+    before.close()
+    // A newer version of the policy, which pays twice as much and so settles the refund with another transfer.
+    val after                       = Runtime(Doubled.Refunding, shared.node(), transfers, notices)
+    useRuntimes(after) {
+      eventually(after.deadLetters.map(l => (l.policy, l.instance, l.attempts)), List(("Refunds", "ann", 1)))
+      assert(after.deadLetters.forall(_.error.startsWith("crucible.runtime.IdReuse: Refund ann was already sent another command")))
+      assertEquals(transfers.payments, List(("ann", 10), ("ann", 20)))
+      assertEquals(notices.told.size, 1)
+      assertEquals(after.query(Refund.transfers("ann")), List("t-ann-10"))
+    }
+  }
+
+  test("a job's failures are counted across restarts, and a replay gives it a new budget of retries") {
+    val (shared, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
+    transfers.before = (_, _) => throw new IOException("the bank is down")
+    val first                        = shared.node()
+    val before                       = Runtime(Refunding, first, transfers, notices)
+    before.send(Refund("ann", Ask(10)))
+    // The job waits for its retry once the write that keeps its first failure is done, which the next take shows.
+    eventually(first.calls { case Call.Finish(_) => }, 1)
+    val takes                        = first.calls { case Call.Take => }
+    eventually(first.calls { case Call.Take => } > takes, true)
+    before.close()
+    val after                        = Runtime(Refunding, shared.node(), transfers, notices)
+    useRuntimes(after) {
+      eventually(after.deadLetters.map(_.attempts), List(3))
+      assertEquals(transfers.calls.size, 3)
+      assertEquals(after.deadLetters.map(after.replay), List(true))
+      eventually(after.deadLetters.map(_.attempts), List(3))
+      assertEquals(transfers.calls.size, 6)
+      assertEquals(transfers.calls.asScala.map(_.key).distinct.size, 1)
+    }
+  }
+
+  test("a dead letter dropped while another is kept doesn't make the job of the other run again") {
+    val (store, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
+    transfers.before = (_, _) => throw new IOException("the bank is down")
+    val refunding                   = Runtime(Refunding, store, transfers, notices)
+    useRuntimes(refunding) {
+      refunding.send(Refund("cy", Ask(30)))
+      eventually(refunding.deadLetters.map(_.instance), List("cy"))
+      val (letters, dropped) = (refunding.deadLetters, new AtomicBoolean(false))
+      // Ann's retries replace her job, so the next job that is removed is hers, by the write that keeps her dead letter.
+      store.before = { case Call.Finish(1) if dropped.compareAndSet(false, true) => letters.foreach(refunding.drop(_): Unit) }
+      refunding.send(Refund("ann", Ask(10)))
+      eventually(refunding.deadLetters.map(l => (l.instance, l.attempts)), List(("ann", 3)))
+      Thread.sleep(500)
+      assertEquals((dropped.get, transfers.calls.asScala.count(_.to == "ann")), (true, 3))
+      assertEquals(refunding.deadLetters.map(_.instance), List("ann"))
+    }
+  }
+
+  test("a runtime fails at startup, naming each problem, when it isn't given a capability that a policy needs, or a policy's retries are invalid") {
+    assertEquals(
+      intercept[IllegalArgumentException](Runtime(Refunding, newStore())).getMessage,
+      "Refunds needs a Transfers. Give the runtime one.\nRefunds needs a Notices. Give the runtime one."
+    )
+    assertEquals(
+      intercept[IllegalArgumentException](Runtime(Refunding, newStore(), FakeNotices())).getMessage,
+      "Refunds needs a Transfers. Give the runtime one."
+    )
+    assertEquals(
+      intercept[IllegalArgumentException](Runtime(Hastily, newStore())).getMessage,
+      "Hasty's retries are invalid: attempts is 0, and must be at least 1, max is shorter than first."
+    )
+  }
+
+  test("a failing capability is retried, then becomes a dead letter that doesn't block the events after it, and can be replayed or dropped") {
+    val (transfers, notices) = (FakeTransfers(), FakeNotices())
+    @volatile var refused    = Set(10, 30)
+    transfers.before = (_, amount) => if (refused.contains(amount)) throw new IOException(s"the bank refused $amount")
+    val refunding            = Runtime(Refunding, newStore(), transfers, notices)
+    useRuntimes(refunding) {
+      refunding.send(Refund("ann", Ask(10)))
+      refunding.send(Refund("ann", Ask(20)))
+      refunding.send(Refund("bob", Ask(5)))
+      // Another instance doesn't wait for the retries.
+      eventually(refunding.query(Refund.transfers("bob")), List("t-bob-5"))
+      assert(transfers.payments.count(_ == ("ann", 10)) < 3)
+
+      eventually(refunding.query(Refund.transfers("ann")), List("t-ann-20"))
+      // The events of an instance are handled in order: the next one waits until the first one is dead.
+      assertEquals(transfers.payments.filter(_._1 == "ann"), List(("ann", 10), ("ann", 10), ("ann", 10), ("ann", 20)))
+      // The wait doubles after each failure. A busy runtime may try later, but never sooner.
+      val tries  = transfers.calls.asScala.filter(_.amount == 10).map(_.at).toList
+      assert(tries.zip(tries.drop(1)).map((a, b) => b - a).zip(List(1000L, 2000L)).forall(_ >= _), tries)
+      val letter = refunding.deadLetters match {
+        case List(one) => one
+        case other     => fail(s"one dead letter was expected: $other")
+      }
+      assertEquals(
+        (letter.policy, letter.aggregate, letter.instance, letter.event, letter.error, letter.attempts),
+        ("Refunds", "Refund", "ann", "Asked(10)", "java.io.IOException: the bank refused 10", 3)
+      )
+
+      refused = Set(30)
+      assert(refunding.replay(letter))
+      eventually(refunding.query(Refund.transfers("ann")), List("t-ann-20", "t-ann-10"))
+      assertEquals(transfers.calls.asScala.filter(_.amount == 10).map(_.key).distinct.size, 1)
+      assertEquals(refunding.deadLetters, Nil)
+      assert(!refunding.replay(letter))
+      assert(!refunding.drop(letter))
+
+      refunding.send(Refund("cy", Ask(30)))
+      eventually(refunding.deadLetters.map(_.instance), List("cy"))
+      val dropped = refunding.deadLetters
+      assertEquals(dropped.map(refunding.drop), List(true))
+      assertEquals(dropped.map(refunding.drop), List(false))
+      assertEquals(dropped.map(refunding.replay), List(false))
+      assertEquals(refunding.deadLetters, Nil)
+      assertEquals(refunding.query(Refund.transfers("cy")), Nil)
+    }
+  }
+}

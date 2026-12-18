@@ -1,0 +1,123 @@
+package crucible.runtime
+
+import scala.annotation.unused
+
+export purelogic.Abort
+
+import crucible.{Decider, Model, Query, Request, Subscriber, View}
+import crucible.runtime.internal.Engine
+
+/**
+  * The runtime of the model `M`, as in `Runtime[Shop.type]`:
+  * {{{
+  * import crucible.runtime.*
+  *
+  * def serve(shop: Runtime[Shop.type]): Unit = {
+  *   val status: Either[NotYourOrder | CheckedOut | EmptyOrder, Order.Status] = Abort {
+  *     shop.send(Order(order, CheckOut), customer, id = requestId)
+  *     shop.query(Order.status(order), customer)
+  *   }
+  * }
+  * }}}
+  * Its methods block the calling thread until the store answers, so call them from virtual threads on the JVM. They throw a
+  * [[RuntimeFailure]] when the store fails. Those that take the types of the model are extensions, which find these types from `M`.
+  */
+final class Runtime[M <: Model[?, ?, ?]] private (private val engine: Engine.ForModel[M]) extends AutoCloseable {
+
+  /**
+    * Stops folding events, firing deadlines and running policies. Other runtimes that share the store, or the next one, take
+    * over.
+    */
+  def close(): Unit = engine.close()
+
+  /**
+    * The events that the policies failed to handle, by any runtime that shares the store.
+    */
+  def deadLetters: List[DeadLetter] = engine.deadLetters
+
+  /**
+    * Queues the event of `letter` again for its policy, with a new budget of retries and the same keys. It returns `false`
+    * if the letter was replayed or dropped already, and doesn't wait for the policy.
+    */
+  def replay(letter: DeadLetter): Boolean = engine.replay(letter)
+
+  /**
+    * Removes `letter`, and returns `false` if it was replayed or dropped already.
+    */
+  def drop(letter: DeadLetter): Boolean = engine.drop(letter)
+}
+
+object Runtime extends SendOnce {
+
+  /**
+    * Runs `model` on `store`, until it is closed. Its policies call `capabilities`, each found by the trait it extends:
+    * {{{
+    * Using.resource(Runtime(Shop, store, BankPayments(bank)))(shop => serve(shop))
+    * }}}
+    * Several runtimes, on one node or on many, can run the same model on the same store. The store must be able to keep every
+    * type of the model, or this is a compile error.
+    * It fails, naming each problem, when the model can't run with them. During a rolling deploy, a change to what a view
+    * reads only counts for the commands handled after every older node has stopped.
+    */
+  def apply[C, G <: Model.Member[C], W <: Subscriber](model: Model[C, G, W], store: Store, capabilities: Any*)(
+    using formats: Formats[C, G, W, store.Stored, store.Format]
+  ): Runtime[model.type] = new Runtime[model.type](Engine.open(model, store, formats, capabilities))
+
+  extension [C, G <: Model.Member[C], W <: Subscriber](runtime: Runtime[? <: Model[C, G, W]]) {
+
+    /**
+      * Sends `request` with `context` and returns its reply, or rejects through the `Abort` in scope. Commands that are sent to
+      * one instance at the same time, from any runtime, are each decided on the state that the ones before leave.
+      */
+    def send[D <: Decider, E, A](request: Request[D, E, A], context: C)(using listed: Model.Lists[G, D], covers: Covers[E]): A =
+      covers(runtime.engine.send(listed.member.liftCo[[d] =>> Request[d & Decider, E, A]](request), context, None))
+
+    /**
+      * Sends `request` as above, once: sending it again to the same instance with the same `id` and the same context has
+      * the same outcome, without applying it again. With another command, or another context when the aggregate reads one, it
+      * throws an [[IdReuse]].
+      */
+    def send[D <: Decider, E, A](request: Request[D, E, A], context: C, id: String)(using listed: Model.Lists[G, D], covers: Covers[E]): A =
+      covers(runtime.engine.send(listed.member.liftCo[[d] =>> Request[d & Decider, E, A]](request), context, Some(id)))
+
+    /**
+      * Sends `request` as above, in a model whose context is `Unit`.
+      */
+    def send[D <: Decider, E, A](request: Request[D, E, A])(using none: Model.NoContext[C], @unused listed: Model.Lists[G, D], covers: Covers[E]): A =
+      runtime.send(request, none.context)
+
+    /**
+      * Asks `query` with `context` and returns its reply, or rejects through the `Abort` in scope. It reads the stored state,
+      * so it sees every command sent before, by any runtime.
+      */
+    def query[D <: Decider, E, A](query: Query[D, E, A], context: C)(using listed: Model.Lists[G, D], covers: Covers[E]): A =
+      covers(runtime.engine.query(listed.member.liftCo[[d] =>> Query[d & Decider, E, A]](query), context))
+
+    /**
+      * Asks `query` as above, in a model whose context is `Unit`.
+      */
+    def query[D <: Decider, E, A](query: Query[D, E, A])(using none: Model.NoContext[C], @unused listed: Model.Lists[G, D], covers: Covers[E]): A =
+      runtime.query(query, none.context)
+
+    /**
+      * The value of a key of a view, as in `read(Sales(tea))`. The events are folded in the background, so it may not show the
+      * last commands yet.
+      */
+    def read[V <: View[?, ?]](entry: View.Entry[V])(using @unused listed: Model.Lists[W, V]): entry.view.Value = runtime.engine.read(entry)
+  }
+}
+
+/**
+  * The methods that have a lower priority than those of [[Runtime]]: in a model whose context is a `String`,
+  * `send(request, "ann")` sends with a context.
+  */
+sealed trait SendOnce {
+  extension [G <: Model.Member[Unit], W <: Subscriber](runtime: Runtime[? <: Model[Unit, G, W]]) {
+
+    /**
+      * Sends `request` once with the id `id`, in a model whose context is `Unit`.
+      */
+    def send[D <: Decider, E, A](request: Request[D, E, A], id: String)(using @unused listed: Model.Lists[G, D], covers: Covers[E]): A =
+      Runtime.send(runtime)(request, (), id)
+  }
+}

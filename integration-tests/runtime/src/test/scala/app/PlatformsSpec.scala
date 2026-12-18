@@ -1,0 +1,32 @@
+package app
+
+import scala.concurrent.Promise
+
+import fixtures.*
+import fixtures.Refund.Command.Ask
+
+import crucible.CallKey
+import crucible.runtime.*
+
+/**
+  * The runtime on each platform, on the store in memory.
+  */
+class PlatformsSpec extends munit.FunSuite {
+
+  test("a runtime sends commands and answers queries, and its policies react in the background") {
+    val told      = Promise[String]()
+    val transfers = new Transfers {
+      def transfer(to: String, amount: Int)(using call: CallKey): String = s"t-$to-$amount"
+    }
+    val notices   = new Notices {
+      def tell(to: String, text: String)(using call: CallKey): Unit = told.trySuccess(text): Unit
+    }
+    val refunding = Runtime(Refunding, Store.inMemory(), transfers, notices)
+    refunding.send(Refund("ann", Ask(10)))
+    // It may run in the policy's handling, which closing the runtime doesn't wait for.
+    told.future.map { text =>
+      try assertEquals((text, refunding.query(Refund.transfers("ann"))), ("refunded 10", List("t-ann-10")))
+      finally refunding.close()
+    }(using munitExecutionContext)
+  }
+}
