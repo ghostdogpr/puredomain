@@ -62,16 +62,16 @@ private[runtime] object Bridge {
         reply.complete(outcome): Unit
         serve
       }): Unit
-      answered(reply).fold(error => throw error, identity)
+      awaitReply(reply).fold(error => throw error, identity)
     }
 
     // Only `stop` ends the wait, since a handling that stopped waiting could hand over again before the fiber renews `next`.
     // Another interruption is kept for the handling.
-    private def answered[B](reply: CompletableFuture[B]): B =
+    private def awaitReply[B](reply: CompletableFuture[B]): B =
       try reply.get()
       catch {
         case _: InterruptedException if !stopped =>
-          try answered(reply)
+          try awaitReply(reply)
           finally Thread.currentThread().interrupt()
       }
 

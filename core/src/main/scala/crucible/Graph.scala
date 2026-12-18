@@ -12,7 +12,7 @@ final case class Graph(name: String, initial: String, states: List[String], tran
   /**
     * The states that no transition leaves.
     */
-  def finals: List[String] = states.filterNot(s => transitions.exists(_.from == s))
+  def finalStates: List[String] = states.filterNot(s => transitions.exists(_.from == s))
 
   /**
     * The states that can't be reached from the initial state, and those from which no final state can be reached. A
@@ -21,7 +21,7 @@ final case class Graph(name: String, initial: String, states: List[String], tran
   def problems: List[Graph.Problem] = {
     val next      = transitions.groupMapReduce(_.from)(_.to.toSet)(_ ++ _)
     val reachable = Graph.fixpoint(Set(initial))(seen => seen ++ seen.flatMap(next.getOrElse(_, Set.empty)))
-    val finishing = Graph.fixpoint(finals.toSet)(done => done ++ transitions.filter(_.to.exists(done)).map(_.from))
+    val finishing = Graph.fixpoint(finalStates.toSet)(done => done ++ transitions.filter(_.to.exists(done)).map(_.from))
     states.flatMap { state =>
       if (!reachable(state)) List(Graph.Problem.Unreachable(state))
       else if (!finishing(state)) List(Graph.Problem.NeverFinishes(state))
@@ -43,16 +43,16 @@ final case class Graph(name: String, initial: String, states: List[String], tran
       Graph.escape(t.command + when + (if (t.rejections.isEmpty) "" else t.rejections.mkString(" / ✗ ", ", ", "")))
     }
     val ids                        = states.foldLeft(Map.empty[String, String]) { (ids, state) =>
-      def fresh(id: String): String = if (states.contains(id) || ids.values.exists(_ == id)) fresh(id + "_") else id
-      ids.updated(state, if (Graph.plain(state)) state else fresh(s"s${ids.size}"))
+      def unusedId(id: String): String = if (states.contains(id) || ids.values.exists(_ == id)) unusedId(id + "_") else id
+      ids.updated(state, if (Graph.isPlain(state)) state else unusedId(s"s${ids.size}"))
     }
     def id(state: String)          = ids.getOrElse(state, state)
     val lines                      = List("stateDiagram-v2", "  direction LR") ++
-      states.filterNot(Graph.plain).map(state => s"""  state "${Graph.escape(state)}" as ${id(state)}""") ++
+      states.filterNot(Graph.isPlain).map(state => s"""  state "${Graph.escape(state)}" as ${id(state)}""") ++
       List(s"  [*] --> ${id(initial)}") ++
       transitions.flatMap(t => t.to.map(to => s"  ${id(t.from)} --> ${id(to)} : ${label(t)}")) ++
       transitions.filter(_.to.isEmpty).map(t => s"  note right of ${id(t.from)} : ${label(t)}") ++
-      finals.map(state => s"  ${id(state)} --> [*]")
+      finalStates.map(state => s"  ${id(state)} --> [*]")
     lines.mkString("\n")
   }
 }
@@ -82,7 +82,7 @@ object Graph {
   }
 
   // Mermaid takes a name of ASCII letters, digits and underscores, not starting with a digit, as an id.
-  private def plain(name: String): Boolean = {
+  private def isPlain(name: String): Boolean = {
     def letter(c: Char) = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
     name.headOption.exists(letter) && name.forall(c => letter(c) || (c >= '0' && c <= '9'))
   }

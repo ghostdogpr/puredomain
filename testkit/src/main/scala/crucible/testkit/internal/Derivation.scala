@@ -23,12 +23,12 @@ object Derivation {
 
     def derive[T: Type](path: List[String], seen: List[TypeRepr]): Expr[Sample[T]] = {
       val t                                                               = TypeRepr.of[T].dealias
-      def shown                                                           = t.show(using Printer.TypeReprShortCode)
+      def typeName                                                        = t.show(using Printer.TypeReprShortCode)
       val here                                                            = if (path.isEmpty) List(name(t.typeSymbol)) else path
       def none                                                            = {
         val where = if (path.isEmpty) "" else s" (at ${path.mkString(".")})"
         report.errorAndAbort(
-          s"No samples of $shown$where: derive them from an enum, a sealed trait or a case class, or give them with given Sample[$shown] = Sample(...)."
+          s"No samples of $typeName$where: derive them from an enum, a sealed trait or a case class, or give them with given Sample[$typeName] = Sample(...)."
         )
       }
       // The samples of each case or field of T, named after it in the path.
@@ -55,7 +55,7 @@ object Derivation {
               a.asType match { case '[a] => each[a](s => '{ Sample.list[a]($s) }) }
             case _ if seen.exists(_ =:= t)                                                              =>
               report.errorAndAbort(
-                s"$shown is recursive, so its samples can't be derived (at ${here.mkString(".")}): give them with given Sample[$shown] = Sample(...)."
+                s"$typeName is recursive, so its samples can't be derived (at ${here.mkString(".")}): give them with given Sample[$typeName] = Sample(...)."
               )
             case _                                                                                      =>
               Expr.summon[Mirror.Of[T]] match {

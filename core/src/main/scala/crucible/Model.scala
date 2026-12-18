@@ -27,7 +27,7 @@ final class Model[C, G <: Model.Member[C], W <: Subscriber] private (
     * their types, from being widened.
     */
   def apply[V <: Subscriber & Singleton](subscribers: V*): Model[C, G, W | V] =
-    new Model(aggregates, Model.once(this.subscribers ++ subscribers))
+    new Model(aggregates, Model.distinctMembers(this.subscribers ++ subscribers))
 }
 object Model {
 
@@ -48,13 +48,14 @@ object Model {
       * of their types, from being widened.
       */
     inline def apply[G <: Decider & Singleton](aggregates: G*): Model[C, G & Member[C], Nothing] =
-      ${ Macros.listing[C, G]('aggregates) }
+      ${ Macros.modelOf[C, G]('aggregates) }
   }
 
-  @publicInBinary private[crucible] def listed[C, G <: Member[C]](aggregates: List[G]): Model[C, G, Nothing] = new Model(once(aggregates), Nil)
+  @publicInBinary private[crucible] def fromAggregates[C, G <: Member[C]](aggregates: List[G]): Model[C, G, Nothing] =
+    new Model(distinctMembers(aggregates), Nil)
 
   // Members are compared by reference, since an object may override equals.
-  private[crucible] def once[M <: AnyRef](members: List[M]): List[M] =
+  private[crucible] def distinctMembers[M <: AnyRef](members: List[M]): List[M] =
     members.foldLeft(List.empty[M])((kept, member) => if (kept.exists(_ eq member)) kept else kept :+ member)
 
   /**

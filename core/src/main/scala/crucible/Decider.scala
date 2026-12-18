@@ -91,13 +91,13 @@ trait Decider extends caps.Pure {
   /**
     * The names of the invariants that `state` breaks.
     */
-  final private[crucible] def broken(state: State): List[String] =
+  final private[crucible] def brokenInvariants(state: State): List[String] =
     invariants.collect { case Invariant.OfState(name, holds) if !holds.applyOrElse(state, _ => true) => name }
 
   /**
     * The names of the invariants that the state after `step` breaks, and of the step invariants that `step` breaks.
     */
-  final private[crucible] def broken(step: Step[State, AnyCommand, Context]): List[String] =
+  final private[crucible] def brokenInvariants(step: Step[State, AnyCommand, Context]): List[String] =
     invariants.collect {
       case Invariant.OfState(name, holds) if !holds.applyOrElse(step.after, _ => true) => name
       case Invariant.OfStep(name, holds) if !holds.applyOrElse(step, _ => true)        => name
@@ -164,7 +164,7 @@ trait Decider extends caps.Pure {
     * deadline can't be cancelled, so the scheduled command checks that it still applies:
     * {{{
     * case Command.Cancel(reason) =>
-    *   ensureNot(state.paid, AlreadyPaid(id))
+    *   ensureNot(state.isPaid, AlreadyPaid(id))
     *   update(_.cancel(reason))
     * }}}
     */
@@ -210,7 +210,7 @@ object Decider {
   /**
     * Decides `body` on a state that a runtime keeps, as `run` does for an aggregate or a state machine.
     */
-  private[crucible] def stored[S, Ev, C, Ctx, Id, E, A](state: S, call: Call[Ctx, Id])(
+  private[crucible] def runStored[S, Ev, C, Ctx, Id, E, A](state: S, call: Call[Ctx, Id])(
     body: (purelogic.State[S], Abort[E], Reader[Call[Ctx, Id]], Writer[Ev], Writer[Deadline[C]]) ?=> A
   ): Either[E, (after: S, events: Vector[Ev], deadlines: Vector[Deadline[C]], reply: A)] =
     Abort[E, (Vector[Deadline[C]], (Vector[Ev], (S, A)))](

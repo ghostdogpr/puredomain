@@ -22,9 +22,9 @@ abstract class BackgroundSpec extends RuntimeSuite {
     val store   = newStore()
     val nodes   = List.fill(4)(Runtime(Loyalty, store.node()))
     val members = (1 to 10).map(n => s"member $n")
-    running(nodes*) {
+    useRuntimes(nodes*) {
       assertEquals(nodes.head.read(Activity("member 1")), Nil)
-      together(members.map(member => () => (1 to 50).foreach(n => nodes(n % 4).send(Points(member, Earn(n)))))): Unit
+      runTogether(members.map(member => () => (1 to 50).foreach(n => nodes(n % 4).send(Points(member, Earn(n)))))): Unit
       members.foreach { member =>
         eventually(nodes.head.read(Earnings(member)), (1 to 50).sum)
         eventually(nodes.last.read(Activity(member)), (1 to 50).map(n => s"earned $n").toList)
@@ -38,9 +38,11 @@ abstract class BackgroundSpec extends RuntimeSuite {
   test("a key that the events of many instances change keeps every change") {
     val store = newStore()
     val nodes = List.fill(4)(Runtime(Loyalty, store.node()))
-    running(nodes*) {
+    useRuntimes(nodes*) {
       val referring = (1 to 100).map(n => s"member $n")
-      together(referring.zipWithIndex.map((member, n) => () => Abort(nodes(n % 4).send(Referral(member, Referral.Command.Refer(List("zoe"))))))): Unit
+      runTogether(
+        referring.zipWithIndex.map((member, n) => () => Abort(nodes(n % 4).send(Referral(member, Referral.Command.Refer(List("zoe"))))))
+      ): Unit
       eventually(nodes.head.read(Activity("zoe")).sorted, referring.map(member => s"referred by $member").toList.sorted)
     }
   }
@@ -50,7 +52,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
     val nodes                                             = List.fill(4)(Runtime(Reminders, store.node()))
     val topics                                            = (1 to 40).map(n => s"topic $n").toList
     def start(topic: String, after: Duration, by: String) = Abort(nodes.head.send(Reminder(topic, Reminder.Command.Start(after)), by))
-    running(nodes*) {
+    useRuntimes(nodes*) {
       topics.zipWithIndex.foreach((topic, n) => start(topic, none, if (n % 2 == 0) "ann" else "bob"))
       eventually(nodes.map(_.read(Reminded("ann")).size).distinct, List(20))
       eventually(nodes.map(_.read(Reminded("bob")).size).distinct, List(20))
@@ -68,7 +70,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
 
   test("a scheduled command that is rejected is sent once, and those after it are still sent") {
     val alarms = Runtime(Alarms, newStore())
-    running(alarms) {
+    useRuntimes(alarms) {
       alarms.send(Alarm("a", Alarm.Command.Set(early = true)), "ann")
       eventually(alarms.read(Rings("a")), List("ann"))
     }
@@ -78,12 +80,12 @@ abstract class BackgroundSpec extends RuntimeSuite {
     val store    = newStore()
     val (old, b) = (Runtime(Before.Loyalty, store.node()), Runtime(Loyalty, store.node()))
     b.close()
-    running(old) {
+    useRuntimes(old) {
       Abort(b.send(Card("ann", Card.Command.Block("lost")))): Unit
       b.send(Points("bob", Earn(1))): Unit
       // The events of the card came first.
       eventually(b.read(Activity("bob")), List("earned 1"))
-      running(Runtime(Loyalty, store.node()))(eventually(b.read(Activity("ann")), List("blocked: lost")))
+      useRuntimes(Runtime(Loyalty, store.node()))(eventually(b.read(Activity("ann")), List("blocked: lost")))
     }
   }
 
@@ -92,7 +94,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
     // What failed can be claimed again at once.
     store.lease = Some(1.milli)
     val faulty = Runtime(Faulty, store)
-    running(faulty) {
+    useRuntimes(faulty) {
       ("broken" +: (1 to 10).map(n => s"bad $n")).foreach(id => faulty.send(Fault(id, Fault.Command.Divide(1))): Unit)
       faulty.send(Fault("good", Fault.Command.Divide(2))): Unit
       eventually(faulty.read(Fragile("good")), List(50))
@@ -111,11 +113,11 @@ abstract class BackgroundSpec extends RuntimeSuite {
     Thread.sleep(5)
     Abort(other.send(Reminder("quiet", Reminder.Command.Start(none)), "ann")): Unit
     store.before = { case Call.Finish(_) => CIO.defer(other.send(Reminder("busy", Reminder.Command.Remind), "bob")) }
-    running(Runtime(Reminders, store))(eventually(other.read(Reminded("ann")), List("quiet")))
+    useRuntimes(Runtime(Reminders, store))(eventually(other.read(Reminded("ann")), List("quiet")))
   }
 
   // A runtime that is held before it reads works on the latest values, so only its claim tells that it is late.
-  private def late(what: String)(body: (WatchedStore[Kept], WatchedStore[Kept], Gate) => Unit): Unit =
+  private def testLate(what: String)(body: (WatchedStore[Kept], WatchedStore[Kept], Gate) => Unit): Unit =
     test(s"a runtime that is late $what changes nothing after another one did it") {
       val shared = newStore()
       val slow   = shared.node()
@@ -125,13 +127,13 @@ abstract class BackgroundSpec extends RuntimeSuite {
       body(slow, shared, gate)
     }
 
-  late("before it reads the values to fold events into") { (slow, shared, gate) =>
+  testLate("before it reads the values to fold events into") { (slow, shared, gate) =>
     val a = Runtime(Loyalty, slow)
-    running(a) {
+    useRuntimes(a) {
       a.send(Points("ann", Earn(1))): Unit
       gate.waitUntilReached()
       val b = Runtime(Loyalty, shared)
-      running(b)(eventually((b.read(Earnings("ann")), b.read(Activity("ann"))), (1, List("earned 1"))))
+      useRuntimes(b)(eventually((b.read(Earnings("ann")), b.read(Activity("ann"))), (1, List("earned 1"))))
       // Closed, so that these events wait for `a`.
       b.send(Points("ann", Earn(2))): Unit
       gate.open.countDown()
@@ -139,14 +141,14 @@ abstract class BackgroundSpec extends RuntimeSuite {
     }
   }
 
-  late("before it reads the state to fire a deadline on") { (slow, shared, gate) =>
+  testLate("before it reads the state to fire a deadline on") { (slow, shared, gate) =>
     val (a, b) = (Runtime(Alarms, slow), Runtime(Alarms, shared))
     b.close()
-    running(a) {
+    useRuntimes(a) {
       b.send(Alarm("a", Alarm.Command.Set(early = false)), "ann")
       gate.waitUntilReached()
       val other  = Runtime(Alarms, shared.node())
-      running(other)(eventually(other.read(Rings("a")), List("ann")))
+      useRuntimes(other)(eventually(other.read(Rings("a")), List("ann")))
       val claims = slow.calls { case Call.Take => }
       gate.open.countDown()
       // `a` is done with the deadline when it claims something else, then folds what is left.
@@ -176,9 +178,9 @@ abstract class BackgroundSpec extends RuntimeSuite {
         eventually(slow.calls { case Call.Take => } >= takes + 4, true)
       }
       val before          = if (changed) List("bob") else Nil
-      running(Runtime(Alarms, slow)) {
+      useRuntimes(Runtime(Alarms, slow)) {
         late.waitUntilReached()
-        running(Runtime(Alarms, holding)) {
+        useRuntimes(Runtime(Alarms, holding)) {
           held.waitUntilReached()
           if (changed) other.send(Alarm("a", Alarm.Command.Ring), "bob")
           late.open.countDown()
@@ -197,7 +199,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
     val a     = Runtime(Loyalty, store.node())
     a.close()
     (1 to 250).foreach(n => a.send(Points("ann", Earn(n))): Unit)
-    running(Runtime(Loyalty, store)) {
+    useRuntimes(Runtime(Loyalty, store)) {
       eventually(a.read(Activity("ann")), (1 to 250).map(n => s"earned $n").toList)
       eventually(a.read(Earnings("ann")), (1 to 250).sum)
     }
@@ -217,14 +219,14 @@ abstract class BackgroundSpec extends RuntimeSuite {
     a.close()
     a.send(Points("ann", Earn(2))): Unit
     val b      = Runtime(Loyalty, shared)
-    running(b)(eventually(b.read(Earnings("ann")), 3))
+    useRuntimes(b)(eventually(b.read(Earnings("ann")), 3))
     assertEquals(stuck.calls { case Call.Take => }, claims)
   }
 
   test("the background work goes on after the store was down") {
     val store   = newStore()
     val loyalty = Runtime(Loyalty, store)
-    running(loyalty) {
+    useRuntimes(loyalty) {
       loyalty.send(Points("ann", Earn(1))): Unit
       eventually(loyalty.read(Earnings("ann")), 1)
       store.before = WatchedStore.down

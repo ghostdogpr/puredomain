@@ -54,7 +54,7 @@ class ViewsSpec extends munit.FunSuite {
          |Found:    crucible.View.Entry[fixtures.Earnings.type]
          |Required: crucible.View.Entry[Nothing & crucible.View[?, ?]]
          |TestRuntime(Jobs).read(Earnings("ann"))
-         |                              ^
+         |                               ^
          |""".stripMargin
     )
     assertNoDiff(
@@ -63,7 +63,7 @@ class ViewsSpec extends munit.FunSuite {
          |Found:    fixtures.Earnings.type
          |Required: Nothing & crucible.View[?, ?]
          |TestRuntime(Jobs).rebuild(Earnings)
-         |                         ^
+         |                          ^
          |""".stripMargin
     )
   }

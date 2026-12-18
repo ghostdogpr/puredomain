@@ -10,7 +10,7 @@ final case class Guest(name: String)
   */
 object Room extends Aggregate[Int, Guest] {
   final case class State(guest: Option[String]) {
-    def bookedBy(name: String): State = State(Some(name))
+    def book(name: String): State = State(Some(name))
   }
 
   enum Command[+E, +A] {
@@ -20,7 +20,7 @@ object Room extends Aggregate[Int, Guest] {
   def initial: State = State(None)
 
   def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
-    case Command.Book => update(_.bookedBy(context.name))
+    case Command.Book => update(_.book(context.name))
   }
 
   override val invariants = List(

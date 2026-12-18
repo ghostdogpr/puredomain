@@ -4,7 +4,7 @@ import Snippets.{lineOf, machine, Error}
 
 class EventsSpec extends CompileSuite {
 
-  private def eventSourced(decide: String): String = Snippets.aggregate(
+  private def eventSourcedAggregate(decide: String): String = Snippets.aggregate(
     decide = decide,
     parent = "EventSourced",
     members =
@@ -24,10 +24,10 @@ class EventsSpec extends CompileSuite {
          |""".stripMargin
 
   test("an event-sourced aggregate emits events and can't set its state") {
-    assertCompiles(eventSourced("emit(Event.Added(amount)); state.value"))
-    val code     = eventSourced("update(_.add(amount)); state.value")
+    assertCompiles(eventSourcedAggregate("emit(Event.Added(amount)); state.value"))
+    val code     = eventSourcedAggregate("update(_.add(amount)); state.value")
     assertErrors(code, Error(lineOf(code, "update("), "Not found: update"))
-    val sourcing = eventSourced("summon[purelogic.EventSourcing[Event, State, Nothing]]; state.value")
+    val sourcing = eventSourcedAggregate("summon[purelogic.EventSourcing[Event, State, Nothing]]; state.value")
     assertErrors(
       sourcing,
       Error(
@@ -59,12 +59,12 @@ class EventsSpec extends CompileSuite {
 
   test("emit is only called inside a command or a transition") {
     val message      = "emit can only be called inside a command or a transition."
-    val members      = "enum Event { case Started }\n  private def started: Rule[Nothing] = emit(Event.Started)"
+    val members      = "enum Event { case Started }\n  private def start: Rule[Nothing] = emit(Event.Started)"
     val aggregate    = Snippets.aggregate(members = members)
-    assertErrors(aggregate, Error(lineOf(aggregate, "def started"), message + writerHint))
+    assertErrors(aggregate, Error(lineOf(aggregate, "def start"), message + writerHint))
     val stateMachine = machine(members = members)
-    assertErrors(stateMachine, Error(lineOf(stateMachine, "def started"), message + writerHint))
-    val evolution    = eventSourced("state.value").replace("=> state.add(amount) }", "=> emit(event); state.add(amount) }")
+    assertErrors(stateMachine, Error(lineOf(stateMachine, "def start"), message + writerHint))
+    val evolution    = eventSourcedAggregate("state.value").replace("=> state.add(amount) }", "=> emit(event); state.add(amount) }")
     assertErrors(evolution, Error(lineOf(evolution, "emit(event)"), message))
   }
 
@@ -123,7 +123,7 @@ class EventsSpec extends CompileSuite {
   }
 
   test("an event-sourced aggregate can't emit through another one's emit, even with the same types") {
-    val code = eventSourced("Down.emit(Event.Added(amount)); state.value") +
+    val code = eventSourcedAggregate("Down.emit(Event.Added(amount)); state.value") +
       """
         |object Down extends EventSourced[String, Unit] {
         |  type State = Counter.State

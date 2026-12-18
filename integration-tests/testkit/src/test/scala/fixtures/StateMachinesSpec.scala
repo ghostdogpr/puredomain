@@ -15,11 +15,11 @@ class StateMachinesSpec extends munit.FunSuite {
   test("a state machine goes from state to state with each command it accepts, and answers queries in any state, including a final one") {
     val runtime = TestRuntime(Orders)
     assertEquals(runtime.state(Order, order), Draft(Nil))
-    assertEquals(runtime.query(Order.tracking(order)), Left(Order.NotShipped))
+    assertEquals(runtime.query(Order.trackingCode(order)), Left(Order.NotShipped))
     List(AddItem(tea), AddItem(mug), Place, Pay(8), Ship("track"), Deliver).foreach { command =>
       assertEquals(runtime.send(Order(order, command)), Right(()))
     }
-    assertEquals(runtime.query(Order.tracking(order)), Right("track"))
+    assertEquals(runtime.query(Order.trackingCode(order)), Right("track"))
     assertEquals(runtime.state(Order, order), Delivered(8, "track"))
   }
 
@@ -96,7 +96,7 @@ class StateMachinesSpec extends munit.FunSuite {
   }
 
   test("the final states of a graph are those that no case names") {
-    assertEquals(Job.machine.graph.finals.toSet, Set("Finished", "Failed", "Cancelled"))
+    assertEquals(Job.machine.graph.finalStates.toSet, Set("Finished", "Failed", "Cancelled"))
   }
 
   test("a command whose case has a guard that doesn't hold is not allowed") {

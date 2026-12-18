@@ -21,8 +21,8 @@ abstract class ConcurrencySpec extends RuntimeSuite {
   test("commands that several runtimes decide at the same time on one instance are each applied") {
     val store = newStore()
     val banks = List.fill(4)(Runtime(Bank, store.node()))
-    running(banks*) {
-      val balances = together(List.fill(100)(banks).flatten.map(bank => () => deposit(bank, 1)))
+    useRuntimes(banks*) {
+      val balances = runTogether(List.fill(100)(banks).flatten.map(bank => () => deposit(bank, 1)))
       assertEquals(balances.sorted, (1 to 400).toList)
       banks.foreach(bank => assertEquals(bank.query(Account.balance(alice)), 400))
     }
@@ -31,8 +31,8 @@ abstract class ConcurrencySpec extends RuntimeSuite {
   test("commands that several runtimes decide at the same time on one event-sourced instance are each applied once") {
     val store = newStore()
     val nodes = List.fill(4)(Runtime(Loyalty, store.node()))
-    running(nodes*) {
-      val balances = together(List.fill(50)(nodes).flatten.map(node => () => node.send(Points("ann", Points.Command.Earn(1)))))
+    useRuntimes(nodes*) {
+      val balances = runTogether(List.fill(50)(nodes).flatten.map(node => () => node.send(Points("ann", Points.Command.Earn(1)))))
       assertEquals(balances.sorted, (1 to 200).toList)
     }
   }
@@ -41,7 +41,7 @@ abstract class ConcurrencySpec extends RuntimeSuite {
     val store                                           = newStore()
     val (a, b)                                          = (Runtime(Bank, store.node()), Runtime(Bank, store.node()))
     def withdraw(bank: Runtime[Bank.type], amount: Int) = Abort(bank.send(Account(alice, Command.Withdraw(amount))))
-    running(a, b) {
+    useRuntimes(a, b) {
       assertEquals(withdraw(a, 5), Left(Account.Insufficient(alice, 0)))
       deposit(b, 10): Unit
       assertEquals(withdraw(a, 5), Right(5))
@@ -54,15 +54,15 @@ abstract class ConcurrencySpec extends RuntimeSuite {
   }
 
   test("a command that fails or that changes nothing isn't decided on a state that another runtime changed since") {
-    val store                                 = newStore()
-    val (a, b)                                = (Runtime(Faulty, store.node()), Runtime(Faulty, store.node()))
-    def average(faulty: Runtime[Faulty.type]) = faulty.send(Fault("a", Fault.Command.Average))
-    running(a, b) {
-      intercept[ArithmeticException](average(a)): Unit
+    val store                                     = newStore()
+    val (a, b)                                    = (Runtime(Faulty, store.node()), Runtime(Faulty, store.node()))
+    def sendAverage(faulty: Runtime[Faulty.type]) = faulty.send(Fault("a", Fault.Command.Average))
+    useRuntimes(a, b) {
+      intercept[ArithmeticException](sendAverage(a)): Unit
       b.send(Fault("a", Fault.Command.Divide(1))): Unit
-      assertEquals(average(a), 100)
+      assertEquals(sendAverage(a), 100)
       b.send(Fault("a", Fault.Command.Divide(2))): Unit
-      assertEquals(average(a), 75)
+      assertEquals(sendAverage(a), 75)
     }
   }
 
@@ -70,7 +70,7 @@ abstract class ConcurrencySpec extends RuntimeSuite {
     val store  = newStore()
     val (a, b) = (Runtime(Loyalty, store.node()), Runtime(Loyalty, store.node()))
     import Points.Command.*
-    running(a, b) {
+    useRuntimes(a, b) {
       assertEquals(a.send(Points("ann", Earn(5))), 5)
       assertEquals(b.send(Points("ann", Earn(5))), 10)
       assertEquals(b.send(Points("ann", Earn(1))), 11)
@@ -91,9 +91,9 @@ abstract class ConcurrencySpec extends RuntimeSuite {
         val first = new AtomicBoolean(true)
         store.before = { case Call.Write => CIO.defer(if (first.getAndSet(false)) { decided.await(10, SECONDS): Unit }) }
       }
-      together(banks.map(bank => () => Abort(bank.send(request, id = "1"))))
+      runTogether(banks.map(bank => () => Abort(bank.send(request, id = "1"))))
     }
-    running(banks*) {
+    useRuntimes(banks*) {
       assertEquals(both(Account(alice, Command.Deposit(1))), List.fill(2)(Right(1)))
       val bob = AccountId("bob")
       assertEquals(both(Account(bob, Command.Withdraw(1))), List.fill(2)(Left(Account.Insufficient(bob, 0))))
@@ -105,13 +105,13 @@ abstract class ConcurrencySpec extends RuntimeSuite {
     val store             = newStore()
     val (a, b)            = (Runtime(Cells, store.node()), Runtime(Cells, store.node()))
     def set(text: String) = Cell("tea", Cell.Command.Set(BigDecimal(text)))
-    def shown             = List(a, b).map(_.query(Cell.shown("tea")))
-    running(a, b) {
+    def texts             = List(a, b).map(_.query(Cell.text("tea")))
+    useRuntimes(a, b) {
       a.send(set("1.0"))
       a.send(set("1.00"))
-      assertEquals(shown, List("1.00", "1.00"))
+      assertEquals(texts, List("1.00", "1.00"))
       a.send(set("1.000"), id = "1")
-      assertEquals(shown, List("1.000", "1.000"))
+      assertEquals(texts, List("1.000", "1.000"))
     }
   }
 
@@ -119,7 +119,7 @@ abstract class ConcurrencySpec extends RuntimeSuite {
     val shared = newStore()
     val store  = shared.node()
     val (a, b) = (Runtime(Bank, store), Runtime(Bank, shared))
-    running(a, b) {
+    useRuntimes(a, b) {
       (1 to 50).foreach(_ => deposit(a, 1))
       assertEquals(store.calls { case Call.Get => }, 1)
       deposit(b, 1): Unit

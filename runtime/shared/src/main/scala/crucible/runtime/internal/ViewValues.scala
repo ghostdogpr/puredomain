@@ -16,7 +16,7 @@ final private[runtime] class ViewValues[V, K, A](formats: Formats.View[V, K, A],
   def name: String = formats.name
 
   def read(key: K): CIO[A] = runCodec(keyOf(key)).flatMap { key =>
-    stored(store)(_.get(Set(key))).flatMap(kept => runCodec(kept.get(key).map(v => formats.value.decode(v.value)))).flatMap { value =>
+    useStore(store)(_.get(Set(key))).flatMap(kept => runCodec(kept.get(key).map(v => formats.value.decode(v.value)))).flatMap { value =>
       CIO.defer(value.getOrElse(view.initial))
     }
   }
@@ -27,7 +27,7 @@ final private[runtime] class ViewValues[V, K, A](formats: Formats.View[V, K, A],
     */
   def fold(taken: Claim[V], changes: Vector[(K, A -> A)]): CIO[Unit] =
     runCodec(changes.map((key, change) => (keyOf(key), change))).flatMap { changes =>
-      stored(store)(_.get(changes.map(_._1).toSet)).flatMap { kept =>
+      useStore(store)(_.get(changes.map(_._1).toSet)).flatMap { kept =>
         runCodec(kept.view.mapValues(v => formats.value.decode(v.value)).toMap).flatMap { values =>
           CIO
             .defer(changes.foldLeft(values) { case (values, (key, change)) => values.updated(key, change(values.getOrElse(key, view.initial))) })
@@ -35,7 +35,7 @@ final private[runtime] class ViewValues[V, K, A](formats: Formats.View[V, K, A],
               runCodec(folded.view.mapValues(formats.value.encode).toMap).flatMap { values =>
                 val expect = values.map((key, _) => key -> kept.get(key).fold(0L)(_.version))
                 val batch  = Batch(Values(expect = expect, put = values), queues = Queues(finish = Some((taken, taken.entries.size))))
-                stored(store)(_.write(batch)).flatMap {
+                useStore(store)(_.write(batch)).flatMap {
                   case Result.Done => CIO.unit
                   case _           => release(store)(taken)
                 }

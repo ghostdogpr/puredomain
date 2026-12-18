@@ -56,7 +56,7 @@ final class TestRuntime[M <: Model[?, ?, ?]] private (
       case Some(next) =>
         scheduled -= next
         now = now.max(next.at)
-        settled(next.send())
+        settle(next.send())
         fire()
       case None       => now = now.max(until)
     }
@@ -64,11 +64,11 @@ final class TestRuntime[M <: Model[?, ?, ?]] private (
   }
 
   private def instance(aggregate: Decider)(id: aggregate.Id): Instance[aggregate.State] =
-    listed(instances, aggregate)
+    entryOf(instances, aggregate)
       .getOrElseUpdate(id, new Instance[aggregate.State](aggregate.initial))
       .asInstanceOf[Instance[aggregate.State]]
 
-  private def listed[M <: Decider | Subscriber, A](all: List[(M, A)], member: M): A =
+  private def entryOf[M <: Decider | Subscriber, A](all: List[(M, A)], member: M): A =
     all.collectFirst { case (one, kept) if one eq member => kept }.getOrElse {
       throw new AssertionError(s"${Explorer.name(member)} isn't listed by the model.")
     }
@@ -78,7 +78,7 @@ final class TestRuntime[M <: Model[?, ?, ?]] private (
     val current = instance(aggregate)(id)
     val before  = current.state
     aggregate.run(before, context, id)(request.decide).map { decided =>
-      val broken = aggregate.broken(Step(before, command, decided.after, context))
+      val broken = aggregate.brokenInvariants(Step(before, command, decided.after, context))
       if (broken.nonEmpty) {
         throw new AssertionError(
           s"""${Explorer.name(aggregate)} $id broke ${Explorer.rules(broken)} with $command${by(context)}:
@@ -94,14 +94,14 @@ final class TestRuntime[M <: Model[?, ?, ?]] private (
   }
 
   // The model only lists aggregates that read its context or none, but the compiler can't tell.
-  private def reading(aggregate: Decider)(context: Any): aggregate.Context =
+  private def aggregateContext(aggregate: Decider)(context: Any): aggregate.Context =
     (if (aggregate.readsNone) () else context).asInstanceOf[aggregate.Context]
 
   private def by(context: Any): String = Explorer.caller(context).fold("")(c => s" from $c")
 
   // Has the views and the policies handle the events of `outcome`, and those of the commands that the policies send. When a
   // capability sends a command to the runtime, its events wait for those before them.
-  private def settled[A](outcome: A): A = {
+  private def settle[A](outcome: A): A = {
     if (!settling) {
       settling = true
       try
@@ -182,7 +182,7 @@ object TestRuntime extends SendOnce {
       * invariant or a step invariant of its aggregate throws an `AssertionError` that names it.
       */
     def send[E, A](request: Request[G, E, A], context: C): Either[E, A] =
-      runtime.settled(runtime.decide(request, runtime.reading(request.aggregate)(context)))
+      runtime.settle(runtime.decide(request, runtime.aggregateContext(request.aggregate)(context)))
 
     /**
       * Sends `request` as above, once: sending it again to the same instance with the same `id` and the same
@@ -190,7 +190,7 @@ object TestRuntime extends SendOnce {
       */
     def send[E, A](request: Request[G, E, A], context: C, id: String): Either[E, A] = {
       val receipts = runtime.instance(request.aggregate)(request.id).receipts
-      val read     = runtime.reading(request.aggregate)(context)
+      val read     = runtime.aggregateContext(request.aggregate)(context)
       val receipt  = receipts.getOrElseUpdate(id, (request.command, read, runtime.decide(request, read)))
       if (receipt.command != request.command || receipt.context != read) {
         throw new AssertionError(
@@ -198,7 +198,7 @@ object TestRuntime extends SendOnce {
         )
       }
       // The outcome has the types of the request's, since it is the outcome of the same command.
-      runtime.settled(receipt.outcome.asInstanceOf[Either[E, A]])
+      runtime.settle(receipt.outcome.asInstanceOf[Either[E, A]])
     }
 
     /**
@@ -210,7 +210,7 @@ object TestRuntime extends SendOnce {
       * Asks `query` with `context`, returning its rejection or its reply.
       */
     def query[E, A](query: Query[G, E, A], context: C): Either[E, A] =
-      query.aggregate.answer(runtime.state(query.aggregate, query.id), runtime.reading(query.aggregate)(context), query.id)(query.read)
+      query.aggregate.answer(runtime.state(query.aggregate, query.id), runtime.aggregateContext(query.aggregate)(context), query.id)(query.read)
 
     /**
       * Asks `query` as above, in a model whose context is `Unit`.
@@ -221,14 +221,14 @@ object TestRuntime extends SendOnce {
       * The value of a key of a view, as in `read(Sales(tea))`. It is the view's initial value until an event changes it.
       */
     def read(entry: View.Entry[W & View[?, ?]]): entry.view.Value =
-      runtime.listed(runtime.values, entry.view).get(entry.key).fold(entry.view.initial)(_.asInstanceOf[entry.view.Value])
+      runtime.entryOf(runtime.values, entry.view).get(entry.key).fold(entry.view.initial)(_.asInstanceOf[entry.view.Value])
 
     /**
       * Folds again every event of the aggregates that `view` folds, from their history, into new values. It fails, naming
       * the aggregate, when one of them keeps no history, because it isn't event-sourced.
       */
     def rebuild(view: W & View[?, ?]): Either[String, Unit] = {
-      val kept = runtime.listed(runtime.values, view)
+      val kept = runtime.entryOf(runtime.values, view)
       view.on.all.find(!_.aggregate.keepsHistory) match {
         case Some(from) =>
           Left(
@@ -248,7 +248,7 @@ object TestRuntime extends SendOnce {
     def inspect[S, Ev, E, A](request: Request[G { type State = S; type Event = Ev }, E, A], context: C): Inspection[S, E, A, Ev] = {
       val before = runtime.state(request.aggregate, request.id)
       request.aggregate
-        .run(before, runtime.reading(request.aggregate)(context), request.id)(request.decide)
+        .run(before, runtime.aggregateContext(request.aggregate)(context), request.id)(request.decide)
         .fold(
           rejection => Inspection(before, Left(rejection), before, Vector.empty),
           d => Inspection(before, Right(d.reply), d.after, d.events)

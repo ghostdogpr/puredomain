@@ -60,7 +60,7 @@ trait EventSourced[I, C] extends Commands[I, C] {
   }
 
   final private[crucible] def run[E, A](state: State, context: Context, id: Id)(body: Decide[E, A]) =
-    Decider.stored[State, Event, AnyCommand, Context, Id, E, A](state, new Call(context, id))(EventSourcing[Event, State, Nothing, A](body))
+    Decider.runStored[State, Event, AnyCommand, Context, Id, E, A](state, new Call(context, id))(EventSourcing[Event, State, Nothing, A](body))
 
   final override private[crucible] def keepsHistory: Boolean = true
 

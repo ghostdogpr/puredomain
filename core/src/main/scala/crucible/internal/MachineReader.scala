@@ -20,7 +20,7 @@ private[crucible] object MachineReader {
     case Errors   extends Family("errors")
 
     // States and commands are told apart by their type, so their cases must be disjoint. Errors only label the graph.
-    def disjoint: Boolean = this != Errors
+    def isDisjoint: Boolean = this != Errors
   }
 
   final class Reader[S: Type, C: Type, E: Type](using val q: Quotes) {
@@ -33,24 +33,24 @@ private[crucible] object MachineReader {
     private def caseOf(c: Symbol, parent: TypeRepr): Case = Case(
       c,
       c.declaredTypes.filter(_.isTypeParam) match {
-        case params if params.nonEmpty && !c.isTerm => reached(c, parent).appliedTo(params.map(_ => TypeBounds.empty))
-        case _                                      => reached(c, parent)
+        case params if params.nonEmpty && !c.isTerm => reachedType(c, parent).appliedTo(params.map(_ => TypeBounds.empty))
+        case _                                      => reachedType(c, parent)
       }
     )
 
     // The type of `symbol` from where the state machine reaches `parent`, through the objects that hold the symbol. The
     // symbol's own type is the one seen inside these objects, which the generated code is outside of.
-    private def reached(symbol: Symbol, parent: TypeRepr): TypeRepr = {
+    private def reachedType(symbol: Symbol, parent: TypeRepr): TypeRepr = {
       val holder = symbol.owner
       parent match {
-        case AppliedType(constructor, _)                                                  => reached(symbol, constructor)
+        case AppliedType(constructor, _)                                                  => reachedType(symbol, constructor)
         case TypeRef(prefix, _) if holder.isClassDef && holder == parent.typeSymbol.owner => prefix.select(symbol)
-        case _ if holder.flags.is(Flags.Module) && !holder.flags.is(Flags.Package)        => reached(holder.companionModule, parent).select(symbol)
+        case _ if holder.flags.is(Flags.Module) && !holder.flags.is(Flags.Package)        => reachedType(holder.companionModule, parent).select(symbol)
         case _                                                                            => if (symbol.isTerm) symbol.termRef else symbol.typeRef
       }
     }
 
-    private def grouping(symbol: Symbol): Boolean =
+    private def isGrouping(symbol: Symbol): Boolean =
       symbol.flags.is(Flags.Sealed) && (symbol.flags.is(Flags.Abstract) || symbol.flags.is(Flags.Trait))
 
     private def casesOf(t: TypeRepr, family: Family): List[Case] = {
@@ -61,8 +61,8 @@ private[crucible] object MachineReader {
             s"A local or anonymous class extends ${c.name}, so its ${family.label} aren't all known: declare each as a case.",
             position(c)
           )
-        else if (grouping(c)) leaves(c)
-        else if (!family.disjoint) List(caseOf(c, t.dealias))
+        else if (isGrouping(c)) leaves(c)
+        else if (!family.isDisjoint) List(caseOf(c, t.dealias))
         else if (c.isClassDef && c.flags.is(Flags.Sealed))
           report.errorAndAbort(
             s"${c.name} must be abstract or final, so that each of the ${family.label} is one case.",
@@ -76,14 +76,14 @@ private[crucible] object MachineReader {
         else List(caseOf(c, t.dealias))
       }
       val symbol                             = t.dealias.typeSymbol
-      if (!grouping(symbol) && !symbol.flags.is(Flags.Enum))
+      if (!isGrouping(symbol) && !symbol.flags.is(Flags.Enum))
         report.errorAndAbort(
           s"${symbol.name} must be an enum, a sealed trait or a sealed abstract class, so that its ${family.label} are known.",
           position(symbol)
         )
       // A case under two sealed groups is reached twice.
       val cases                              = leaves(symbol).distinctBy(_.symbol)
-      if (family.disjoint) cases.foreach { c =>
+      if (family.isDisjoint) cases.foreach { c =>
         cases.find(d => d.symbol != c.symbol && c.tpe <:< d.tpe).foreach { d =>
           report.errorAndAbort(
             s"${c.name} extends ${d.name}, another of the ${family.label}, so that a value of it would be both: each of the ${family.label} must be one case.",
@@ -94,7 +94,7 @@ private[crucible] object MachineReader {
       cases
     }
 
-    private def unique(cases: List[Case], family: Family): List[Case] = {
+    private def distinctCases(cases: List[Case], family: Family): List[Case] = {
       val each = cases.foldLeft(List.empty[Case])((kept, c) => if (kept.exists(_.tpe =:= c.tpe)) kept else kept :+ c)
       each.groupBy(_.name).values.flatMap(_.distinctBy(_.symbol).drop(1)).foreach { c =>
         report.error(
@@ -108,14 +108,14 @@ private[crucible] object MachineReader {
     private val declaring: Option[Symbol] =
       Iterator.iterate(Symbol.spliceOwner)(_.owner).takeWhile(!_.isNoSymbol).find(_.flags.is(Flags.Module))
 
-    private val states: List[Case]   = unique(casesOf(TypeRepr.of[S], Family.States), Family.States)
-    private val commands: List[Case] = unique(casesOf(TypeRepr.of[C], Family.Commands), Family.Commands)
-    private val errors: List[Case]   = unique(errorsOf(TypeRepr.of[E]), Family.Errors)
+    private val states: List[Case]   = distinctCases(casesOf(TypeRepr.of[S], Family.States), Family.States)
+    private val commands: List[Case] = distinctCases(casesOf(TypeRepr.of[C], Family.Commands), Family.Commands)
+    private val errors: List[Case]   = distinctCases(errorsOf(TypeRepr.of[E]), Family.Errors)
 
     private def errorsOf(t: TypeRepr): List[Case] = union(t).flatMap {
-      case d: TermRef                  => List(Case(d.termSymbol, d))
-      case d if grouping(d.typeSymbol) => casesOf(d, Family.Errors)
-      case d                           => List(Case(d.typeSymbol, d))
+      case d: TermRef                    => List(Case(d.termSymbol, d))
+      case d if isGrouping(d.typeSymbol) => casesOf(d, Family.Errors)
+      case d                             => List(Case(d.typeSymbol, d))
     }
 
     private def union(t: TypeRepr): List[TypeRepr] = t.dealias match {
@@ -133,7 +133,7 @@ private[crucible] object MachineReader {
       case _              => false
     }
 
-    private def narrowed(all: List[Case], whole: TypeRepr, t: TypeRepr): List[Case] = if (whole <:< t) Nil else within(all, t)
+    private def narrowedCases(all: List[Case], whole: TypeRepr, t: TypeRepr): List[Case] = if (whole <:< t) Nil else within(all, t)
 
     // A rejection that no case matches keeps its type as a label, so that the graph never hides it.
     private def labels(t: TypeRepr): List[String] = union(t).flatMap { d =>
@@ -143,18 +143,18 @@ private[crucible] object MachineReader {
       }
     }.distinct
 
-    private def constructed(t: Term): Option[Symbol] = peel(t) match {
-      case Inlined(_, _, body)                                                                                 => constructed(body)
-      case Apply(fn, _)                                                                                        => constructed(fn)
-      case TypeApply(fn, _)                                                                                    => constructed(fn)
+    private def constructedClass(t: Term): Option[Symbol] = peel(t) match {
+      case Inlined(_, _, body)                                                                                 => constructedClass(body)
+      case Apply(fn, _)                                                                                        => constructedClass(fn)
+      case TypeApply(fn, _)                                                                                    => constructedClass(fn)
       case Select(New(tpt), _)                                                                                 => Some(tpt.tpe.typeSymbol)
       case s @ Select(ref, "apply") if ref.symbol.flags.is(Flags.Module) && s.symbol.flags.is(Flags.Synthetic) => Some(ref.symbol.companionClass)
       case r @ (Ident(_) | Select(_, _)) if r.symbol.isTerm && !r.symbol.isDefDef                              => Some(r.symbol)
       case _                                                                                                   => None
     }
 
-    private def named(all: List[Case], t: Term): Option[Case] =
-      constructed(t).flatMap(s => all.find(_.symbol == s)).orElse(singleton(all, t.tpe))
+    private def caseFor(all: List[Case], t: Term): Option[Case] =
+      constructedClass(t).flatMap(s => all.find(_.symbol == s)).orElse(singleton(all, t.tpe))
 
     private def singleton(all: List[Case], t: TypeRepr): Option[Case] = t.widenByName match {
       case r: TermRef => all.find(_.symbol == r.termSymbol).orElse(singleton(all, r.qualifier.memberType(r.termSymbol)))
@@ -174,9 +174,9 @@ private[crucible] object MachineReader {
 
     private type Leaf = (term: Term, at: Position)
 
-    private def targets(leaf: Leaf): List[Case] = named(states, leaf.term).fold {
+    private def targets(leaf: Leaf): List[Case] = caseFor(states, leaf.term).fold {
       val tpe = leaf.term.tpe.widen
-      narrowed(states, TypeRepr.of[S], tpe) match {
+      narrowedCases(states, TypeRepr.of[S], tpe) match {
         case Nil   =>
           report.errorAndAbort(
             s"Can't tell which state this is from its type, ${show(tpe)}: build a case of ${TypeRepr.of[S].dealias.typeSymbol.name} here or ascribe it a case or a union of cases. To stay in the state, bind it in the outer case, as in case s @ Placed(_), and return s.",
@@ -215,7 +215,7 @@ private[crucible] object MachineReader {
             case AppliedType(_, List(left, _)) => labels(left)
             case _                             => Nil
           }
-          else named(errors, error).fold(labels(error.tpe.widen))(c => List(c.name))
+          else caseFor(errors, error).fold(labels(error.tpe.widen))(c => List(c.name))
         case Apply(fn, _)                                                                => abortsOf(fn)
         case _                                                                           => Nil
       }.distinct
@@ -225,7 +225,7 @@ private[crucible] object MachineReader {
       def foldTree(acc: List[Tree], tree: Tree)(owner: Symbol): List[Tree] = foldOverTree(tree :: acc, tree)(owner)
     }.foldTree(Nil, t)(Symbol.spliceOwner).reverse
 
-    private def matched(all: List[Case], whole: TypeRepr, wildcard: List[Case])(p: Tree): MachineAnalysis.Matched = {
+    private def matchesOf(all: List[Case], whole: TypeRepr, wildcard: List[Case])(p: Tree): MachineAnalysis.Matched = {
       def some(cases: List[Case], p: Tree)                         =
         if (cases.isEmpty)
           report.errorAndAbort("Can't tell which cases this pattern matches: match a case by its constructor, its name or its type.", p.pos)
@@ -252,7 +252,7 @@ private[crucible] object MachineReader {
           val names = some(if (fun.symbol.flags.is(Flags.Synthetic)) all.filter(_.symbol == fun.symbol.owner.companionClass) else Nil, p)
           leaf(p, names, if (product(fun).exists(anyFields(_, ps))) names else Nil)
         case t: Term                                      =>
-          named(all, t).fold(leaf(p, some(narrowed(all, whole, t.tpe.widen), p), Nil))(c => leaf(p, List(c.name), List(c.name)))
+          caseFor(all, t).fold(leaf(p, some(narrowedCases(all, whole, t.tpe.widen), p), Nil))(c => leaf(p, List(c.name), List(c.name)))
         case _                                            => leaf(p, some(Nil, p), Nil)
       }
       loop(p)
@@ -315,7 +315,7 @@ private[crucible] object MachineReader {
       Match(value.asTerm, named :+ CaseDef(Wildcard(), None, '{ "?" }.asTerm)).asExprOf[String]
     }
 
-    private def decidesOnly(part: String, at: Position): Unit = report.error(
+    private def reportDecidesOnly(part: String, at: Position): Unit = report.error(
       s"$part can't reject the command, emit an event, schedule a command or run a transition, since it only decides whether the case applies: do it in the transition.",
       at
     )
@@ -368,12 +368,12 @@ private[crucible] object MachineReader {
       val read                         = outers.map(oc => (oc, casesOf(shared)(oc.rhs).fold(notCases, identity)))
       val inners                       = read.flatMap(_._2).distinctBy(_.pos)
       (outers ++ inners).flatMap(_.guard).foreach { g =>
-        if (rejections(g).nonEmpty || trees(g).exists(t => effects.contains(t.symbol))) decidesOnly("A guard", g.pos)
+        if (rejections(g).nonEmpty || trees(g).exists(t => effects.contains(t.symbol))) reportDecidesOnly("A guard", g.pos)
       }
       // Patterns also run before a transition is chosen, so they can't use the Abort or a shared transition.
       val running                      = effects + capabilities.abort
       (outers ++ inners).flatMap(cd => trees(cd.pattern)).collect { case u: Unapply => u }.foreach { u =>
-        if ((u.fun :: u.implicits).flatMap(trees).exists(t => running.contains(t.symbol))) decidesOnly("A pattern", u.pos)
+        if ((u.fun :: u.implicits).flatMap(trees).exists(t => running.contains(t.symbol))) reportDecidesOnly("A pattern", u.pos)
       }
       // The graph only sees a shared transition where it is the commands of a state.
       inners.flatMap(ic => trees(ic.rhs)).filter(t => shared.contains(t.symbol)).foreach { t =>
@@ -389,13 +389,13 @@ private[crucible] object MachineReader {
           // A wildcard names no state, since unnamed states are final, and every command.
           MachineAnalysis.Outer(
             oc.pos,
-            matched(states, TypeRepr.of[S], Nil)(oc.pattern),
+            matchesOf(states, TypeRepr.of[S], Nil)(oc.pattern),
             oc.guard.map(oneLine),
             ics.map { ic =>
               val (stay, go) = leaves(ic.rhs).partition(l => stays(l.term))
               MachineAnalysis.Inner(
                 ic.pos,
-                matched(commands, TypeRepr.of[C], commands)(ic.pattern),
+                matchesOf(commands, TypeRepr.of[C], commands)(ic.pattern),
                 ic.guard.map(oneLine),
                 go.flatMap(targets).map(_.name).distinct,
                 stay.nonEmpty,
@@ -406,7 +406,7 @@ private[crucible] object MachineReader {
         }
       )
       reportProblems(analysis)
-      val finals                       = states.filter(c => analysis.finals.contains(c.name)).map(_.tpe.asType)
+      val finals                       = states.filter(c => analysis.finalStates.contains(c.name)).map(_.tpe.asType)
       // The decision is a method, because the capture checker doesn't check the body of a lambda that a macro generates.
       '{
         def decide(

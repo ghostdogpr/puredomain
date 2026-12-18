@@ -34,28 +34,28 @@ final class InMemoryStore private[runtime] () extends Store {
 
   def write(batch: Batch[Any]): CIO[Result[Any]] = update { data =>
     val Batch(values, streams, queues) = batch
-    def stale                          = queues.finish.exists(f => !data.line(f.claim.queue, f.claim.id).token.contains(f.claim.token))
-    def conflict                       =
-      values.expect.exists((k, v) => data.version(k) != v) || streams.expect.exists((k, v) => data.stream(k).size != v) || stale
+    def isStale                        = queues.finish.exists(f => !data.line(f.claim.queue, f.claim.id).token.contains(f.claim.token))
+    def isConflict                     =
+      values.expect.exists((k, v) => data.version(k) != v) || streams.expect.exists((k, v) => data.stream(k).size != v) || isStale
     values.insert.flatMap(one => data.values.get(one.key)) match {
-      case Some(first)      => (data, Result.Exists(first.value))
-      case None if conflict => (data, Result.Conflict)
-      case None             =>
+      case Some(first)        => (data, Result.Exists(first.value))
+      case None if isConflict => (data, Result.Conflict)
+      case None               =>
         val written  = (values.put ++ values.insert).map((key, value) => key -> Versioned(data.version(key) + 1, value))
         val appended = streams.append.map((key, entries) => key -> (data.stream(key) ++ entries))
-        val finished = queues.finish.foldLeft(data)((data, f) => data.updated(f.claim.queue, f.claim.id)(_.finish(f.done, data.now)))
-        val added    = queues.add.foldLeft(finished)((data, a) => data.updated(a.queue, a.id)(_.add(a.values, data.now + a.after.toMillis.max(0L))))
+        val finished = queues.finish.foldLeft(data)((data, f) => data.updateLine(f.claim.queue, f.claim.id)(_.finish(f.done, data.now)))
+        val added    = queues.add.foldLeft(finished)((data, a) => data.updateLine(a.queue, a.id)(_.add(a.values, data.now + a.after.toMillis.max(0L))))
         (added.copy(values = data.values ++ written, streams = data.streams ++ appended), Result.Done)
     }
   }
 
   def take(queues: List[String], lease: FiniteDuration, limit: Int): CIO[Option[Claim[Any]]] = update { data =>
-    val ready = data.lines.iterator.filter { case ((queue, _), line) => queues.contains(queue) && line.ready.exists(_ <= data.now) }
-    ready.minByOption(_._2.ready) match {
+    val ready = data.lines.iterator.filter { case ((queue, _), line) => queues.contains(queue) && line.readyAt.exists(_ <= data.now) }
+    ready.minByOption(_._2.readyAt) match {
       case Some(((queue, id), line)) =>
         val token = data.next
         val taken = line.entries.iterator.takeWhile(_.due <= data.now).take(limit).map(_.value).toVector
-        val held  = data.updated(queue, id)(_.copy(token = Some(token), free = data.now + lease.toMillis))
+        val held  = data.updateLine(queue, id)(_.copy(token = Some(token), free = data.now + lease.toMillis))
         (held.copy(next = token + 1), Some(Claim(token, queue, id, taken)))
       case None                      => (data, None)
     }
@@ -100,7 +100,7 @@ object InMemoryStore {
     def version(key: Key[Any]): Long       = values.get(key).fold(0L)(_.version)
     def line(queue: String, id: Any): Line = lines.getOrElse((queue, id), Line(Vector.empty, None, 0L))
 
-    def updated(queue: String, id: Any)(change: Line => Line): Data = {
+    def updateLine(queue: String, id: Any)(change: Line => Line): Data = {
       val line = change(this.line(queue, id))
       copy(lines = if (line.entries.isEmpty) lines - ((queue, id)) else lines.updated((queue, id), line))
     }
@@ -111,7 +111,7 @@ object InMemoryStore {
   // `entries` are in the order in which they are due. `token` is that of the last take, until it is finished, and nothing can
   // be taken before `free`.
   final private case class Line(entries: Vector[Entry], token: Option[Long], free: Long) {
-    def ready: Option[Long] = entries.headOption.map(_.due.max(free))
+    def readyAt: Option[Long] = entries.headOption.map(_.due.max(free))
 
     def finish(done: Int, now: Long): Line = Line(entries.drop(done), None, now)
 

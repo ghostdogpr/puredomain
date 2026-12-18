@@ -73,9 +73,9 @@ object WatchedStore {
     * Makes every operation fail. `get` throws instead of returning a CIO that fails, as a store can do by mistake.
     */
   val down: PartialFunction[Call, CIO[Unit]] = {
-    case Call.Get => refused()
-    case _        => CIO.defer(refused())
+    case Call.Get => refuse()
+    case _        => CIO.defer(refuse())
   }
 
-  private def refused(): Nothing = throw new IOException("connection refused")
+  private def refuse(): Nothing = throw new IOException("connection refused")
 }

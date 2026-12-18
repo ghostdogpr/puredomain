@@ -126,7 +126,7 @@ trait StateMachine[I, C](using reads: Decider.Reads[C]) extends Decider {
   final private[crucible] def request(id: Id, command: Command): Request[this.type, Any, Any] = apply(id, command)
 
   final private[crucible] def run[E, A](state: State, context: Context, id: Id)(body: Decide[E, A]) =
-    Decider.stored(state, new Call(context, id))(body)
+    Decider.runStored(state, new Call(context, id))(body)
 
   /**
     * Emits `event`, one of this state machine's own events, in a transition.

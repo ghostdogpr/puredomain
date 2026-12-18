@@ -64,8 +64,8 @@ object Sample {
     }
     val varied                                        = fields.zipWithIndex.flatMap((f, i) => f.more.map(firsts.updated(i, _)))
     val others                                        = (varied.iterator ++ all(fields.map(_.values))).filterNot(_ == firsts).distinct.take(63)
-    def made(values: List[Any])                       = make(Tuple.fromArray(values.toArray))
-    new Sample(made(firsts), others.map(made).toList)
+    def build(values: List[Any])                      = make(Tuple.fromArray(values.toArray))
+    new Sample(build(firsts), others.map(build).toList)
   }
 
   @publicInBinary private[testkit] def option[A](sample: Sample[A]): Sample[Option[A]] = new Sample(None, sample.values.map(Some(_)))

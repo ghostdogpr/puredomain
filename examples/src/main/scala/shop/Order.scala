@@ -23,18 +23,18 @@ object Order extends Aggregate[OrderId, Customer] {
   }
 
   final case class State(customer: Option[Customer], items: Map[Sku, Int], status: Status) {
-    def checkedOut: Boolean                 = status != Status.Open
+    def isCheckedOut: Boolean               = status != Status.Open
     def quantityOf(sku: Sku): Int           = items.getOrElse(sku, 0)
     def add(sku: Sku, quantity: Int): State = copy(items = items.updated(sku, quantityOf(sku) + quantity))
     def remove(sku: Sku): State             = copy(items = items.removed(sku))
     def checkOut: State                     = copy(status = Status.Placed)
     def pay(payment: String): State         = copy(status = Status.Paid(payment))
     def cancel(reason: String): State       = copy(status = Status.Cancelled(reason))
-    def paid: Boolean                       = status match {
+    def isPaid: Boolean                     = status match {
       case Status.Paid(_) => true
       case _              => false
     }
-    def ownedBy(customer: Customer): State  = copy(customer = Some(customer))
+    def assignTo(customer: Customer): State = copy(customer = Some(customer))
   }
 
   final case class NotYourOrder(order: OrderId)
@@ -60,7 +60,7 @@ object Order extends Aggregate[OrderId, Customer] {
     case Command.AddItem(sku, quantity) =>
       mustBeOpenToCustomer
       ensure(quantity > 0, InvalidQuantity(sku, quantity))
-      update(_.ownedBy(context).add(sku, quantity))
+      update(_.assignTo(context).add(sku, quantity))
       state.quantityOf(sku)
     case Command.RemoveItem(sku)        =>
       mustBeOpenToCustomer
@@ -78,10 +78,10 @@ object Order extends Aggregate[OrderId, Customer] {
 
   override val invariants = List(
     invariant("every quantity is positive")(_.items.values.forall(_ > 0)),
-    invariant("a checked-out order has items") { case state if state.checkedOut => state.items.nonEmpty },
+    invariant("a checked-out order has items") { case state if state.isCheckedOut => state.items.nonEmpty },
     stepInvariant("only its customer changes an order") { case Step(State(Some(customer), _, _), _, _, caller) => caller == customer },
-    stepInvariant("a checked-out order keeps its items") { case Step(before, _, after, _) if before.checkedOut => after.items == before.items },
-    stepInvariant("a paid order never changes") { case Step(before, _, after, _) if before.paid => after == before }
+    stepInvariant("a checked-out order keeps its items") { case Step(before, _, after, _) if before.isCheckedOut => after.items == before.items },
+    stepInvariant("a paid order never changes") { case Step(before, _, after, _) if before.isPaid => after == before }
   )
 
   def items(order: Id): Query[NotYourOrder, Map[Sku, Int]] = query(order) {
@@ -108,13 +108,13 @@ object Order extends Aggregate[OrderId, Customer] {
 
   private def mustBeOpenToCustomer: Rule[NotYourOrder | CheckedOut] = {
     mustBeCustomer
-    ensureNot(state.checkedOut, CheckedOut(id))
+    ensureNot(state.isCheckedOut, CheckedOut(id))
   }
 
   // An order that is cancelled isn't placed any more.
   private def mustBeUnpaid: Rule[NotYourOrder | NotPlaced | AlreadyPaid] = {
     mustBeCustomer
-    ensureNot(state.paid, AlreadyPaid(id))
+    ensureNot(state.isPaid, AlreadyPaid(id))
     ensure(state.status == Status.Placed, NotPlaced(id))
   }
 }

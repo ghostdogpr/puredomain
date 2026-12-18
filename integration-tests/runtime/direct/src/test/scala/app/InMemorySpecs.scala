@@ -11,9 +11,9 @@ class InMemorySendingSpec     extends SendingSpec with InMemory {
   test("the store in memory keeps the values themselves, so they need no format") {
     val cells  = Runtime(Cells, Store.inMemory())
     val thread = Some(new Thread("kept"))
-    running(cells) {
+    useRuntimes(cells) {
       (1 to 2).foreach(_ => cells.send(Cell("a", Cell.Command.Set(thread)), id = "1"))
-      assertEquals(cells.query(Cell.shown("a")), thread.toString)
+      assertEquals(cells.query(Cell.text("a")), thread.toString)
     }
   }
 }

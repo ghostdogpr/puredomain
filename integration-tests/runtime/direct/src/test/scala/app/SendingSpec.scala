@@ -19,7 +19,7 @@ abstract class SendingSpec extends RuntimeSuite {
       bank.send(Account(alice, Command.Withdraw(amount)))
       if (bank.query(Account.canWithdraw(alice, 1))) bank.query(Account.statement(alice)) else "empty"
     }
-    running(bank) {
+    useRuntimes(bank) {
       // A command that is never rejected, or an Abort that covers more, needs nothing else.
       assertEquals(Abort[Closed.type, Int](bank.send(Account(alice, Command.Deposit(10)))), Right(10))
       assertEquals(pay(6), Right("alice: 4"))
@@ -33,7 +33,7 @@ abstract class SendingSpec extends RuntimeSuite {
   test("a state machine rejects the commands that its state doesn't accept, and with its own errors, also when they are sent again") {
     val wallet = Runtime(Wallet, newStore())
     import Gift.{Command as Do, Error, State}
-    running(wallet) {
+    useRuntimes(wallet) {
       (1 to 2).foreach(_ => assertEquals(Abort(wallet.send(Gift("a", Do.Load(0)), id = "1")), Left(Error.InvalidAmount(0))))
       (1 to 2).foreach(_ => assertEquals(Abort(wallet.send(Gift("a", Do.Spend(1)), id = "2")), Left(Gift.NotAllowed(State.Blank, Do.Spend(1)))))
       (1 to 2).foreach(_ => assertEquals(Abort(wallet.send(Gift("a", Do.Load(5)), id = "3")), Right(())))
@@ -45,7 +45,7 @@ abstract class SendingSpec extends RuntimeSuite {
     val (a, b)                             = (Runtime(Bank, store.node()), Runtime(Bank, store.node()))
     def withdraw(bank: Runtime[Bank.type]) = Abort(bank.send(Account(alice, Command.Withdraw(5)), id = "1"))
     def deposit(bank: Runtime[Bank.type])  = Abort(bank.send(Account(alice, Command.Deposit(10)), id = "2"))
-    running(a, b) {
+    useRuntimes(a, b) {
       assertEquals(withdraw(a), Left(Insufficient(alice, 0)))
       assertEquals(deposit(a), Right(10))
       assertEquals(deposit(b), Right(10))
@@ -60,13 +60,13 @@ abstract class SendingSpec extends RuntimeSuite {
   }
 
   test("a command sent again with its id has its first outcome, even when deciding it again would fail") {
-    val store                                                    = newStore()
-    val (a, b)                                                   = (Runtime(Faulty, store.node()), Runtime(Faulty, store.node()))
-    def first(by: Int, id: String)(faulty: Runtime[Faulty.type]) = faulty.send(Fault("a", Fault.Command.First(by)), id = id)
-    running(a, b) {
-      assertEquals(List(a, b, a).map(first(2, "1")), List(50, 50, 50))
-      intercept[IdReuse](first(4, "1")(b)): Unit
-      assertEquals(intercept[IllegalStateException](first(2, "2")(a)).getMessage, "a bug")
+    val store                                                        = newStore()
+    val (a, b)                                                       = (Runtime(Faulty, store.node()), Runtime(Faulty, store.node()))
+    def sendFirst(by: Int, id: String)(faulty: Runtime[Faulty.type]) = faulty.send(Fault("a", Fault.Command.First(by)), id = id)
+    useRuntimes(a, b) {
+      assertEquals(List(a, b, a).map(sendFirst(2, "1")), List(50, 50, 50))
+      intercept[IdReuse](sendFirst(4, "1")(b)): Unit
+      assertEquals(intercept[IllegalStateException](sendFirst(2, "2")(a)).getMessage, "a bug")
     }
   }
 
@@ -78,7 +78,7 @@ abstract class SendingSpec extends RuntimeSuite {
     a.send(Cell("a", Cell.Command.Set(Unreadable())), id = "2")
     // It has no cached state.
     val b      = Runtime(Cells, shared.node())
-    running(a, b) {
+    useRuntimes(a, b) {
       b.send(first, id = "1")
       intercept[IdReuse](b.send(Cell("a", Cell.Command.Set("other")), id = "1")): Unit
       intercept[CodecFailure](b.send(first, id = "3")): Unit
@@ -110,7 +110,7 @@ abstract class SendingSpec extends RuntimeSuite {
   test("an id sent with another command or another context fails, without showing the first one") {
     val bank = Runtime(Bank, newStore())
     val wiki = Runtime(Wiki, newStore())
-    running(bank, wiki) {
+    useRuntimes(bank, wiki) {
       // The first outcome is a rejection that a deposit doesn't have.
       Abort(bank.send(Account(alice, Command.Withdraw(10)), id = "1")): Unit
       assertEquals(
@@ -128,7 +128,7 @@ abstract class SendingSpec extends RuntimeSuite {
     val store   = newStore()
     val bank    = Runtime(Bank, store)
     val deposit = Account(alice, Command.Deposit(10))
-    running(bank) {
+    useRuntimes(bank) {
       Abort(bank.send(deposit)): Unit
       store.before = WatchedStore.down
       def failsWith(send: => Any) = intercept[StoreFailure](send).cause match {
@@ -145,9 +145,9 @@ abstract class SendingSpec extends RuntimeSuite {
   test("a value that the store can't encode is a CodecFailure, and nothing is saved") {
     val cells                            = Runtime(Cells, newStore())
     def set(value: java.io.Serializable) = Cell("a", Cell.Command.Set(value))
-    running(cells) {
+    useRuntimes(cells) {
       intercept[CodecFailure](cells.send(set(Some(new Thread)))): Unit
-      assertEquals(cells.query(Cell.shown("a")), "empty")
+      assertEquals(cells.query(Cell.text("a")), "empty")
       cells.send(set("one"), id = "1")
       // The id was used, whatever is sent with it now.
       intercept[IdReuse](cells.send(set(Some(new Thread)), id = "1")): Unit

@@ -34,7 +34,7 @@ object Explorer {
     val seen    = mutable.HashSet(initial)
     val taken   = mutable.HashSet.empty[(String, String, String)]
 
-    def fails(problem: String, steps: List[Taken]): String = {
+    def failureReport(problem: String, steps: List[Taken]): String = {
       val lines = steps.zipWithIndex.map((s, i) => s"  ${i + 1}. ${caller(s.context).fold("")(c => s"$c: ")}${s.command} → ${s.after}")
       val when  = if (steps.isEmpty) "in its initial state" else s"after ${plural(steps.size, "command")}"
       (s"$title $problem $when:" :: s"     $initial" :: lines).mkString("\n")
@@ -46,12 +46,12 @@ object Explorer {
         val step = Step(at.state, command, decided.after, context)
         machine.foreach(m => taken += ((m.stateName(at.state), m.commandName(command), m.stateName(decided.after))))
         if (seen.add(decided.after)) next += Reached(decided.after, step :: at.steps)
-        Some(aggregate.broken(step)).filter(_.nonEmpty).map(n => fails(s"breaks ${rules(n)}", (step :: at.steps).reverse))
+        Some(aggregate.brokenInvariants(step)).filter(_.nonEmpty).map(n => failureReport(s"breaks ${rules(n)}", (step :: at.steps).reverse))
       }
 
     var frontier = List(Reached(initial, Nil))
     var depth    = 0
-    var failure  = Some(aggregate.broken(initial)).filter(_.nonEmpty).map(n => fails(s"breaks ${rules(n)}", Nil))
+    var failure  = Some(aggregate.brokenInvariants(initial)).filter(_.nonEmpty).map(n => failureReport(s"breaks ${rules(n)}", Nil))
     while (failure.isEmpty && frontier.nonEmpty && depth < upTo) {
       val next     = mutable.ListBuffer.empty[Reached]
       val attempts = for {

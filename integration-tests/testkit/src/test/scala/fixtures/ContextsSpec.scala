@@ -66,7 +66,7 @@ class ContextsSpec extends munit.FunSuite {
       compileErrors("""TestRuntime(Wiki).send(Document("home", Command.Edit))"""),
       """|error: The model's context is of type fixtures.Editor, so each command and query is sent with one.
          |TestRuntime(Wiki).send(Document("home", Command.Edit))
-         |                                                     ^
+         |                                                      ^
          |""".stripMargin
     )
   }

@@ -16,9 +16,9 @@ final private[runtime] class DeadLetters[V](store: Store { type Stored = V }, po
     * The letters of every policy.
     */
   def all: CIO[List[DeadLetter]] = runCodec(policies.map(policy => (policy, key(policy)))).flatMap { keys =>
-    stored(store)(_.get(keys.map(_._2).toSet)).flatMap { values =>
+    useStore(store)(_.get(keys.map(_._2).toSet)).flatMap { values =>
       runCodec(keys.flatMap { (policy, key) =>
-        values.get(key).toList.flatMap(kept => decoded(kept.value)).map { l =>
+        values.get(key).toList.flatMap(kept => decodedLetters(kept.value)).map { l =>
           new DeadLetter(policy, l.aggregate, l.shownId, l.shownEvent, l.error, l.attempts)(l.id)
         }
       })
@@ -28,33 +28,35 @@ final private[runtime] class DeadLetters[V](store: Store { type Stored = V }, po
   /**
     * What a batch writes to add `letter` to those of `policy`.
     */
-  def adding(policy: String, letter: Letter[V]): CIO[Values[V]] =
-    of(policy).flatMap(kept => runCodec(Values(expect = Map(kept.key -> kept.version), put = Map(kept.key -> encoded(kept.letters :+ letter)))))
+  def valuesToAdd(policy: String, letter: Letter[V]): CIO[Values[V]] =
+    of(policy).flatMap(kept =>
+      runCodec(Values(expect = Map(kept.key -> kept.version), put = Map(kept.key -> encodedLetters(kept.letters :+ letter))))
+    )
 
   /**
     * Removes `letter` and queues its event again for its policy, with a new budget of retries. It returns whether `letter`
     * was there.
     */
   def replay(letter: DeadLetter): CIO[Boolean] =
-    removed(letter)(found =>
-      Queues(add = Vector(Entries(Jobs.queue(letter.policy, found.aggregate), found.instance, Vector(Jobs.queued(store, found.job, found.event)))))
+    remove(letter)(found =>
+      Queues(add = Vector(Entries(Jobs.queue(letter.policy, found.aggregate), found.instance, Vector(Jobs.jobEntry(store, found.job, found.event)))))
     )
 
   /**
     * Removes `letter`, and returns whether it was there.
     */
-  def drop(letter: DeadLetter): CIO[Boolean] = removed(letter)(_ => Queues[V]())
+  def drop(letter: DeadLetter): CIO[Boolean] = remove(letter)(_ => Queues[V]())
 
-  private def removed(letter: DeadLetter)(queues: Letter[V] => Queues[V]): CIO[Boolean] =
+  private def remove(letter: DeadLetter)(queues: Letter[V] => Queues[V]): CIO[Boolean] =
     of(letter.policy).flatMap { kept =>
       kept.letters.find(_.id == letter.letter) match {
         case None        => CIO.value(false)
         case Some(found) =>
-          runCodec(encoded(kept.letters.filterNot(_ eq found))).flatMap { left =>
-            stored(store)(_.write(Batch(Values(expect = Map(kept.key -> kept.version), put = Map(kept.key -> left)), queues = queues(found))))
+          runCodec(encodedLetters(kept.letters.filterNot(_ eq found))).flatMap { left =>
+            useStore(store)(_.write(Batch(Values(expect = Map(kept.key -> kept.version), put = Map(kept.key -> left)), queues = queues(found))))
               .flatMap {
                 case Result.Done => CIO.value(true)
-                case _           => removed(letter)(queues)
+                case _           => remove(letter)(queues)
               }
           }
       }
@@ -64,14 +66,14 @@ final private[runtime] class DeadLetters[V](store: Store { type Stored = V }, po
 
   private def of(policy: String): CIO[Kept[V]] =
     runCodec(key(policy)).flatMap { key =>
-      stored(store)(_.get(Set(key))).flatMap { values =>
-        runCodec(values.get(key).fold(Kept(key, 0L, Vector.empty[Letter[V]]))(kept => Kept(key, kept.version, decoded(kept.value))))
+      useStore(store)(_.get(Set(key))).flatMap { values =>
+        runCodec(values.get(key).fold(Kept(key, 0L, Vector.empty[Letter[V]]))(kept => Kept(key, kept.version, decodedLetters(kept.value))))
       }
     }
 
-  private def decoded(kept: V): Vector[Letter[V]] = store.records.decode(kept).values.map(l => letter(store.records.decode(l))).toVector
+  private def decodedLetters(kept: V): Vector[Letter[V]] = store.records.decode(kept).values.map(l => letter(store.records.decode(l))).toVector
 
-  private def encoded(letters: Vector[Letter[V]]): V = store.records.encode(
+  private def encodedLetters(letters: Vector[Letter[V]]): V = store.records.encode(
     Record(
       Nil,
       letters.toList.map { l =>

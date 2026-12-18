@@ -91,7 +91,7 @@ class ExplorationSpec extends munit.FunSuite {
       compileErrors("Sample.of[java.time.Instant]"),
       """|error: No samples of Instant: derive them from an enum, a sealed trait or a case class, or give them with given Sample[Instant] = Sample(...).
          |      compileErrors("Sample.of[java.time.Instant]"),
-         |                  ^
+         |                   ^
          |""".stripMargin
     )
   }
@@ -101,7 +101,7 @@ class ExplorationSpec extends munit.FunSuite {
       compileErrors("def verify[G <: crucible.Model.Member[Unit]](model: crucible.Model[Unit, G, ?]) = model.check()"),
       """|error: The aggregates of the model are unknown here, since its type lists G, which isn't an object: explore or check a model whose type lists the objects of its aggregates.
          |      compileErrors("def verify[G <: crucible.Model.Member[Unit]](model: crucible.Model[Unit, G, ?]) = model.check()"),
-         |                  ^
+         |                   ^
          |""".stripMargin
     )
   }
@@ -111,7 +111,7 @@ class ExplorationSpec extends munit.FunSuite {
       compileErrors("given one: Sample[Int] = Sample(1); given two: Sample[Int] = Sample(2); Sample.of[Int]"),
       """|error: both given instance two and given instance one match type crucible.testkit.Sample[Int]
          |      compileErrors("given one: Sample[Int] = Sample(1); given two: Sample[Int] = Sample(2); Sample.of[Int]"),
-         |                  ^
+         |                   ^
          |""".stripMargin
     )
   }

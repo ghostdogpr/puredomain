@@ -19,10 +19,10 @@ object FormatsMacro {
 
     var problems = List.empty[String]
 
-    def unknown(other: String): Nothing                                                = report.errorAndAbort(
+    def abortUnknown(other: String): Nothing                                           = report.errorAndAbort(
       s"The members of the model are unknown here, since its type lists $other, which isn't an object. Declare the model as a val whose type lists its objects, such as val Shop = Model[Customer](Order)."
     )
-    def shown(t: TypeRepr): String                                                     = t.show(using Printer.TypeReprShortCode)
+    def show(t: TypeRepr): String                                                      = t.show(using Printer.TypeReprShortCode)
     def none[A: Type]: Expr[Format[A, V]]                                              = '{ Formats.none[A, V] }
     def format[A: Type](what: String): Expr[Format[A, V]]                              = Implicits.search(TypeRepr.of[F[A]].dealias) match {
       case found: ImplicitSearchSuccess   => found.tree.asExprOf[Format[A, V]]
@@ -33,18 +33,18 @@ object FormatsMacro {
         val why   =
           if (lines.exists(l => l.startsWith("no implicit values") || l.startsWith("Found:"))) "the store has no format for it."
           else lines.mkString(" ")
-        problems ::= s"$what, ${shown(TypeRepr.of[A])}: $why"
+        problems ::= s"$what, ${show(TypeRepr.of[A])}: $why"
         none[A]
     }
     def member(of: Symbol, name: String): TypeRepr                                     = of.termRef.select(of.moduleClass.typeMember(name)).dealias
     // Not a type that the object leaves abstract, such as the events of an aggregate that emits none. An opaque type looks
     // abstract too.
-    def declared(t: TypeRepr): Boolean                                                 =
+    def isDeclared(t: TypeRepr): Boolean                                               =
       !t.typeSymbol.isAbstractType || t.typeSymbol.flags.is(Flags.Opaque)
     def types(union: TypeRepr): List[TypeRepr]                                         = union.dealias match {
       case OrType(a, b)                    => types(a) ++ types(b)
       case t if t =:= TypeRepr.of[Nothing] => Nil
-      case t if !declared(t)               => Nil
+      case t if !isDeclared(t)             => Nil
       case t                               => List(t)
     }
     def nameOf(t: TypeRepr): String                                                    = t match {
@@ -59,7 +59,7 @@ object FormatsMacro {
       // Type arguments are erased, and the names of the types have been checked to differ.
       case _ if t.typeSymbol.isClassDef => instanceOf(t.typeSymbol.typeRef.appliedTo(t.typeArgs.map(_ => TypeBounds.empty)))
       case _                            =>
-        problems ::= s"a rejection of $command, ${shown(t)}: it can't be told apart from the other ones when it is stored."
+        problems ::= s"a rejection of $command, ${show(t)}: it can't be told apart from the other ones when it is stored."
         '{ (_: Any) => false }
     }
     def outcomes(command: String, rejection: TypeRepr, reply: TypeRepr)                = {
@@ -113,13 +113,13 @@ object FormatsMacro {
           val ids      = format[id](s"$name's Id")
           // The state of an event-sourced instance is derived from its events.
           val states   = if (is[EventSourced[?, ?]]) none[state] else format[state](s"$name's State")
-          val events   = if (declared(event)) format[ev](s"$name's Event") else none[ev]
+          val events   = if (isDeclared(event)) format[ev](s"$name's Event") else none[ev]
           val commands = format[command](s"$name's Command")
           val results  =
             if (is[StateMachine[?, ?]]) {
               val error = member(one, "Error")
               val known = one.termRef.select(one.moduleClass.typeMember("NotAllowed"))
-              val each  = outcomes(name, if (declared(error)) OrType(known, error) else known, TypeRepr.of[Unit])
+              val each  = outcomes(name, if (isDeclared(error)) OrType(known, error) else known, TypeRepr.of[Unit])
               '{ val formats = $each; (_: command) => formats }
             } else byCommand[command](one.moduleClass.typeMember("Command"), name)
           val itself   = Ref(one).asExprOf[Model.Member[C] { type Id = id; type State = state; type Event = ev; type AnyCommand = command }]
@@ -139,12 +139,12 @@ object FormatsMacro {
           }
       }
 
-    if (!declared(TypeRepr.of[F[Unit]]))
+    if (!isDeclared(TypeRepr.of[F[Unit]]))
       report.errorAndAbort(
         "The type of the store doesn't say how it stores values. Give the runtime a store whose type is its own, such as InMemoryStore, instead of Store."
       )
-    val aggregates        = Members.objects(TypeRepr.of[G])(unknown)
-    val (policies, views) = Members.objects(TypeRepr.of[W])(unknown).partition(_.termRef <:< TypeRepr.of[Policy[?]])
+    val aggregates        = Members.objects(TypeRepr.of[G])(abortUnknown)
+    val (policies, views) = Members.objects(TypeRepr.of[W])(abortUnknown).partition(_.termRef <:< TypeRepr.of[Policy[?]])
     (aggregates ++ views ++ policies).groupBy(_.name).foreach { (name, same) =>
       if (same.sizeIs > 1)
         report.errorAndAbort(

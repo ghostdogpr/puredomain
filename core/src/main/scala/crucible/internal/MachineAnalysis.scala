@@ -13,10 +13,10 @@ final private[crucible] case class MachineAnalysis[P](name: String, states: List
   /**
     * A state that no case names is final; a wildcard does not make it accept commands.
     */
-  val finals: List[String] = states.filterNot(s => cases.exists(_.pattern.names.contains(s)))
+  val finalStates: List[String] = states.filterNot(s => cases.exists(_.pattern.names.contains(s)))
 
   private def from(o: Outer[P]): List[String] =
-    states.filter(s => o.pattern.names.contains(s) || (o.pattern.covers.contains(s) && !finals.contains(s)))
+    states.filter(s => o.pattern.names.contains(s) || (o.pattern.covers.contains(s) && !finalStates.contains(s)))
 
   // A command goes to the first case that accepts it. A case with no guard that covers the command hides it from the
   // later cases.
@@ -45,7 +45,7 @@ final private[crucible] case class MachineAnalysis[P](name: String, states: List
     uses.flatMap { (o, us) =>
       us.flatMap { u =>
         u.live.map { p =>
-          val conditions = o.pattern.partial(p.state).toList ++ o.guard ++ u.inner.pattern.partial(p.command) ++ u.inner.guard
+          val conditions = o.pattern.restriction(p.state).toList ++ o.guard ++ u.inner.pattern.restriction(p.command) ++ u.inner.guard
           val targets    = if (u.inner.stays) (u.inner.targets :+ p.state).distinct else u.inner.targets
           Graph.Transition(p.state, p.command, targets, u.inner.rejections, conditions)
         }
@@ -71,7 +71,7 @@ private[crucible] object MachineAnalysis {
     */
   final case class Matched(names: List[String], covers: List[String], restricted: List[(name: String, pattern: String)]) {
 
-    def partial(name: String): Option[String] =
+    def restriction(name: String): Option[String] =
       restricted.filter(_.name == name).map(_.pattern).distinct match {
         case Nil   => None
         case texts => Some(texts.mkString(" | "))

@@ -52,7 +52,7 @@ trait Aggregate[I, C] extends Commands[I, C] {
   type Decide[+E, +A] = (purelogic.State[State], Abort[E], Reader[Call[Context, Id]], Writer[Event], Writer[Deadline[AnyCommand]]) ?-> A
 
   final private[crucible] def run[E, A](state: State, context: Context, id: Id)(body: Decide[E, A]) =
-    Decider.stored(state, new Call(context, id))(body)
+    Decider.runStored(state, new Call(context, id))(body)
 
   /**
     * Emits `event`, one of this aggregate's own events.

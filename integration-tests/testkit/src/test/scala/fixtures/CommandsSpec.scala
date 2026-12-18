@@ -63,7 +63,7 @@ class CommandsSpec extends munit.FunSuite {
          |Found:    crucible.Request[fixtures.Account.type, fixtures.Account.Closed.type, Int]
          |Required: crucible.Request[fixtures.Job.type, Any, Any]
          |TestRuntime(Jobs).send(Account(alice, Command.Deposit(10)))
-         |                             ^
+         |                              ^
          |""".stripMargin
     )
     assertNoDiff(
@@ -72,7 +72,7 @@ class CommandsSpec extends munit.FunSuite {
          |Found:    fixtures.Account.Query[Nothing, Int]
          |Required: crucible.Query[fixtures.Job.type, Any, Any]
          |TestRuntime(Jobs).query(Account.balance(alice))
-         |                                      ^
+         |                                       ^
          |""".stripMargin
     )
     assertNoDiff(
@@ -81,7 +81,7 @@ class CommandsSpec extends munit.FunSuite {
          |Found:    fixtures.Account.type
          |Required: fixtures.Job.type
          |TestRuntime(Jobs).state(Account, alice)
-         |                       ^
+         |                        ^
          |""".stripMargin
     )
     // A model that lists views names only its aggregates.
@@ -92,7 +92,7 @@ class CommandsSpec extends munit.FunSuite {
          |Required: crucible.Request[
          |  fixtures.Points.type | fixtures.Referral.type | fixtures.Card.type, Any, Any]
          |TestRuntime(Loyalty).send(Account(alice, Command.Deposit(10)))
-         |                                ^
+         |                                 ^
          |""".stripMargin
     )
   }

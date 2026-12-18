@@ -49,18 +49,18 @@ object ShopApp {
         shop.send(Inventory(tea, Inventory.Command.Reserve(2)), ann)
         shop.send(Order(order, Order.Command.AddItem(tea, 2)), ann)
         shop.send(Order(order, Order.Command.CheckOut), ann, id = "checkout-42")
-        val sales = sold(shop)
+        val sales = awaitSales(shop)
         (shop.query(Order.status(order), ann), sales)
       }
     }
 
   // Billing and the views run in the background, so the sales count the order a moment after it is checked out.
-  @tailrec private def sold(shop: Runtime[Shop.type], tries: Int = 500): Sales.Item = {
+  @tailrec private def awaitSales(shop: Runtime[Shop.type], tries: Int = 500): Sales.Item = {
     val sales = shop.read(Sales(tea))
     if (sales.sold > 0 || tries == 0) sales
     else {
       Thread.sleep(10)
-      sold(shop, tries - 1)
+      awaitSales(shop, tries - 1)
     }
   }
 

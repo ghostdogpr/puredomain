@@ -45,7 +45,7 @@ object Order extends StateMachine[String, Unit] {
 
   val machine = states(Draft(Nil)) {
     case Draft(items)                  => {
-      case AddItem(item) => Draft(items :+ priced(item).orFail)
+      case AddItem(item) => Draft(items :+ checkPrice(item).orFail)
       case Place         =>
         ensure(items.nonEmpty, EmptyOrder)
         Placed(items, items.map(_.price).sum)
@@ -65,7 +65,7 @@ object Order extends StateMachine[String, Unit] {
     }
   }
 
-  def tracking(order: Id): Query[NotShipped.type, String] = query(order) {
+  def trackingCode(order: Id): Query[NotShipped.type, String] = query(order) {
     state match {
       case Shipped(_, tracking)   => tracking
       case Delivered(_, tracking) => tracking
@@ -74,7 +74,7 @@ object Order extends StateMachine[String, Unit] {
   }
 
   // A rejection held in an Either shows in the graph as the cases of its left type.
-  private def priced(item: Item): Either[InvalidPrice, Item] = if (item.price <= 0) Left(InvalidPrice(item.price)) else Right(item)
+  private def checkPrice(item: Item): Either[InvalidPrice, Item] = if (item.price <= 0) Left(InvalidPrice(item.price)) else Right(item)
 
   // A helper's rejections show in the graph as the cases of the Read it returns, and its targets as the cases of its reply type.
   private def pay(items: List[Item], amount: Int, paid: Int): Read[WrongAmount, Paid] = {

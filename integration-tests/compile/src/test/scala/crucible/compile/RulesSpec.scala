@@ -6,23 +6,23 @@ class RulesSpec extends CompileSuite {
 
   private val rules =
     """case class Full()
-      |  private def notFull: Rule[Full] = ensure(state.value < 100, Full())
-      |  private def open: Rule[Closed] = ensure(context.toString.nonEmpty && id.nonEmpty, Closed())""".stripMargin
+      |  private def mustHaveRoom: Rule[Full] = ensure(state.value < 100, Full())
+      |  private def mustBeOpen: Rule[Closed] = ensure(context.toString.nonEmpty && id.nonEmpty, Closed())""".stripMargin
 
   test("a rule is called from a command and a query") {
-    assertCompiles(aggregate("open; amount", members = s"$rules\n  ${query("open; state.value")}"))
+    assertCompiles(aggregate("mustBeOpen; amount", members = s"$rules\n  ${query("mustBeOpen; state.value")}"))
   }
 
   test("a rule calls the rules whose rejections are among its own") {
     assertCompiles(
-      aggregate("both; amount", members = s"$rules\n  private def both: Rule[Closed | Full] = { open; notFull }")
+      aggregate("both; amount", members = s"$rules\n  private def both: Rule[Closed | Full] = { mustBeOpen; mustHaveRoom }")
         .replace("Command[Closed, Int]", "Command[Closed | Full, Int]")
     )
     assertFails(
-      aggregate("amount", members = s"$rules\n  private def both: Rule[Closed] = { open; notFull }"),
+      aggregate("amount", members = s"$rules\n  private def both: Rule[Closed] = { mustBeOpen; mustHaveRoom }"),
       "No given instance of type purelogic.Abort[snippet.Counter.Full]"
     )
-    assertFails(aggregate("notFull; amount", members = rules), "No given instance of type purelogic.Abort[snippet.Counter.Full]")
+    assertFails(aggregate("mustHaveRoom; amount", members = rules), "No given instance of type purelogic.Abort[snippet.Counter.Full]")
   }
 
   test("a rule that rejects with one case of an error enum names the case's type, since the case is of the enum's type") {

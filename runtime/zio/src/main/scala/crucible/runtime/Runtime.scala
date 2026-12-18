@@ -16,18 +16,18 @@ final class Runtime[M <: Model[?, ?, ?]] private (private val engine: Engine.For
   /**
     * The events that the policies failed to handle, by any runtime that shares the store.
     */
-  def deadLetters: IO[RuntimeFailure, List[DeadLetter]] = Runtime.failing(engine.deadLetters)
+  def deadLetters: IO[RuntimeFailure, List[DeadLetter]] = Runtime.refineFailures(engine.deadLetters)
 
   /**
     * Queues the event of `letter` again for its policy, with a new budget of retries and the same keys. It returns `false`
     * if the letter was replayed or dropped already, and doesn't wait for the policy.
     */
-  def replay(letter: DeadLetter): IO[RuntimeFailure, Boolean] = Runtime.failing(engine.replay(letter))
+  def replay(letter: DeadLetter): IO[RuntimeFailure, Boolean] = Runtime.refineFailures(engine.replay(letter))
 
   /**
     * Removes `letter`, and returns `false` if it was replayed or dropped already.
     */
-  def drop(letter: DeadLetter): IO[RuntimeFailure, Boolean] = Runtime.failing(engine.drop(letter))
+  def drop(letter: DeadLetter): IO[RuntimeFailure, Boolean] = Runtime.refineFailures(engine.drop(letter))
 }
 
 object Runtime extends SendOnce {
@@ -44,25 +44,25 @@ object Runtime extends SendOnce {
   ): ZLayer[Any, RuntimeFailure, Runtime[model.type]] =
     ZLayer.scoped {
       ZIO
-        .acquireRelease(ZIO.suspendSucceed(failing(Engine.open(model, store, formats, capabilities))))(_.close.lower.orDie)
+        .acquireRelease(ZIO.suspendSucceed(refineFailures(Engine.open(model, store, formats, capabilities))))(_.close.lower.orDie)
         .map(new Runtime[model.type](_))
     }
 
-  private def failing[A](io: CIO[A]): IO[RuntimeFailure, A] = io.lower.refineToOrDie[RuntimeFailure]
+  private def refineFailures[A](io: CIO[A]): IO[RuntimeFailure, A] = io.lower.refineToOrDie[RuntimeFailure]
 
   extension [C, G <: Model.Member[C], W <: Subscriber](runtime: Runtime[? <: Model[C, G, W]]) {
 
     /**
       * Sends `request` with `context`. It fails with the rejection of the command, or with a [[RuntimeFailure]].
       */
-    def send[E, A](request: Request[G, E, A], context: C): IO[E | RuntimeFailure, A] = replied(runtime.engine.send(request, context, None))
+    def send[E, A](request: Request[G, E, A], context: C): IO[E | RuntimeFailure, A] = reply(runtime.engine.send(request, context, None))
 
     /**
       * Sends `request` as above, once: sending it again to the same instance with the same `id` and the same context has
       * the same outcome, without applying it again. With another command or another context, it fails with an [[IdReuse]].
       */
     def send[E, A](request: Request[G, E, A], context: C, id: String): IO[E | RuntimeFailure, A] =
-      replied(runtime.engine.send(request, context, Some(id)))
+      reply(runtime.engine.send(request, context, Some(id)))
 
     /**
       * Sends `request` as above, in a model whose context is `Unit`.
@@ -72,7 +72,7 @@ object Runtime extends SendOnce {
     /**
       * Asks `query` with `context`. It reads the stored state, so it sees every command sent before, by any runtime.
       */
-    def query[E, A](query: Query[G, E, A], context: C): IO[E | RuntimeFailure, A] = replied(runtime.engine.query(query, context))
+    def query[E, A](query: Query[G, E, A], context: C): IO[E | RuntimeFailure, A] = reply(runtime.engine.query(query, context))
 
     /**
       * Asks `query` as above, in a model whose context is `Unit`.
@@ -83,10 +83,10 @@ object Runtime extends SendOnce {
       * The value of a key of a view, as in `read(Sales(tea))`. The events are folded in the background, so it may not show the
       * last commands yet.
       */
-    def read(entry: View.Entry[W & View[?, ?]]): IO[RuntimeFailure, entry.view.Value] = failing(runtime.engine.read(entry))
+    def read(entry: View.Entry[W & View[?, ?]]): IO[RuntimeFailure, entry.view.Value] = refineFailures(runtime.engine.read(entry))
   }
 
-  private def replied[E, A](outcome: CIO[Either[E, A]]): IO[E | RuntimeFailure, A] = failing(outcome).flatMap(ZIO.fromEither(_))
+  private def reply[E, A](outcome: CIO[Either[E, A]]): IO[E | RuntimeFailure, A] = refineFailures(outcome).flatMap(ZIO.fromEither(_))
 }
 
 /**

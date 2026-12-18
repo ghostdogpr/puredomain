@@ -4,10 +4,11 @@ import Snippets.{aggregate, application, lineOf, query, Error}
 
 class RuntimesSpec extends CompileSuite {
   private val domain = aggregate(members =
-    "case class Full(max: Int)\n" + query("fail(Full(1))", error = "Full") + "\n" + query("state.value", error = "Nothing").replace("value(", "free(")
+    "case class Full(max: Int)\n" + query("fail(Full(1))", error = "Full") + "\n" + query("state.value", error = "Nothing")
+      .replace("value(", "count(")
   )
 
-  private def unstored(reasons: String*) = reasons.mkString("This model can't be stored:\n- ", "\n- ", "")
+  private def storageErrors(reasons: String*) = reasons.mkString("This model can't be stored:\n- ", "\n- ", "")
 
   test("a runtime is named from its model, and commands and queries with different rejections share an Abort that covers them") {
     assertApplicationErrors(domain + application("""def serve(counters: Runtime[Counters.type]): Either[Counter.Closed | Counter.Full, Int] = Abort {
@@ -15,7 +16,7 @@ class RuntimesSpec extends CompileSuite {
                                                    |    counters.send(Counter("a", Counter.Command.Add(1)), id = "1")
                                                    |    counters.query(Counter.value("a"))
                                                    |  }
-                                                   |  def free(counters: Runtime[Counters.type]): Int = counters.query(Counter.free("a"))
+                                                   |  def count(counters: Runtime[Counters.type]): Int = counters.query(Counter.count("a"))
                                                    |  def memory: Runtime[Counters.type] = Runtime(Counters, Store.inMemory())
                                                    |  def texts(store: TextStore): Runtime[Counters.type] = Runtime(Counters, store)""".stripMargin))
   }
@@ -61,10 +62,10 @@ class RuntimesSpec extends CompileSuite {
       val used = code + application(s"""import crucible.testkit.*
                                        |  val ann = Customer("ann")
                                        |  def up(r: $runtime[Counters.type])(using Abort[Any]) = r.send(Tally("a", Tally.Command.Up), ann)
-                                       |  def sent(r: $runtime[Counters.type])(using Abort[Any]) = r.send(Counter("a", Counter.Command.Add(1)), 5)
-                                       |  def asked(r: $runtime[Counters.type])(using Abort[Any]) = r.query(Counter.value("a"), 5)
+                                       |  def send(r: $runtime[Counters.type])(using Abort[Any]) = r.send(Counter("a", Counter.Command.Add(1)), 5)
+                                       |  def ask(r: $runtime[Counters.type])(using Abort[Any]) = r.query(Counter.value("a"), 5)
                                        |  def ups(r: $runtime[Counters.type]) = r.read(Ups("a"))""".stripMargin)
-      (used, List("def up(", "def sent(", "def asked(", "def ups(").map(lineOf(used, _)))
+      (used, List("def up(", "def send(", "def ask(", "def ups(").map(lineOf(used, _)))
     }
     for (runtime <- List("Runtime", "TestRuntime")) {
       val (used, lines) = errors(runtime)
@@ -79,7 +80,7 @@ class RuntimesSpec extends CompileSuite {
   }
 
   test("everything that a store can't keep is reported once, where the runtime is created") {
-    val code                               =
+    val code                                     =
       """package snippet
         |
         |import crucible.*
@@ -102,21 +103,21 @@ class RuntimesSpec extends CompileSuite {
         |val Cinema = Model[Seat](Booking)(Bookings)
         |""".stripMargin +
         application("def texts(store: TextStore) = Runtime(Cinema, store)\n  def memory = Runtime(Cinema, Store.inMemory())")
-    def missing(what: String, tpe: String) = s"$what, $tpe: the store has no format for it."
+    def missingFormat(what: String, tpe: String) = s"$what, $tpe: the store has no format for it."
     assertApplicationErrors(
       code,
       Error(
         lineOf(code, "def texts"),
-        unstored(
-          missing("the context", "Seat"),
-          missing("Booking's Id", "Seat"),
-          missing("Booking's State", "State"),
-          missing("Booking's Event", "Note"),
-          missing("a rejection of Booking.Book", "Seat"),
-          missing("the reply of Booking.Book", "Seat"),
-          missing("a rejection of Booking.Leave", "Reason"),
-          missing("Bookings's keys", "Seat"),
-          missing("Bookings's values", "Function1[Int, Int]")
+        storageErrors(
+          missingFormat("the context", "Seat"),
+          missingFormat("Booking's Id", "Seat"),
+          missingFormat("Booking's State", "State"),
+          missingFormat("Booking's Event", "Note"),
+          missingFormat("a rejection of Booking.Book", "Seat"),
+          missingFormat("the reply of Booking.Book", "Seat"),
+          missingFormat("a rejection of Booking.Leave", "Reason"),
+          missingFormat("Bookings's keys", "Seat"),
+          missingFormat("Bookings's values", "Function1[Int, Int]")
         )
       )
     )
@@ -135,7 +136,7 @@ class RuntimesSpec extends CompileSuite {
                     |  object Derived extends Deriving { given text: [A <: java.io.Serializable | AnyVal] => Derived[A] = new Derived[A] }
                     |  trait DerivedStore extends Store { type Stored = String; type Format[A] = Derived[A] }
                     |  def texts(store: DerivedStore) = Runtime(Counters, store)""".stripMargin)
-    assertApplicationErrors(code, Error(lineOf(code, "def texts"), unstored("Counter's State, State: a field isn't a text.")))
+    assertApplicationErrors(code, Error(lineOf(code, "def texts"), storageErrors("Counter's State, State: a field isn't a text.")))
   }
 
   test("two rejections of a command with the same name can't be stored") {
@@ -145,7 +146,7 @@ class RuntimesSpec extends CompileSuite {
       code,
       Error(
         lineOf(code, "def memory"),
-        unstored("a rejection of Counter.Add, Closed: it is the name of 2 of its rejections, which are stored by name. Rename one.")
+        storageErrors("a rejection of Counter.Add, Closed: it is the name of 2 of its rejections, which are stored by name. Rename one.")
       )
     )
   }
@@ -179,17 +180,17 @@ class RuntimesSpec extends CompileSuite {
 
   test("a runtime needs the own types of its model and of its store") {
     val code = domain + application(
-      """def widened(store: Store) = Runtime(Counters, store)
-                                      |  def generic[G <: Model.Member[Unit]](model: Model[Unit, G, Nothing]) = Runtime(model, Store.inMemory())""".stripMargin
+      """def runOnAnyStore(store: Store) = Runtime(Counters, store)
+                                      |  def runAnyModel[G <: Model.Member[Unit]](model: Model[Unit, G, Nothing]) = Runtime(model, Store.inMemory())""".stripMargin
     )
     assertApplicationErrors(
       code,
       Error(
-        lineOf(code, "def widened"),
+        lineOf(code, "def runOnAnyStore"),
         "The type of the store doesn't say how it stores values. Give the runtime a store whose type is its own, such as InMemoryStore, instead of Store."
       ),
       Error(
-        lineOf(code, "def generic"),
+        lineOf(code, "def runAnyModel"),
         "The members of the model are unknown here, since its type lists G, which isn't an object. Declare the model as a val whose type lists its objects, such as val Shop = Model[Customer](Order)."
       )
     )

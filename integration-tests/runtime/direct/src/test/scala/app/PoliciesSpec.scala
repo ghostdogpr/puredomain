@@ -29,7 +29,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
       s"t-$to-$amount"
     }
 
-    def made: List[(String, Int)] = calls.asScala.map(c => (c.to, c.amount)).toList
+    def payments: List[(String, Int)] = calls.asScala.map(c => (c.to, c.amount)).toList
   }
 
   final private class FakeNotices extends Notices {
@@ -45,23 +45,23 @@ abstract class PoliciesSpec extends RuntimeSuite {
   /**
     * A store whose leases are short, so that what a crash leaves is taken again soon.
     */
-  private def crashing(): WatchedStore[Kept] = {
+  private def crashingStore(): WatchedStore[Kept] = {
     val store = newStore()
     store.lease = Some(100.millis)
     store
   }
 
   test("a job rerun after a crash makes its calls again with the same keys, and its sends are applied once") {
-    val (store, transfers, notices) = (crashing(), FakeTransfers(), FakeNotices())
+    val (store, transfers, notices) = (crashingStore(), FakeTransfers(), FakeNotices())
     val crashed                     = new AtomicBoolean(false)
     // The write after the first notice is the one that finishes the job.
     notices.before = () => if (notices.told.size == 1) store.crashBeforeNextWrite(crashed)
     val refunding                   = Runtime(Refunding, store, transfers, notices)
-    running(refunding) {
+    useRuntimes(refunding) {
       refunding.send(Refund("ann", Ask(10)))
       eventually(notices.told.size, 2)
       assert(crashed.get)
-      assertEquals(transfers.made, List(("ann", 10), ("ann", 10)))
+      assertEquals(transfers.payments, List(("ann", 10), ("ann", 10)))
       val (transferred, told) = (transfers.calls.asScala.map(_.key).toList, notices.told.asScala.map(_.key).toList)
       assertEquals((transferred.distinct.size, told.distinct.size), (1, 1))
       assertNotEquals(transferred, told)
@@ -73,7 +73,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
     val (transfers, notices) = (FakeTransfers(), FakeNotices())
     transfers.before = (_, _) => Thread.currentThread().interrupt()
     val refunding            = Runtime(Refunding, newStore(), transfers, notices)
-    running(refunding) {
+    useRuntimes(refunding) {
       refunding.send(Refund("ann", Ask(10)))
       eventually(notices.told.size, 1)
       assertEquals(refunding.query(Refund.transfers("ann")), List("t-ann-10"))
@@ -90,7 +90,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
         ended.set(true)
       }
     val refunding            = Runtime(Refunding, newStore(), transfers, notices)
-    running(refunding) {
+    useRuntimes(refunding) {
       refunding.send(Refund("ann", Ask(10)))
       eventually(transfers.calls.size, 1)
     }
@@ -100,7 +100,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
   test("a policy sends a command without a context to an aggregate that reads none, in a model that has one") {
     val (transfers, notices) = (FakeTransfers(), FakeNotices())
     val signed               = Runtime(Signed, newStore(), transfers, notices)
-    running(signed) {
+    useRuntimes(signed) {
       signed.send(Refund("ann", Ask(10)), "ann", id = "1")
       eventually(notices.told.size, 1)
       assertEquals(signed.query(Refund.transfers("ann"), "bob"), List("t-ann-10"))
@@ -109,7 +109,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
       // The events of an instance are handled in order, so a second refund of 10 would come before this one.
       signed.send(Refund("ann", Ask(20)), "ann")
       eventually(notices.told.size, 2)
-      assertEquals(transfers.made, List(("ann", 10), ("ann", 20)))
+      assertEquals(transfers.payments, List(("ann", 10), ("ann", 20)))
     }
   }
 
@@ -125,10 +125,10 @@ abstract class PoliciesSpec extends RuntimeSuite {
     before.close()
     // A newer version of the policy, which pays twice as much and so settles the refund with another transfer.
     val after                       = Runtime(Doubled.Refunding, shared.node(), transfers, notices)
-    running(after) {
+    useRuntimes(after) {
       eventually(after.deadLetters.map(l => (l.policy, l.id, l.attempts)), List(("Refunds", "ann", 1)))
       assert(after.deadLetters.forall(_.error.startsWith("crucible.runtime.IdReuse: Refund ann was already sent another command")))
-      assertEquals(transfers.made, List(("ann", 10), ("ann", 20)))
+      assertEquals(transfers.payments, List(("ann", 10), ("ann", 20)))
       assertEquals(notices.told.size, 1)
       assertEquals(after.query(Refund.transfers("ann")), List("t-ann-10"))
     }
@@ -146,7 +146,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
     eventually(first.calls { case Call.Take => } > takes, true)
     before.close()
     val after                        = Runtime(Refunding, shared.node(), transfers, notices)
-    running(after) {
+    useRuntimes(after) {
       eventually(after.deadLetters.map(_.attempts), List(3))
       assertEquals(transfers.calls.size, 3)
       assertEquals(after.deadLetters.map(after.replay), List(true))
@@ -176,17 +176,17 @@ abstract class PoliciesSpec extends RuntimeSuite {
     @volatile var refused    = Set(10, 30)
     transfers.before = (_, amount) => if (refused.contains(amount)) throw new IOException(s"the bank refused $amount")
     val refunding            = Runtime(Refunding, newStore(), transfers, notices)
-    running(refunding) {
+    useRuntimes(refunding) {
       refunding.send(Refund("ann", Ask(10)))
       refunding.send(Refund("ann", Ask(20)))
       refunding.send(Refund("bob", Ask(5)))
       // Another instance doesn't wait for the retries.
       eventually(refunding.query(Refund.transfers("bob")), List("t-bob-5"))
-      assert(transfers.made.count(_ == ("ann", 10)) < 3)
+      assert(transfers.payments.count(_ == ("ann", 10)) < 3)
 
       eventually(refunding.query(Refund.transfers("ann")), List("t-ann-20"))
       // The events of an instance are handled in order: the next one waits until the first one is dead.
-      assertEquals(transfers.made.filter(_._1 == "ann"), List(("ann", 10), ("ann", 10), ("ann", 10), ("ann", 20)))
+      assertEquals(transfers.payments.filter(_._1 == "ann"), List(("ann", 10), ("ann", 10), ("ann", 10), ("ann", 20)))
       // The wait doubles after each failure. A busy runtime may try later, but never sooner.
       val tries  = transfers.calls.asScala.filter(_.amount == 10).map(_.at).toList
       assert(tries.zip(tries.drop(1)).map((a, b) => b - a).zip(List(1000L, 2000L)).forall(_ >= _), tries)

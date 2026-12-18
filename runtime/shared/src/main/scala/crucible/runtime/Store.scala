@@ -66,9 +66,10 @@ trait Store {
 
   /**
     * Takes the first entries of one id of one of `queues`, `limit` of those whose delay is over or all of them if there are
-    * fewer, or returns `None` if there are none. Of the ids that it can take, it picks the one that has waited the longest,
-    * since its first entry could be taken, or since it was last released or its lease ended. It can skip one that another
-    * operation is writing at the same time, such as a row that a database has locked, as long as no id waits for ever.
+    * fewer, or returns `None`. It can return `None` for a while even when there are entries to take, such as while the store
+    * hasn't been told of them yet, and a later call takes them. It can pick any of the ids that it can take, and skip one that
+    * another operation is writing at the same time, such as a row that a database has locked, as long as each id is taken in
+    * the end and none waits for ever.
     *
     * Nothing else of the same id in the same queue can be taken until these entries are finished, or for the time of `lease`.
     * After it, they can still be finished as long as they haven't been taken again.

@@ -22,7 +22,7 @@ object Cell extends Aggregate[String, Unit] {
     case Command.Set(value) => update(_.set(value))
   }
 
-  def shown(id: Id): Query[Nothing, String] = query(id)(state.value.toString)
+  def text(id: Id): Query[Nothing, String] = query(id)(state.value.toString)
 }
 
 /**

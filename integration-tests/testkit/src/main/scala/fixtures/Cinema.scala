@@ -24,8 +24,8 @@ object Mail extends Capability[Mail]
   */
 object Seat extends Aggregate[Int, Unit] {
   final case class State(booking: Option[String]) {
-    def heldBy(booking: String): State = State(Some(booking))
-    def free: State                    = State(None)
+    def hold(booking: String): State = State(Some(booking))
+    def release: State               = State(None)
   }
 
   final case class Taken(by: String)
@@ -44,9 +44,9 @@ object Seat extends Aggregate[Int, Unit] {
   def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
     case Command.Hold(booking) =>
       state.booking.foreach(by => fail(Taken(by)))
-      update(_.heldBy(booking))
+      update(_.hold(booking))
       emit(Event.Held(booking))
-    case Command.Release       => update(_.free)
+    case Command.Release       => update(_.release)
   }
 }
 

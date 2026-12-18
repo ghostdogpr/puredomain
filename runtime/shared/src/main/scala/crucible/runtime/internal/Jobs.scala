@@ -36,23 +36,23 @@ final private[runtime] class Jobs[C, V](
 
   val work: Work[V] = new Work[V](queue(name, source.name))(id => s"$name's handling of an event of ${source.name} $id")(handle)
 
-  private def parked(instance: V): Key[V] = Key(List("parked", name, source.name), instance)
+  private def parkingKey(instance: V): Key[V] = Key(List("parked", name, source.name), instance)
 
   /**
     * Runs the first job of the instance of `taken`. When jobs of the instance wait for a retry, the first of them runs only
     * when its wake-up is taken, and the others wait behind it.
     */
   private def handle(taken: Claim[V]): CIO[Unit] = {
-    val behind = parked(taken.id)
-    stored(store)(_.get(Set(behind))).flatMap { kept =>
-      runCodec((unparked(kept.get(behind)), taken.entries.partition(records.decode(_) == Record(Nil, Nil)))).flatMap {
+    val behind = parkingKey(taken.id)
+    useStore(store)(_.get(Set(behind))).flatMap { kept =>
+      runCodec((decodedParking(kept.get(behind)), taken.entries.partition(records.decode(_) == Record(Nil, Nil)))).flatMap {
         case ((attempts, waiting), (wakeUps, added)) =>
           val woken   = wakeUps.nonEmpty
           val pending = waiting ++ added
 
           // The claim of `taken` keeps other runtimes from writing the parked jobs meanwhile.
           def park(attempts: Int, jobs: Vector[V], after: Option[FiniteDuration], values: Values[V] = Values[V]()): CIO[Unit] =
-            runCodec((parking(attempts, jobs), after.map(Entries(work.queue, taken.id, Vector(records.encode(Record(Nil, Nil))), _)))).flatMap {
+            runCodec((encodedParking(attempts, jobs), after.map(Entries(work.queue, taken.id, Vector(records.encode(Record(Nil, Nil))), _)))).flatMap {
               (parked, wake) =>
                 write(taken)(
                   Batch(values.copy(put = values.put + (behind -> parked)), queues = Queues(wake.toVector, Some((taken, taken.entries.size))))
@@ -70,14 +70,14 @@ final private[runtime] class Jobs[C, V](
               attempt(taken.id, first, attempts).flatMap {
                 case Ending.Done                   => next(Values[V]())
                 case Ending.Retry(attempts, after) => park(attempts, pending, Some(after))
-                case Ending.Dead(letter)           => letters.adding(name, letter).flatMap(next)
+                case Ending.Dead(letter)           => letters.valuesToAdd(name, letter).flatMap(next)
               }
           }
       }
     }
   }
 
-  private def write(taken: Claim[V])(batch: Batch[V]): CIO[Unit] = stored(store)(_.write(batch)).flatMap {
+  private def write(taken: Claim[V])(batch: Batch[V]): CIO[Unit] = useStore(store)(_.write(batch)).flatMap {
     case Result.Done => CIO.unit
     case _           => release(store)(taken)
   }
@@ -97,21 +97,21 @@ final private[runtime] class Jobs[C, V](
 
     def outcome: CIO[Ending[V]] =
       Bridge { () =>
-        try handled(policy): Unit
+        try handleEvent(policy): Unit
         finally open = false
-      }.fold(_ => ended(None), error => ended(Some(error)))
+      }.fold(_ => ending(None), error => ending(Some(error)))
 
     // A store that fails leaves the job to be taken again, and a send that the receipt of another command refuses means
     // that the policy changed what it sends, so retrying it would change nothing.
-    private def ended(thrown: Option[Throwable]): CIO[Ending[V]] = (unsent, thrown) match {
+    private def ending(thrown: Option[Throwable]): CIO[Ending[V]] = (unsent, thrown) match {
       case (Some(error: StoreFailure), _)         => CIO.fail(error)
-      case (Some(error: IdReuse), _)              => CIO.value(died(error.toString, attempts + 1))
+      case (Some(error: IdReuse), _)              => CIO.value(deadEnding(error.toString, attempts + 1))
       case (None, None)                           => CIO.value(Ending.Done)
-      case (None, Some(error)) if NonFatal(error) => CIO.value(failed(error))
+      case (None, Some(error)) if NonFatal(error) => CIO.value(endingOnFailure(error))
       case (None, Some(error))                    => CIO.fail(error)
     }
 
-    private def handled[Caps](policy: Policy[Caps]): Boolean =
+    private def handleEvent[Caps](policy: Policy[Caps]): Boolean =
       policy.on.all.filter(_.aggregate eq source.aggregate).exists { from =>
         // The id and the event are those of the aggregate of the source, but the compiler can't tell.
         from.handle((id, event).asInstanceOf[(from.aggregate.Id, from.aggregate.Event)])(policy.needs, this)
@@ -138,12 +138,12 @@ final private[runtime] class Jobs[C, V](
       s"$name/$job/${position - 1}"
     }
 
-    private def failed(error: Throwable): Ending[V] = {
+    private def endingOnFailure(error: Throwable): Ending[V] = {
       val failures = attempts + 1
-      if (failures >= retries.attempts) died(error.toString, failures) else Ending.Retry(failures, delay(failures))
+      if (failures >= retries.attempts) deadEnding(error.toString, failures) else Ending.Retry(failures, delay(failures))
     }
 
-    private def died(error: String, attempts: Int): Ending[V] = Ending.Dead(
+    private def deadEnding(error: String, attempts: Int): Ending[V] = Ending.Dead(
       Letter(UUID.randomUUID().toString, job, source.name, instance, encoded, id.toString, event.toString, error, attempts)
     )
 
@@ -154,9 +154,9 @@ final private[runtime] class Jobs[C, V](
     }
   }
 
-  private def parking(attempts: Int, jobs: Vector[V]): V = records.encode(Record(List(attempts.toString), jobs.toList))
+  private def encodedParking(attempts: Int, jobs: Vector[V]): V = records.encode(Record(List(attempts.toString), jobs.toList))
 
-  private def unparked(kept: Option[Versioned[V]]): (Int, Vector[V]) = kept.fold((0, Vector.empty)) { v =>
+  private def decodedParking(kept: Option[Versioned[V]]): (Int, Vector[V]) = kept.fold((0, Vector.empty)) { v =>
     records.decode(v.value) match {
       case Record(List(attempts), jobs) => (attempts.toInt, jobs.toVector)
       case other                        => throw new IllegalArgumentException(s"$other isn't the parked jobs of a policy.")
@@ -168,7 +168,7 @@ private[runtime] object Jobs {
 
   def queue(policy: String, aggregate: String): String = s"policy/$policy/$aggregate"
 
-  def queued[V](store: Store { type Stored = V }, job: String, event: V): V = store.records.encode(Record(List(job), List(event)))
+  def jobEntry[V](store: Store { type Stored = V }, job: String, event: V): V = store.records.encode(Record(List(job), List(event)))
 
   enum Ending[+V] {
     case Done

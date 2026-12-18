@@ -2,14 +2,17 @@
 val scala3Version    = "3.9.0"
 val scalaNextVersion = "3.10.1"
 
-val munitVersion     = "1.3.6"
-val purelogicVersion = "0.4.1"
-
-// The runtime is written once against kyo-compat. Its ZIO binding is Kyo's, and its direct one, for blocking code on virtual
-// threads, is sage's.
-val kyoCompatVersion  = "1.0.0-RC7"
-val sageCompatVersion = "0.6.0"
-val zioVersion        = "2.1.28"
+val hikariVersion         = "7.1.0"
+val jsoniterVersion       = "2.45.0"
+val kyoCompatVersion      = "1.0.0-RC7"
+val magnumVersion         = "2.0.0"
+val munitVersion          = "1.3.7"
+val munitZioVersion       = "0.4.1"
+val postgresqlVersion     = "42.7.15"
+val purelogicVersion      = "0.4.1"
+val sageCompatVersion     = "0.6.0"
+val testcontainersVersion = "2.0.5"
+val zioVersion            = "2.1.28"
 
 scalaVersion := scala3Version
 organization := "com.github.ghostdogpr"
@@ -32,6 +35,7 @@ lazy val root = project
   .aggregate(testkitTests.projectRefs *)
   .aggregate(examples.projectRefs *)
   .aggregate(runtime.projectRefs *)
+  .aggregate(postgres.projectRefs *)
   .aggregate(runtimeTests.projectRefs *)
   .aggregate(compileTests)
   .aggregate(examplesApp)
@@ -45,6 +49,13 @@ lazy val testkit = library(projectMatrix in file("testkit"), "crucible-testkit")
 lazy val runtime = (projectMatrix in file("runtime"))
   .dependsOn(core)
   .settings(commonSettings, librarySettings, runtimeSettings)
+  .settings(
+    libraryDependencies ++= Seq(
+      // Its macros derive the JSON codecs where the runtime is created, in the application.
+      "com.github.plokhotnyuk.jsoniter-scala" %% "jsoniter-scala-core"   % jsoniterVersion,
+      "com.github.plokhotnyuk.jsoniter-scala" %% "jsoniter-scala-macros" % jsoniterVersion
+    )
+  )
   .customRow(
     Seq(scala3Version),
     Seq(VirtualAxis.jvm, directBackend),
@@ -63,16 +74,51 @@ lazy val runtime = (projectMatrix in file("runtime"))
     )
   )
 
-// A user's application, which runs the models of testkitTests on each backend.
+// The Postgres store, compiled for each backend like the runtime, on whose row of the same backend it depends.
+lazy val postgres = (projectMatrix in file("postgres"))
+  .settings(commonSettings, librarySettings, runtimeSettings)
+  .settings(libraryDependencies += "com.augustnagro" %% "magnum" % magnumVersion)
+  .customRow(
+    Seq(scala3Version),
+    Seq(VirtualAxis.jvm, directBackend),
+    backendRow("postgres", "direct")(name := "crucible-postgres-direct")
+      .andThen(_.dependsOn(runtime.finder(VirtualAxis.jvm, directBackend)(scala3Version)))
+  )
+  .customRow(
+    Seq(scala3Version),
+    Seq(VirtualAxis.jvm, zioBackend),
+    backendRow("postgres", "zio")(name := "crucible-postgres-zio", publish / skip := true)
+      .andThen(_.dependsOn(runtime.finder(VirtualAxis.jvm, zioBackend)(scala3Version)))
+  )
+
+// A user's application, which runs the models of testkitTests on each backend, on each store. The tests run Postgres in
+// Docker.
 lazy val runtimeTests = (projectMatrix in file("integration-tests/runtime"))
   .settings(commonSettings, runtimeSettings)
-  .settings(publish / skip := true, libraryDependencies += "org.scalameta" %% "munit" % munitVersion % Test, Test / fork := true)
+  .settings(
+    publish / skip := true,
+    libraryDependencies ++= Seq(
+      "org.scalameta"     %% "munit"                     % munitVersion          % Test,
+      "org.postgresql"     % "postgresql"                % postgresqlVersion     % Test,
+      "org.testcontainers" % "testcontainers-postgresql" % testcontainersVersion % Test,
+      "com.zaxxer"         % "HikariCP"                  % hikariVersion         % Test
+    ),
+    Test / fork    := true
+  )
   .customRow(Seq(scalaNextVersion), Seq(VirtualAxis.jvm, directBackend), applicationRow("direct", directBackend))
-  .customRow(Seq(scalaNextVersion), Seq(VirtualAxis.jvm, zioBackend), applicationRow("zio", zioBackend))
+  .customRow(
+    Seq(scalaNextVersion),
+    Seq(VirtualAxis.jvm, zioBackend),
+    applicationRow("zio", zioBackend).andThen(_.settings(libraryDependencies += "com.github.poslegm" %% "munit-zio" % munitZioVersion % Test))
+  )
 
 def applicationRow(name: String, backend: VirtualAxis): Project => Project =
   backendRow("integration-tests/runtime", name)().andThen(
-    _.dependsOn(runtime.finder(VirtualAxis.jvm, backend)(scala3Version), testkitTests.finder(VirtualAxis.jvm)(scalaNextVersion))
+    _.dependsOn(
+      runtime.finder(VirtualAxis.jvm, backend)(scala3Version),
+      postgres.finder(VirtualAxis.jvm, backend)(scala3Version),
+      testkitTests.finder(VirtualAxis.jvm)(scalaNextVersion)
+    )
   )
 
 // Kyo's sbt plugin, which would define the backends and their sources, isn't published for sbt 2.
