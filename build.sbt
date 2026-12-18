@@ -40,10 +40,10 @@ lazy val root = project
   .aggregate(compileTests)
   .aggregate(examplesApp)
 
-lazy val core = library(projectMatrix in file("core"), "crucible-core")
+lazy val core = library(projectMatrix in file("core"), "crucible-core", jvmSettings)
   .settings(libraryDependencies += "com.github.ghostdogpr" %% "purelogic" % purelogicVersion)
 
-lazy val testkit = library(projectMatrix in file("testkit"), "crucible-testkit").dependsOn(core)
+lazy val testkit = library(projectMatrix in file("testkit"), "crucible-testkit", runtimeSettings).dependsOn(runtime)
 
 // The runtime, in direct style, whose shared sources are compiled with the Background of JS or the one that the JVM and
 // Native share. Its macros derive the JSON codecs where the runtime is created, in the application.
@@ -121,10 +121,10 @@ lazy val zioTests = project
     Test / fork                                 := true
   )
 
-def library(matrix: ProjectMatrix, artifact: String): ProjectMatrix =
+def library(matrix: ProjectMatrix, artifact: String, jvm: Seq[Def.Setting[?]]): ProjectMatrix =
   matrix
     .settings(name := artifact, commonSettings, librarySettings)
-    .jvmPlatform(Seq(scala3Version), jvmSettings)
+    .jvmPlatform(Seq(scala3Version), jvm)
     .jsPlatform(Seq(scala3Version), Nil)
     .nativePlatform(Seq(scala3Version), nativeSettings)
 

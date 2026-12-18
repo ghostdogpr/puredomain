@@ -56,7 +56,7 @@ object Store {
     * A store that keeps everything in memory, for tests and for trying a model. Runtimes that are given the same one share
     * their instances.
     */
-  def inMemory(): Store = new InMemoryStore
+  def inMemory(): Store = new InMemoryStore(() => System.currentTimeMillis())
 
   /**
     * What is written together: an instance of an aggregate, or a key of a view, with its encoded id.

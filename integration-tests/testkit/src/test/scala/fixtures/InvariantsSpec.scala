@@ -2,9 +2,16 @@ package fixtures
 
 import Stock.Command.{Reserve, Restock}
 
+import crucible.*
 import crucible.testkit.*
 
 class InvariantsSpec extends munit.FunSuite {
+  private val Tasks  = Model[Unit](Task)(Keeper)
+  private val report =
+    """|Task a broke "a task never counts less than nothing" with Remove(3):
+       |  before: 1
+       |  after:  -2
+       |""".stripMargin
 
   test("a command that breaks an invariant fails, naming it") {
     val runtime = TestRuntime(Wallet)
@@ -27,6 +34,36 @@ class InvariantsSpec extends munit.FunSuite {
          |  after:  State(Some(bob))
          |""".stripMargin
     )
+  }
+
+  test("a command that breaks an invariant isn't saved and fails the test, even when a policy sent it and ignores the failure") {
+    val runtime = TestRuntime(
+      Tasks,
+      new Later {
+        def keep(send: () => Unit)(using CallKey): Unit =
+          try send()
+          catch { case _: AssertionError => () }
+      }
+    )
+    assertNoDiff(intercept[AssertionError](runtime.send(Task("a", Task.Command.Add))).getMessage, report)
+    assertEquals(runtime.state(Task, "a"), 1)
+  }
+
+  test("a scheduled command that breaks an invariant isn't saved and fails the test that advances to its time") {
+    val runtime = TestRuntime(Model[Unit](Task))
+    runtime.send(Task("a", Task.Command.Add))
+    runtime.send(Task("a", Task.Command.RemoveLater(3)))
+    runtime.advance(59.minutes)
+    assertNoDiff(intercept[AssertionError](runtime.advance(1.day)).getMessage, report)
+    assertEquals(runtime.state(Task, "a"), 1)
+  }
+
+  test("a command that a capability sends to the runtime and that breaks an invariant fails the test") {
+    lazy val runtime: TestRuntime[Tasks.type] = TestRuntime(
+      Tasks,
+      new Later { def keep(send: () => Unit)(using CallKey): Unit = runtime.send(Task("a", Task.Command.Remove(3))): Unit }
+    )
+    assertNoDiff(intercept[AssertionError](runtime.send(Task("a", Task.Command.Add))).getMessage, report)
   }
 
   test("a command that follows the rules keeps its state, and a rejected one isn't checked") {

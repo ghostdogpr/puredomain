@@ -3,14 +3,18 @@ package crucible.runtime
 import java.util.concurrent.atomic.AtomicReference
 
 import scala.annotation.tailrec
+import scala.collection.immutable.TreeSeqMap
 import scala.concurrent.duration.FiniteDuration
 
 import crucible.runtime.Store.*
 
-final private[runtime] class InMemoryStore extends Store {
+/**
+  * A store in memory, whose delays and leases end by the milliseconds of `clock`.
+  */
+final private[crucible] class InMemoryStore(clock: () -> Long) extends Store {
   import InMemoryStore.*
 
-  private val data = new AtomicReference(Data(Map.empty, Map.empty, Map.empty, 0L, 0L))
+  private val data = new AtomicReference(Data(TreeSeqMap.empty, Map.empty, TreeSeqMap.empty, 0L, 0L))
 
   def get(partition: Partition, keys: Set[Key]): Map[Key, Versioned] = {
     val values = data.get.values
@@ -26,11 +30,15 @@ final private[runtime] class InMemoryStore extends Store {
     val isStale = batch.finish.exists(f => !data.line(partition, f.claim.queue).token.contains(f.claim.token))
     if (isStale || batch.expect.exists((key, version) => data.version(partition, key) != version)) (data, false)
     else {
-      val values  = batch.put.map((key, value) => (partition, key) -> Versioned(data.version(partition, key) + 1, value))
+      // One at a time, since `++` uses up the positions of a TreeSeqMap, which only `+` renews.
+      val values  = batch.put.foldLeft(data.values) {
+        case (values, (key, value)) =>
+          values + ((partition, key) -> Versioned(data.version(partition, key) + 1, value))
+      }
       val streams = batch.append.map((key, entries) => (partition, key) -> (data.stream(partition, key) ++ entries))
       val rest    = batch.finish.foldLeft(data)((data, f) => data.updateLine(partition, f.claim.queue)(_.finish(f, data.now)))
       val lines   = batch.add.foldLeft(rest)((data, a) => data.updateLine(partition, a.queue)(_.add(a.values, data.now + a.after.toMillis)))
-      (lines.copy(values = data.values ++ values, streams = data.streams ++ streams), true)
+      (lines.copy(values = values, streams = data.streams ++ streams), true)
     }
   }
 
@@ -48,22 +56,28 @@ final private[runtime] class InMemoryStore extends Store {
 
   def list(key: Key): Map[Partition, Versioned] = data.get.values.collect { case ((partition, `key`), value) => partition -> value }
 
+  /**
+    * When the next entry can be taken, which is in the past if one can be taken now.
+    */
+  def nextReadyAt: Option[Long] = data.get.lines.valuesIterator.flatMap(_.readyAt).minOption
+
   @tailrec private def update[A](change: Data => (Data, A)): A = {
     val before     = data.get
-    // The clock of the computer can go back, and the order of the entries relies on this one.
-    val (after, a) = change(before.copy(now = before.now.max(System.currentTimeMillis())))
+    // A clock can go back, and the order of the entries relies on this one.
+    val (after, a) = change(before.copy(now = before.now.max(clock())))
     if (data.compareAndSet(before, after)) a else update(change)
   }
 }
 
-private[runtime] object InMemoryStore {
+private[crucible] object InMemoryStore {
 
   // Times are in milliseconds.
   final private case class Data(
-    values: Map[(Partition, Key), Versioned],
+    // `values` and `lines` are in the order in which they were added, so that a test runs in the same order each time.
+    values: TreeSeqMap[(Partition, Key), Versioned],
     streams: Map[(Partition, Key), Vector[String]],
     // By partition and queue. A line without entries isn't kept.
-    lines: Map[(Partition, String), Line],
+    lines: TreeSeqMap[(Partition, String), Line],
     token: Long,
     now: Long
   ) {

@@ -7,29 +7,30 @@ import crucible.internal.Members
 import crucible.runtime.{Formats, Store}
 
 /**
-  * Runs a model on a store: it decides commands, answers queries and reads views for callers, and folds events, fires
-  * deadlines and runs the jobs of policies in the background, until it is closed.
+  * Runs a model on a store: it decides commands, answers queries and reads views for callers. It folds events, fires
+  * deadlines and runs the jobs of policies in the background, until it is closed, or only when `runNext` is called in a test.
   */
-final private[runtime] class Engine[C] private (
+final private[crucible] class Engine[C] private (
   store: Store,
   instances: List[Instances[C, ?]],
   values: List[ViewValues[?, ?]],
   jobs: List[Jobs[C]],
   letters: DeadLetters,
-  background: Background,
-  prepare: () -> Unit
+  background: Background
 ) {
   import Engine.*
 
-  def send[E, A](request: Request[Model.Member[C], E, A], context: C, id: Option[String]): Either[E, A] = {
-    val target = instancesOf(instances, request.aggregate)
+  def send[E, A](request: Request[?, E, A], context: C, id: Option[String]): Either[E, A] = {
+    val target = instancesOf(request.aggregate)
     target.send(request.id, request.command, target.contextOf(context), id)(request.decide)
   }
 
-  def query[E, A](query: Query[Model.Member[C], E, A], context: C): Either[E, A] = {
-    val target = instancesOf(instances, query.aggregate)
-    target.answer(query.id, target.contextOf(context))(query.read)
+  def query[E, A](query: Query[?, E, A], context: C): Either[E, A] = {
+    val target = instancesOf(query.aggregate)
+    query.aggregate.answer(target.state(query.id), target.contextOf(context), query.id)(query.read)
   }
+
+  def instancesOf(aggregate: Decider): Instances[C, aggregate.type] = Engine.instancesOf(instances, aggregate)
 
   // The values are those of the view found, but the compiler can't tell.
   def read(entry: View.Entry[View[?, ?]]): entry.view.Value =
@@ -45,12 +46,23 @@ final private[runtime] class Engine[C] private (
   private val work: Map[String, Work] = (instances.flatMap(_.work) ++ jobs.map(_.work)).map(one => one.queue -> one).toMap
   private val queues                  = work.keys.toList
 
+  private def take(): Option[(Store.Claim, Work)] = store.take(queues, Lease, Most).flatMap(taken => work.get(taken.queue).map((taken, _)))
+
+  /**
+    * Does on this thread the work of one line that is ready, if there is any. What fails reaches the caller, except the
+    * failure of a policy that its retries handle.
+    */
+  def runNext(): Unit = take() match {
+    case Some((taken, one)) => one.handle(taken)
+    case None               => ()
+  }
+
   /**
     * Does the work of one line, and returns how long to wait before the next step.
     */
-  private def step(): FiniteDuration =
+  private def step(prepare: () -> Unit): FiniteDuration =
     attempt {
-      store.take(queues, Lease, Most).flatMap(taken => work.get(taken.queue).map((taken, _))) match {
+      take() match {
         // Work that fails waits for its lease to end, and must not delay the others.
         case Some((taken, one)) =>
           // The store may have swallowed the interruption of `close`.
@@ -72,7 +84,7 @@ final private[runtime] class Engine[C] private (
     catch { case error: Throwable => failed(error) }
 }
 
-private[runtime] object Engine {
+private[crucible] object Engine {
 
   /**
     * The engine of the model `M`, whose context is all that its type tells.
@@ -90,15 +102,17 @@ private[runtime] object Engine {
   private val Pause = 1.second
 
   /**
-    * Opens the engine of `model`, which calls `prepare` on the thread of each policy's handling, before it. It fails, naming each
-    * problem, when the model can't run.
+    * Opens the engine of `model`, which calls `prepare` on the thread of each policy's handling, before it. The engine of a
+    * test has no background, checks the invariants after each command that is accepted, and lets an `AssertionError` in the
+    * handling of a policy reach the caller of `runNext`. It fails, naming each problem, when the model can't run.
     */
   def open[C, G <: Model.Member[C], W <: Subscriber](
     model: Model[C, G, W],
     store: Store,
     formats: Formats[C, G, W],
     capabilities: Seq[Any],
-    prepare: () -> Unit = () => ()
+    prepare: () -> Unit = () => (),
+    isTest: Boolean = false
   ): Engine[C] = {
     val policies   = Members.bind(model, capabilities).fold(problems => throw new IllegalArgumentException(problems.mkString("\n")), identity)
     val background = new Background
@@ -109,16 +123,16 @@ private[runtime] object Engine {
     def openInstances[X, I, S, Ev, Cmd](one: Formats.Aggregate[C, X, I, S, Ev, Cmd]): Instances[C, ?] = {
       val folding = values.filter(_.view.on.all.exists(_.aggregate eq one.aggregate))
       val queues  = reads.collect { case (bound, aggregate) if aggregate eq one.aggregate => Jobs.queue(Members.name(bound.policy), one.name) }
-      new Instances[C, one.aggregate.type](one.aggregate)(store, one, folding, queues)
+      new Instances[C, one.aggregate.type](one.aggregate)(store, one, folding, queues, isTest)
     }
 
     val instances = model.aggregates.map(aggregate => openInstances(entryOf(formats.aggregates)(_.aggregate, aggregate)))
     val letters   = new DeadLetters(store, policies.map(bound => Members.name(bound.policy)))
     val jobs      = reads.map { (bound, aggregate) =>
-      new Jobs[C](bound, entryOf(formats.aggregates)(_.aggregate, aggregate), store, instances, letters, background)
+      new Jobs[C](bound, entryOf(formats.aggregates)(_.aggregate, aggregate), store, instances, letters, background, isTest)
     }
-    val engine    = new Engine[C](store, instances, values, jobs, letters, background, prepare)
-    background.start(() => engine.step())
+    val engine    = new Engine[C](store, instances, values, jobs, letters, background)
+    if (!isTest) background.start(() => engine.step(prepare))
     engine
   }
 

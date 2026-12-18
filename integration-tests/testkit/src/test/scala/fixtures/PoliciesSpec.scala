@@ -2,7 +2,7 @@ package fixtures
 
 import scala.collection.mutable
 
-import crucible.CallKey
+import crucible.*
 import crucible.testkit.*
 
 class PoliciesSpec extends munit.FunSuite {
@@ -20,6 +20,25 @@ class PoliciesSpec extends munit.FunSuite {
     def write(to: String, text: String)(using CallKey): Unit = written += ((to, text))
   }
 
+  final private class FakeTransfers extends Transfers {
+    val calls                                                          = mutable.ListBuffer.empty[(amount: Int, key: String)]
+    var isDown                                                         = false
+    def transfer(to: String, amount: Int)(using call: CallKey): String = {
+      calls += ((amount, call.key))
+      if (isDown) throw new IllegalStateException("the bank is down")
+      s"t-$to-$amount"
+    }
+  }
+
+  final private class FakeNotices extends Notices {
+    val keys                                                      = mutable.ListBuffer.empty[String]
+    var isDown                                                    = false
+    def tell(to: String, text: String)(using call: CallKey): Unit = {
+      keys += call.key
+      if (isDown) throw new IllegalStateException("the mail is down")
+    }
+  }
+
   test("a policy reacts to the events of two aggregates, calls its capabilities and sends commands that are decided before send returns") {
     val mail    = new FakeMail
     val runtime = TestRuntime(Cinema, mail, FakePayments(Answer.Accepted("p-1")))
@@ -29,23 +48,109 @@ class PoliciesSpec extends munit.FunSuite {
     assertEquals(mail.written.toList, List("ann" -> "confirmed"))
   }
 
-  test("each call of a policy has its own key, which is the same each time a test runs") {
-    def keys(): List[String] = {
-      val keys      = mutable.ListBuffer.empty[String]
-      val transfers = new Transfers {
-        def transfer(to: String, amount: Int)(using call: CallKey): String = {
-          keys += call.key
-          s"t-$to"
-        }
-      }
-      val notices   = new Notices { def tell(to: String, text: String)(using call: CallKey): Unit = keys += call.key }
-      val runtime   = TestRuntime(Refunding, transfers, notices)
-      runtime.send(Refund("ann", Refund.Command.Ask(10)))
-      runtime.send(Refund("bob", Refund.Command.Ask(20)))
-      keys.toList
+  test("each call of a policy has its own key, which is the same when the policy is tried again") {
+    val (transfers, notices) = (new FakeTransfers, new FakeNotices)
+    val runtime              = TestRuntime(Refunding, transfers, notices)
+    notices.isDown = true
+    runtime.send(Refund("ann", Refund.Command.Ask(10)))
+    notices.isDown = false
+    runtime.advance(1.second)
+    runtime.send(Refund("bob", Refund.Command.Ask(20)))
+    (transfers.calls.map(_.key).toList, notices.keys.toList) match {
+      case (List(paid, paidAgain, other), List(told, toldAgain, otherTold)) =>
+        assertEquals((paidAgain, toldAgain), (paid, told))
+        assertEquals(Set(paid, told, other, otherTold).size, 4)
+      case calls                                                            => fail(s"three calls of each were expected: $calls")
     }
-    assertEquals(keys(), List("Refunds/1/0", "Refunds/1/2", "Refunds/2/0", "Refunds/2/2"))
-    assertEquals(keys(), keys())
+    // The command that the policy sends between its calls is applied once.
+    assertEquals(runtime.query(Refund.transfers("ann")), Right(List("t-ann-10")))
+  }
+
+  test("a policy that fails doesn't fail its command, and is tried again as its retries say, then its event is a dead letter") {
+    val transfers = new FakeTransfers
+    val runtime   = TestRuntime(Refunding, transfers, new FakeNotices)
+    transfers.isDown = true
+    assertEquals(runtime.send(Refund("ann", Refund.Command.Ask(10))), Right(()))
+    // It tries three times, waiting a second, then two.
+    val tries     = List(0.seconds, 1.second, 1.second, 1.second, 1.hour).map { wait =>
+      runtime.advance(wait)
+      (transfers.calls.size, runtime.deadLetters.size)
+    }
+    assertEquals(tries, List((1, 0), (2, 0), (2, 0), (3, 1), (3, 1)))
+    assertEquals(
+      runtime.deadLetters.map(l => (l.policy, l.aggregate, l.instance, l.event, l.error, l.attempts)),
+      List(("Refunds", "Refund", "ann", "Asked(10)", "java.lang.IllegalStateException: the bank is down", 3))
+    )
+  }
+
+  test("the later events of an instance wait until a policy handles the first one or gives up, and those of others don't") {
+    val transfers = new FakeTransfers
+    val runtime   = TestRuntime(Refunding, transfers, new FakeNotices)
+    transfers.isDown = true
+    runtime.send(Refund("ann", Refund.Command.Ask(10)))
+    runtime.advance(1.second)
+    runtime.send(Refund("ann", Refund.Command.Ask(20)))
+    transfers.isDown = false
+    runtime.send(Refund("bob", Refund.Command.Ask(5)))
+    assertEquals(transfers.calls.map(_.amount).toList, List(10, 10, 5))
+    transfers.isDown = true
+    runtime.advance(2.seconds)
+    // The first event is a dead letter, so the second one gets its first try.
+    assertEquals((runtime.deadLetters.map(_.event), transfers.calls.map(_.amount).toList), (List("Asked(10)"), List(10, 10, 5, 10, 20)))
+    transfers.isDown = false
+    runtime.advance(1.second)
+    assertEquals(runtime.query(Refund.transfers("ann")), Right(List("t-ann-20")))
+  }
+
+  test("the policies of several instances are tried again in the order of their events, which is the same each time a test runs") {
+    val transfers = new FakeTransfers
+    val runtime   = TestRuntime(Refunding, transfers, new FakeNotices)
+    val amounts   = (1 to 8).toList
+    transfers.isDown = true
+    amounts.foreach(amount => runtime.send(Refund(s"refund-$amount", Refund.Command.Ask(amount))))
+    runtime.advance(1.second)
+    assertEquals(transfers.calls.map(_.amount).toList, amounts ++ amounts)
+  }
+
+  test("replaying a dead letter runs its policy again before it returns, with the same keys and new retries, and dropping one removes it") {
+    val transfers              = new FakeTransfers
+    val runtime                = TestRuntime(Refunding, transfers, new FakeNotices)
+    def letters(event: String) = runtime.deadLetters.filter(_.event == event)
+    def callsOf(amount: Int)   = transfers.calls.filter(_.amount == amount).toList
+    transfers.isDown = true
+    List(10, 20).foreach(amount => runtime.send(Refund("ann", Refund.Command.Ask(amount))))
+    runtime.advance(1.minute)
+    assertEquals(runtime.deadLetters.map(_.event), List("Asked(10)", "Asked(20)"))
+
+    val first = letters("Asked(10)")
+    assertEquals(first.map(runtime.replay), List(true))
+    assertEquals((callsOf(10).size, letters("Asked(10)")), (4, Nil))
+    runtime.advance(1.minute)
+    assertEquals((callsOf(10).size, letters("Asked(10)").size), (6, 1))
+
+    transfers.isDown = false
+    assertEquals(first.map(runtime.replay), List(false))
+    assertEquals(letters("Asked(10)").map(runtime.replay), List(true))
+    assertEquals(runtime.query(Refund.transfers("ann")), Right(List("t-ann-10")))
+    assertEquals(callsOf(10).map(_.key).distinct.size, 1)
+
+    val second = letters("Asked(20)")
+    assertEquals(second.map(runtime.drop), List(true))
+    assertEquals((second.map(runtime.drop), runtime.deadLetters), (List(false), Nil))
+    runtime.advance(1.day)
+    assertEquals(callsOf(20).size, 3)
+  }
+
+  test("an assertion that fails in a capability fails the test that sends the command, and its event isn't a dead letter") {
+    val payments = new Payments {
+      def charge(booking: String)(using CallKey): Answer = {
+        assertEquals(booking, "bob")
+        Answer.Accepted("p-1")
+      }
+    }
+    val runtime  = TestRuntime(Cinema, FakeMail(), payments)
+    intercept[munit.ComparisonFailException](runtime.send(Booking("ann", Booking.Command.Request(7))))
+    assertEquals(runtime.deadLetters, Nil)
   }
 
   test("a policy sees the rejection of a command it sends") {
@@ -77,71 +182,68 @@ class PoliciesSpec extends munit.FunSuite {
 
   test("a runtime fails when it isn't given a capability that a policy needs, naming each") {
     assertNoDiff(
-      intercept[AssertionError](TestRuntime(Cinema)).getMessage,
+      intercept[IllegalArgumentException](TestRuntime(Cinema)).getMessage,
       """|BoxOffice needs a Payments. Give the runtime one.
          |BoxOffice needs a Mail. Give the runtime one.
          |""".stripMargin
     )
-    assertEquals(intercept[AssertionError](TestRuntime(Cinema, FakeMail())).getMessage, "BoxOffice needs a Payments. Give the runtime one.")
+    assertEquals(intercept[IllegalArgumentException](TestRuntime(Cinema, FakeMail())).getMessage, "BoxOffice needs a Payments. Give the runtime one.")
   }
 
   test("a runtime fails when the retries of a policy are invalid, as a runtime would refuse them, with its other problems") {
     val invalid = "Hasty's retries are invalid: attempts is 0, and must be at least 1, max is shorter than first."
-    assertEquals(intercept[AssertionError](TestRuntime(Hastily)).getMessage, invalid)
+    assertEquals(intercept[IllegalArgumentException](TestRuntime(Hastily)).getMessage, invalid)
     assertEquals(
-      intercept[AssertionError](TestRuntime(crucible.Model[Unit](Points)(Hasty))).getMessage,
+      intercept[IllegalArgumentException](TestRuntime(Model[Unit](Points)(Hasty))).getMessage,
       s"Hasty reads events from Refund. Add Refund to this model.\n$invalid"
     )
   }
 
-  test("a runtime fails when a policy reads the events of an aggregate that its model doesn't list, or sends it a command") {
+  test("a runtime fails when a policy reads the events of an aggregate that its model doesn't list") {
     assertEquals(
-      intercept[AssertionError](TestRuntime(crucible.Model[Unit](Points)(Bonus))).getMessage,
+      intercept[IllegalArgumentException](TestRuntime(Model[Unit](Points)(Bonus))).getMessage,
       "Bonus reads events from Referral. Add Referral to this model."
     )
-    assertEquals(
-      intercept[AssertionError](
-        TestRuntime(crucible.Model[Unit](Referral)(Bonus)).send(Referral("ann", Referral.Command.Refer(List("bob"))))
-      ).getMessage,
-      "Bonus sends commands to Points. Add Points to this model."
-    )
   }
 
-  test("a policy can't send a command once it has handled the event, or while a command that it sent is decided") {
-    var kept    = List.empty[() => Unit]
-    val later   = new Later { def keep(send: () => Unit)(using CallKey): Unit = kept = send :: kept }
-    val runtime = TestRuntime(crucible.Model[Unit](Task)(Keeper), later)
-    val message = "Keeper can only send commands while it handles an event."
-    runtime.send(Task("a", Task.Command.Add))
-    assertEquals(intercept[AssertionError](kept.foreach(_())).getMessage, message)
-    assertEquals(intercept[AssertionError](runtime.send(Task("b", Task.Command.Run(() => ())))).getMessage, message)
-    assertEquals(runtime.state(Task, "a"), 1)
+  test("a policy that sends a command to an aggregate that the model doesn't list fails to handle its event") {
+    val runtime = TestRuntime(Model[Unit](Referral)(Bonus))
+    runtime.send(Referral("ann", Referral.Command.Refer(List("bob"))))
+    runtime.advance(1.hour)
+    assertEquals(runtime.deadLetters.map(_.error), List("java.lang.IllegalArgumentException: Points isn't listed by the model."))
   }
 
-  test("a policy can't send a command once it failed to handle the event") {
-    var kept    = List.empty[() => Unit]
-    val later   = new Later {
-      def keep(send: () => Unit)(using CallKey): Unit = {
-        kept = send :: kept
-        throw new IllegalStateException("down")
+  test("a policy can't send a command once it has handled the event, or failed to") {
+    for (isDown <- List(false, true)) {
+      var kept    = List.empty[() => Unit]
+      val later   = new Later {
+        def keep(send: () => Unit)(using CallKey): Unit = {
+          kept = send :: kept
+          if (isDown) throw new IllegalStateException("down")
+        }
       }
+      val runtime = TestRuntime(Model[Unit](Task)(Keeper), later)
+      runtime.send(Task("a", Task.Command.Add))
+      assertEquals(
+        kept.map(send => intercept[IllegalStateException](send()).getMessage),
+        List("Keeper can only call its capabilities and send commands while it handles an event.")
+      )
+      assertEquals(runtime.state(Task, "a"), 1)
     }
-    val runtime = TestRuntime(crucible.Model[Unit](Task)(Keeper), later)
-    intercept[IllegalStateException](runtime.send(Task("a", Task.Command.Add)))
-    intercept[AssertionError](kept.foreach(_()))
-    assertEquals(runtime.state(Task, "a"), 1)
   }
 
-  test("the events of a command that a capability sends to the runtime are handled after those before them") {
-    var call    = () => ()
-    val later   = new Later { def keep(send: () => Unit)(using CallKey): Unit = call() }
+  test("the events of a command that a capability sends to the runtime are handled once the policy has handled its event") {
     val mail    = new FakeMail
-    val runtime = TestRuntime(crucible.Model[Unit](Task)(Keeper, Journal), later, mail)
+    var call    = () => ()
+    var during  = List.empty[(String, String)]
+    val later   = new Later { def keep(send: () => Unit)(using CallKey): Unit = call() }
+    val runtime = TestRuntime(Model[Unit](Task)(Keeper, Journal), later, mail)
     call = () => {
       call = () => ()
       runtime.send(Task("b", Task.Command.Add)): Unit
+      during = mail.written.toList
     }
     runtime.send(Task("a", Task.Command.Add))
-    assertEquals(mail.written.toList, List("a" -> "added", "b" -> "added"))
+    assertEquals((during, mail.written.toList), (Nil, List("a" -> "added", "b" -> "added")))
   }
 }

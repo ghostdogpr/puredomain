@@ -21,6 +21,8 @@ object FormatsMacro {
     def abortUnknown(other: String): Nothing                                        = report.errorAndAbort(
       s"The members of the model are unknown here, since its type lists $other, which isn't an object. Declare the model as a val whose type lists its objects, such as val Shop = Model[Customer](Order)."
     )
+    // The codecs that jsoniter-scala derives for the types of a member that isn't static can crash the compiler.
+    def isStatic(one: Symbol): Boolean                                              = one.isNoSymbol || ((one.isPackageDef || one.flags.is(Flags.Module)) && isStatic(one.maybeOwner))
     def show(t: TypeRepr): String                                                   = t.show(using Printer.TypeReprShortCode)
     def none[A: Type]: Expr[Json[A]]                                                = '{ new Json[A](Codecs.none) }
     def format[A: Type](what: String): Expr[Json[A]]                                = Implicits.search(TypeRepr.of[Json[A]]) match {
@@ -167,11 +169,14 @@ object FormatsMacro {
           s"The model lists ${same.map(_.fullName.replace("$", "")).mkString(" and ")}, which would both be stored as $name. Rename one."
         )
     }
+    (aggregates ++ views ++ policies).filterNot(isStatic).foreach { one =>
+      problems ::= s"${one.name}: it is declared inside a class or a method. Declare it at the top level or in an object."
+    }
     val formats           = '{
       val context = ${ format[C]("the context") }
       new Formats[C, G, W](
-        ${ Expr.ofList(aggregates.map(aggregate(_, 'context))) },
-        ${ Expr.ofList(views.map(view)) }
+        ${ Expr.ofList(aggregates.filter(isStatic).map(aggregate(_, 'context))) },
+        ${ Expr.ofList(views.filter(isStatic).map(view)) }
       )
     }
     if (problems.nonEmpty) report.errorAndAbort(problems.reverse.distinct.mkString("This model can't be stored:\n- ", "\n- ", ""))

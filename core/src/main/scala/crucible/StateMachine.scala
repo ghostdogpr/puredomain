@@ -67,11 +67,9 @@ import crucible.internal.Macros
   * A transition can emit events of the `Event` type with `emit`, and send a command to its own instance later with
   * `schedule`, before it returns the next state.
   */
-trait StateMachine[I, C](using reads: Decider.Reads[C]) extends StateKeeper {
+trait StateMachine[I, C] extends StateKeeper {
   final type Id      = I
   final type Context = C
-
-  final private[crucible] def readsNone: Boolean = reads.none
 
   /**
     * The rejections of the transitions, other than `NotAllowed`. A state machine that rejects nothing declares none.

@@ -61,16 +61,18 @@ object ZioRuntime extends ZioSendOnce {
     /**
       * Sends `request` with `context`. It fails with the rejection of the command, or with a [[RuntimeFailure]].
       */
-    def send[D <: Decider, E, A](request: Request[D, E, A], context: C)(using listed: Model.Lists[G, D]): IO[E | RuntimeFailure, A] =
-      reply(runtime.engine.send(listed.member.liftCo[[d] =>> Request[d & Decider, E, A]](request), context, None))
+    def send[D <: Decider, E, A](request: Request[D, E, A], context: C)(using @unused listed: Model.Lists[G, D]): IO[E | RuntimeFailure, A] =
+      reply(runtime.engine.send(request, context, None))
 
     /**
       * Sends `request` as above, once: sending it again to the same instance with the same `id` and the same context has
       * the same outcome, without applying it again. With another command, or another context when the aggregate reads one, it
       * fails with an [[IdReuse]].
       */
-    def send[D <: Decider, E, A](request: Request[D, E, A], context: C, id: String)(using listed: Model.Lists[G, D]): IO[E | RuntimeFailure, A] =
-      reply(runtime.engine.send(listed.member.liftCo[[d] =>> Request[d & Decider, E, A]](request), context, Some(id)))
+    def send[D <: Decider, E, A](request: Request[D, E, A], context: C, id: String)(
+      using @unused listed: Model.Lists[G, D]
+    ): IO[E | RuntimeFailure, A] =
+      reply(runtime.engine.send(request, context, Some(id)))
 
     /**
       * Sends `request` as above, in a model whose context is `Unit`.
@@ -83,8 +85,8 @@ object ZioRuntime extends ZioSendOnce {
     /**
       * Asks `query` with `context`. It reads the stored state, so it sees every command sent before, by any runtime.
       */
-    def query[D <: Decider, E, A](query: Query[D, E, A], context: C)(using listed: Model.Lists[G, D]): IO[E | RuntimeFailure, A] =
-      reply(runtime.engine.query(listed.member.liftCo[[d] =>> Query[d & Decider, E, A]](query), context))
+    def query[D <: Decider, E, A](query: Query[D, E, A], context: C)(using @unused listed: Model.Lists[G, D]): IO[E | RuntimeFailure, A] =
+      reply(runtime.engine.query(query, context))
 
     /**
       * Asks `query` as above, in a model whose context is `Unit`.

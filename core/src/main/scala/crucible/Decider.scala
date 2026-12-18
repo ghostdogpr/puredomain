@@ -2,7 +2,6 @@ package crucible
 
 import scala.annotation.{implicitNotFound, unused}
 import scala.language.experimental.safe
-import scala.util.NotGiven
 
 import purelogic.{Abort, Reader, StateReader, Writer}
 
@@ -89,19 +88,16 @@ trait Decider extends caps.Pure {
   final protected val Step = crucible.Step
 
   /**
-    * The names of the invariants that `state` breaks.
+    * The names of the invariants that `state` breaks, and of the step invariants that `step`, which leaves it, breaks, quoted,
+    * if there are any.
     */
-  final private[crucible] def brokenInvariants(state: State): List[String] =
-    invariants.collect { case Invariant.OfState(name, holds) if !holds.applyOrElse(state, _ => true) => name }
-
-  /**
-    * The names of the invariants that the state after `step` breaks, and of the step invariants that `step` breaks.
-    */
-  final private[crucible] def brokenInvariants(step: Step[State, AnyCommand, Context]): List[String] =
-    invariants.collect {
-      case Invariant.OfState(name, holds) if !holds.applyOrElse(step.after, _ => true) => name
-      case Invariant.OfStep(name, holds) if !holds.applyOrElse(step, _ => true)        => name
+  final private[crucible] def brokenInvariants(state: State, step: Option[Step[State, AnyCommand, Context]]): Option[String] = {
+    val names = invariants.collect {
+      case Invariant.OfState(name, holds) if !holds.applyOrElse(state, _ => true)              => s"\"$name\""
+      case Invariant.OfStep(name, holds) if step.exists(s => !holds.applyOrElse(s, _ => true)) => s"\"$name\""
     }
+    Option.when(names.nonEmpty)(names.mkString(" and "))
+  }
 
   /**
     * The request that sends `command`, whose own rejections and reply are unknown, to the instance whose id is `id`.
@@ -121,11 +117,6 @@ trait Decider extends caps.Pure {
     * Whether a runtime keeps the events of each instance, from which it finds the instance's state.
     */
   private[crucible] def keepsHistory: Boolean = false
-
-  /**
-    * Whether it reads no context, with `Unit`, so that a runtime decides with `()` whatever its callers send.
-    */
-  private[crucible] def readsNone: Boolean
 
   /**
     * The state that `events` leave, from the state before them. Only a kept history is replayed, so an aggregate that keeps
@@ -196,16 +187,6 @@ trait Decider extends caps.Pure {
 }
 
 object Decider {
-
-  /**
-    * Whether an aggregate or a state machine whose context is `C` reads none.
-    */
-  final class Reads[C] private[Decider] (private[crucible] val none: Boolean)
-
-  object Reads {
-    given Reads[Unit]                             = new Reads(true)
-    given [C] => NotGiven[C =:= Unit] => Reads[C] = new Reads(false)
-  }
 
   /**
     * Decides `body` on a state that a runtime keeps, as `run` does for an aggregate or a state machine.

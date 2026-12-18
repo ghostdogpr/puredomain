@@ -6,7 +6,7 @@ import scala.annotation.tailrec
 import scala.concurrent.duration.*
 import scala.util.{Failure, Success, Try}
 
-import crucible.Decider
+import crucible.{Decider, Step}
 import crucible.runtime.{Formats, IdReuse, Store}
 import crucible.runtime.Store.*
 import crucible.runtime.internal.Cache.Snapshot
@@ -14,13 +14,14 @@ import crucible.runtime.internal.Records.{Deadline, Emission, Job, Receipt}
 
 /**
   * Decides the commands and answers the queries of the instances of `aggregate`, on the states that it caches or loads.
-  * Their events go to the queues of `views` and `policies`.
+  * Their events go to the queues of `views` and `policies`. The invariants are only checked in a test.
   */
-final private[runtime] class Instances[C, D <: Decider](val aggregate: D)(
+final private[crucible] class Instances[C, D <: Decider](val aggregate: D)(
   store: Store,
   formats: Formats.Aggregate[C, aggregate.Context, aggregate.Id, aggregate.State, aggregate.Event, aggregate.AnyCommand],
   views: List[ViewValues[?, ?]],
-  policies: List[String]
+  policies: List[String],
+  isTest: Boolean
 ) {
   private type Current = Snapshot[aggregate.State]
 
@@ -73,8 +74,7 @@ final private[runtime] class Instances[C, D <: Decider](val aggregate: D)(
     */
   def contextOf(context: C): aggregate.Context = formats.contextOf(context)
 
-  def answer[E, A](id: aggregate.Id, context: aggregate.Context)(read: aggregate.Read[E, A]): Either[E, A] =
-    aggregate.answer(readLatest(instanceOf(id)).state, context, id)(read)
+  def state(id: aggregate.Id): aggregate.State = readLatest(instanceOf(id)).state
 
   /**
     * Folds the events of `taken` into `values`. The first case of the view that matches an event folds it.
@@ -173,6 +173,7 @@ final private[runtime] class Instances[C, D <: Decider](val aggregate: D)(
       */
     private def decideOn(current: Current): (Either[E, A], Option[(Current, Batch)]) = {
       val decision = aggregate.run(current.state, context, id)(decide)
+      if (isTest) decision.foreach(decided => checkInvariants(Step(current.state, command, decided.after, context)))
       val outcome  = decision.map(_.reply)
       val after    = decision.fold(_ => current.state, _.after)
       val events   = decision.fold(_ => Vector.empty, _.events)
@@ -207,6 +208,12 @@ final private[runtime] class Instances[C, D <: Decider](val aggregate: D)(
       }
       (outcome, write)
     }
+
+    private def checkInvariants(step: Step[aggregate.State, aggregate.AnyCommand, aggregate.Context]): Unit =
+      aggregate.brokenInvariants(step.after, Some(step)).foreach { rules =>
+        val caller = Some(context).filterNot(_ == ()).fold("")(c => s" from $c")
+        throw new AssertionError(s"$name $id broke $rules with $command$caller:\n  before: ${step.before}\n  after:  ${step.after}")
+      }
 
     private def receipt(as: String): Key = Key(List("receipt", as))
 

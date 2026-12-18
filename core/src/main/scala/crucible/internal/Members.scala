@@ -10,7 +10,8 @@ import crucible.{Decider, Model, Policy, Subscriber}
 private[crucible] object Members {
 
   def name(member: Decider | Subscriber): String = name(member.getClass)
-  def name(named: Class[?]): String              = named.getName.stripSuffix("$").split("[.$]").lastOption.getOrElse("?")
+  // A class that is declared in a method has a number after its name.
+  def name(named: Class[?]): String              = named.getName.split("[.$]").filterNot(_.forall(_.isDigit)).lastOption.getOrElse("?")
 
   /**
     * `name` after its article, as in "an Order".

@@ -61,7 +61,7 @@ object Model {
   /**
     * Shows that a model whose aggregates, or whose views and policies, are `G` lists `D`, so that a runtime reaches it.
     */
-  final class Lists[G, D] @publicInBinary private[crucible] (private[crucible] val member: D <:< G)
+  final class Lists[G, D] @publicInBinary private[crucible] ()
   object Lists {
     // A macro, so that the error names what isn't listed without the compiler's account of its search.
     inline given lists: [G, D] => Lists[G, D] = ${ Macros.lists[G, D] }

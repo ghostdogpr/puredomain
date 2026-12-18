@@ -8,8 +8,7 @@ import crucible.internal.Members
 import crucible.testkit.{explore, Exploration}
 
 /**
-  * Explores the states that an aggregate reaches, breadth first, and writes what the explorations and the test runtime
-  * report.
+  * Explores the states that an aggregate reaches, breadth first, and writes what the explorations report.
   */
 object Explorer {
 
@@ -29,15 +28,16 @@ object Explorer {
     // A state first reached by `steps`, the latest first.
     final case class Reached(state: aggregate.State, steps: List[Taken])
     val initial = aggregate.initial
-    val title   = s"${name(aggregate)} $id"
+    val title   = s"${Members.name(aggregate)} $id"
     val machine = aggregate.machineOf
     val seen    = mutable.HashSet(initial)
     val taken   = mutable.HashSet.empty[(String, String, String)]
 
-    def failureReport(problem: String, steps: List[Taken]): String = {
-      val lines = steps.zipWithIndex.map((s, i) => s"  ${i + 1}. ${caller(s.context).fold("")(c => s"$c: ")}${s.command} → ${s.after}")
+    def failureReport(rules: String, steps: List[Taken]): String = {
+      val lines =
+        steps.zipWithIndex.map((s, i) => s"  ${i + 1}. ${Some(s.context).filterNot(_ == ()).fold("")(c => s"$c: ")}${s.command} → ${s.after}")
       val when  = if (steps.isEmpty) "in its initial state" else s"after ${plural(steps.size, "command")}"
-      (s"$title $problem $when:" :: s"     $initial" :: lines).mkString("\n")
+      (s"$title breaks $rules $when:" :: s"     $initial" :: lines).mkString("\n")
     }
 
     // Tries a command in a state reached, keeps the state it leaves if it is new, and returns the problem it shows.
@@ -46,12 +46,12 @@ object Explorer {
         val step = Step(at.state, command, decided.after, context)
         machine.foreach(m => taken += ((m.stateName(at.state), m.commandName(command), m.stateName(decided.after))))
         if (seen.add(decided.after)) next += Reached(decided.after, step :: at.steps)
-        Some(aggregate.brokenInvariants(step)).filter(_.nonEmpty).map(n => failureReport(s"breaks ${rules(n)}", (step :: at.steps).reverse))
+        aggregate.brokenInvariants(step.after, Some(step)).map(failureReport(_, (step :: at.steps).reverse))
       }
 
     var frontier = List(Reached(initial, Nil))
     var depth    = 0
-    var failure  = Some(aggregate.brokenInvariants(initial)).filter(_.nonEmpty).map(n => failureReport(s"breaks ${rules(n)}", Nil))
+    var failure  = aggregate.brokenInvariants(initial, None).map(failureReport(_, Nil))
     while (failure.isEmpty && frontier.nonEmpty && depth < upTo) {
       val next     = mutable.ListBuffer.empty[Reached]
       val attempts = for {
@@ -74,15 +74,6 @@ object Explorer {
     val never    = if (missed.isEmpty) "" else missed.mkString(" Never reached: ", ", ", ".")
     Exploration(failure.fold(s"$title: $reached.$never")(_ => s"$title: fails."), failure)
   }
-
-  // The name of an object that a model lists, such as Inventory, or of a capability's trait.
-  export Members.name
-
-  // The names of the rules that broke, quoted.
-  def rules(names: List[String]): String = names.map(n => s"\"$n\"").mkString(" and ")
-
-  // Who sent a command, unless the aggregate reads no context.
-  def caller(context: Any): Option[Any] = Some(context).filterNot(_ == ())
 
   private def plural(n: Int, what: String): String = if (n == 1) s"1 $what" else s"$n ${what}s"
 

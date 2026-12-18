@@ -74,11 +74,9 @@ private[crucible] trait StateKeeper extends Decider {
 /**
   * What an [[Aggregate]] and an [[EventSourced]] aggregate share: their commands and how a caller sends them.
   */
-private[crucible] trait Commands[I, C](using reads: Decider.Reads[C]) extends Decider {
+private[crucible] trait Commands[I, C] extends Decider {
   final type Id      = I
   final type Context = C
-
-  final private[crucible] def readsNone: Boolean = reads.none
 
   /**
     * The commands, as one enum. Each case declares its rejections, a union or `Nothing`, and its reply, so a

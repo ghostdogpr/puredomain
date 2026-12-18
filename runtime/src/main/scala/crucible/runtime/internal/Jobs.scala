@@ -23,7 +23,8 @@ final private[runtime] class Jobs[C](
   store: Store,
   targets: List[Instances[C, ?]],
   letters: DeadLetters,
-  background: Background
+  background: Background,
+  isTest: Boolean
 ) {
   import Jobs.*
 
@@ -47,7 +48,7 @@ final private[runtime] class Jobs[C](
     // Whether the policy can still call and send: not once the run is over, by a function that a case kept.
     private var open     = true
     // What the runtime failed with when the policy sent a command, which fails the run even if the policy caught it.
-    private var unsent   = Option.empty[IdReuse | StoreFailure]
+    private var unsent   = Option.empty[IdReuse | StoreFailure | AssertionError]
 
     def run(): Unit = {
       val thrown =
@@ -61,15 +62,21 @@ final private[runtime] class Jobs[C](
     }
 
     // A store that fails leaves the job to be taken again, and a send that the receipt of another command refuses means
-    // that the policy changed what it sends, so retrying it would change nothing.
+    // that the policy changed what it sends, so retrying it would change nothing. A failed assertion or a broken invariant fails
+    // the test that runs the policy.
     private def ending(thrown: Option[Throwable]): Unit = (unsent, thrown) match {
-      case (Some(error: StoreFailure), _)         => throw error
-      case (Some(error: IdReuse), _)              => bury(error.toString)
-      case (None, None)                           => Work.finish(store, Finish.Remove(taken, 1))
-      case (None, Some(error)) if NonFatal(error) =>
-        if (attempt >= retries.attempts) bury(error.toString)
-        else Work.finish(store, Finish.Replace(taken, Records.job.encode(job.copy(failures = attempt)), delay))
-      case (None, Some(error))                    => throw error
+      case (_, Some(error: AssertionError)) if isTest        => throw error
+      case (Some(error: (AssertionError | StoreFailure)), _) => throw error
+      case (Some(error: IdReuse), _)                         => fail(error, isLast = true)
+      case (None, None)                                      => Work.finish(store, Finish.Remove(taken, 1))
+      case (None, Some(error)) if NonFatal(error)            => fail(error, isLast = attempt >= retries.attempts)
+      case (None, Some(error))                               => throw error
+    }
+
+    private def fail(error: Throwable, isLast: Boolean): Unit = {
+      background.log(s"${work.describe(id.toString)} failed on attempt $attempt of ${retries.attempts}.", error)
+      if (isLast) bury(error.toString)
+      else Work.finish(store, Finish.Replace(taken, Records.job.encode(job.copy(failures = attempt)), delay))
     }
 
     private def handleEvent[Caps](bound: Policy.Bound[Caps]): Boolean =
@@ -84,6 +91,9 @@ final private[runtime] class Jobs[C](
       catch {
         case error: (IdReuse | StoreFailure) =>
           unsent = unsent.orElse(Some(error))
+          throw error
+        case error: AssertionError if isTest =>
+          unsent = Some(error)
           throw error
       }
     }

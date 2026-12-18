@@ -40,11 +40,11 @@ class DeadlinesSpec extends munit.FunSuite {
     assertEquals(runtime.read(Reminded("ann")), List("mug", "mug", "tea", "mug"))
   }
 
-  test("a command scheduled after a negative duration is due at once, after those scheduled before it for the same time") {
+  test("a command scheduled after no duration, or a negative one, is sent before send returns") {
     val runtime = TestRuntime(Reminders)
     runtime.send(Reminder("tea", Start(0.seconds)), "ann")
+    assertEquals(runtime.read(Reminded("ann")), List("tea"))
     runtime.send(Reminder("mug", Start((-1).hour)), "ann")
-    runtime.advance(0.seconds)
     assertEquals(runtime.read(Reminded("ann")), List("tea", "mug"))
   }
 }

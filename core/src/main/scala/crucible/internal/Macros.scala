@@ -46,13 +46,12 @@ object Macros {
     */
   def lists[G: Type, D: Type](using Quotes): Expr[Model.Lists[G, D]] = {
     import quotes.reflect.*
-    Expr.summon[D <:< G] match {
-      case Some(member) => '{ new Model.Lists[G, D]($member) }
-      case None         =>
-        val member = TypeRepr.of[D]
-        val name   = if (member.termSymbol.exists) member.termSymbol.name else member.show(using Printer.TypeReprShortCode)
-        report.errorAndAbort(s"$name isn't listed by the model of this runtime. Add it to the model.")
+    if (Expr.summon[D <:< G].isEmpty) {
+      val member = TypeRepr.of[D]
+      val name   = if (member.termSymbol.exists) member.termSymbol.name else member.show(using Printer.TypeReprShortCode)
+      report.errorAndAbort(s"$name isn't listed by the model of this runtime. Add it to the model.")
     }
+    '{ new Model.Lists[G, D]() }
   }
 
   /**

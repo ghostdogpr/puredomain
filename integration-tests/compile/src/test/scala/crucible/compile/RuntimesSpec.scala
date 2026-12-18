@@ -176,6 +176,21 @@ class RuntimesSpec extends CompileSuite {
     }
   }
 
+  test("a member that is declared inside a class or a method is refused where the runtime is created") {
+    for ((start, end) <- List("class Holder {" -> "}", "object Holder { def hold(): Unit = {" -> "println(memory) } }")) {
+      val code = aggregate()
+        .replace("import crucible.*", "import crucible.*, crucible.runtime.*")
+        .replace("object Counter", s"$start\nobject Counter") + s"def memory = Runtime(Counters, Store.inMemory())\n$end"
+      assertApplicationErrors(
+        code,
+        Error(
+          lineOf(code, "def memory"),
+          storageErrors("Counter: it is declared inside a class or a method. Declare it at the top level or in an object.")
+        )
+      )
+    }
+  }
+
   test("a runtime of a model with policies is given the capabilities that they call") {
     val code = aggregate().replace("Model[Unit](Counter)", "Model[Unit](Counter)(Billing)") +
       """trait Payments { def charge(counter: String)(using CallKey): Int }

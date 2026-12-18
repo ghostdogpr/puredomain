@@ -12,8 +12,10 @@ class StateMachinesSpec extends munit.FunSuite {
   private val tea   = Item("tea", 3)
   private val mug   = Item("mug", 5)
 
+  private def newOrders() = TestRuntime(Orders)
+
   test("a state machine goes from state to state with each command it accepts, and answers queries in any state, including a final one") {
-    val runtime = TestRuntime(Orders)
+    val runtime = newOrders()
     assertEquals(runtime.state(Order, order), Draft(Nil))
     assertEquals(runtime.query(Order.trackingCode(order)), Left(Order.NotShipped))
     List(AddItem(tea), AddItem(mug), Place, Pay(8), Ship("track"), Deliver).foreach { command =>
@@ -24,7 +26,7 @@ class StateMachinesSpec extends munit.FunSuite {
   }
 
   test("a command that the current state doesn't accept is not allowed, and a final state accepts none") {
-    val runtime = TestRuntime(Orders)
+    val runtime = newOrders()
     assertEquals(runtime.send(Order(order, Ship("track"))), Left(Order.NotAllowed(Draft(Nil), Ship("track"))))
     runtime.send(Order(order, Cancel("changed my mind")))
     assertEquals(runtime.send(Order(order, AddItem(tea))), Left(Order.NotAllowed(Cancelled("changed my mind"), AddItem(tea))))
@@ -32,7 +34,7 @@ class StateMachinesSpec extends munit.FunSuite {
   }
 
   test("a transition rejects a command with an error, which leaves the state unchanged") {
-    val runtime = TestRuntime(Orders)
+    val runtime = newOrders()
     assertEquals(runtime.send(Order(order, Place)), Left(EmptyOrder))
     runtime.send(Order(order, AddItem(tea)))
     runtime.send(Order(order, Place))
@@ -41,14 +43,14 @@ class StateMachinesSpec extends munit.FunSuite {
   }
 
   test("a command that the case of the state doesn't accept falls through to the next case matching the state") {
-    val runtime = TestRuntime(Orders)
+    val runtime = newOrders()
     List(AddItem(tea), Place).foreach(command => runtime.send(Order(order, command)))
     assertEquals(runtime.send(Order(order, Cancel("too slow"))), Right(()))
     assertEquals(runtime.state(Order, order), Cancelled("too slow"))
   }
 
   test("a transition may go to one of several states") {
-    val runtime = TestRuntime(Orders)
+    val runtime = newOrders()
     List(AddItem(mug), Place, Pay(5), Refund(2)).foreach(command => runtime.send(Order(order, command)))
     assertEquals(runtime.state(Order, order), Paid(List(mug), 5, 2))
     assertEquals(runtime.send(Order(order, Refund(4))), Left(InvalidRefund(4, 3)))
@@ -179,9 +181,9 @@ class StateMachinesSpec extends munit.FunSuite {
     )
   }
 
-  test("a state machine declared in a method decides commands like any other, and reads the method's values") {
-    def play(tracks: Int): Unit = {
-      object Player  extends StateMachine[String, Unit] {
+  test("a state machine declared in a method goes from state to state like any other, and reads the method's values") {
+    def explorePlayer(tracks: Int): String = {
+      object Player extends StateMachine[String, Unit] {
         enum State   {
           case Idle
           case Playing(track: Int)
@@ -211,23 +213,11 @@ class StateMachinesSpec extends munit.FunSuite {
           case Playing(_) => { case Stop => Done }
         }
       }
-      object Started extends View[String, Int]          {
-        def initial = 0
-        val on      = from(Player) { case (_, Player.Event.Started(player)) => at(player)(_ + 1) }
-      }
-      import Player.Command.*, Player.Error.*, Player.State.*
-      val runtime = TestRuntime(Model[Unit](Player)(Started))
-      assertEquals(runtime.state(Player, "p"), Idle)
-      assertEquals(runtime.send(Player("p", Start(tracks + 1))), Left(NoSuchTrack))
-      assertEquals(runtime.send(Player("p", Stop)), Left(Player.NotAllowed(Idle, Stop)))
-      assertEquals(runtime.send(Player("p", Start(tracks))), Right(()))
-      assertEquals(runtime.state(Player, "p"), Playing(tracks))
-      assertEquals(runtime.read(Started("p")), 1)
-      assertEquals(runtime.send(Player("p", Stop)), Right(()))
-      assertEquals(runtime.send(Player("p", Stop)), Left(Player.NotAllowed(Done, Stop)))
       assert(Player.mermaid.contains("Playing --> Done : Stop"), Player.mermaid)
+      Player.explore().summary
     }
-    play(tracks = 3)
-    play(tracks = 5)
+    // The samples of tracks are 0, 1, 2 and -1.
+    assertEquals(explorePlayer(tracks = 0), "Player a: reached 4 states with the supplied samples. No new states after 2 commands.")
+    assertEquals(explorePlayer(tracks = 2), "Player a: reached 6 states with the supplied samples. No new states after 2 commands.")
   }
 }
