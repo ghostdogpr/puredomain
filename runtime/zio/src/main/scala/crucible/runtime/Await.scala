@@ -11,7 +11,7 @@ extension [A](task: Task[A]) {
     * Runs `task` and returns its result, in a capability that a policy calls:
     * {{{
     * final class ZioPayments(bank: Bank) extends Payments {
-    *   def charge(order: OrderId, customer: Customer)(using call: CallContext): Payment =
+    *   def charge(order: OrderId, customer: Customer)(using call: CallKey): Payment =
     *     bank.charge(order.value, customer.name, call.key).await
     * }
     * }}}

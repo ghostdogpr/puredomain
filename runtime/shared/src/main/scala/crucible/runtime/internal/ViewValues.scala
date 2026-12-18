@@ -34,7 +34,7 @@ final private[runtime] class ViewValues[V, K, A](formats: Formats.View[V, K, A],
             .flatMap { folded =>
               runCodec(folded.view.mapValues(formats.value.encode).toMap).flatMap { values =>
                 val expect = values.map((key, _) => key -> kept.get(key).fold(0L)(_.version))
-                val batch  = Batch(Values(expect = expect, put = values), queues = Queues(finish = Some((taken, taken.entries.size))))
+                val batch  = Batch(Values(expect = expect, put = values), queues = Queues(finish = Some(Finish.Remove(taken, taken.entries.size))))
                 useStore(store)(_.write(batch)).flatMap {
                   case Result.Done => CIO.unit
                   case _           => release(store)(taken)

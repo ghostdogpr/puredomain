@@ -118,7 +118,7 @@ trait Decider extends caps.Pure {
   ): Either[E, (after: State, events: Vector[Event], deadlines: Vector[Deadline[AnyCommand]], reply: A)]
 
   /**
-    * Whether a runtime keeps the events of each instance, from which it can rebuild a view.
+    * Whether a runtime keeps the events of each instance, from which it finds the instance's state.
     */
   private[crucible] def keepsHistory: Boolean = false
 
@@ -175,17 +175,17 @@ trait Decider extends caps.Pure {
   /**
     * The state of the instance, as the command, query, transition or rule reads it.
     */
-  final def state(using @implicitNotFound(Decider.outsideCall) reader: StateReader[State]): State = reader.get
+  final protected def state(using @implicitNotFound(Decider.outsideCall) reader: StateReader[State]): State = reader.get
 
   /**
     * The context of the command or query being decided or answered.
     */
-  final def context(using @implicitNotFound(Decider.outsideCall) call: Reader[Call[Context, Id]]): Context = call.read.context
+  final protected def context(using @implicitNotFound(Decider.outsideCall) call: Reader[Call[Context, Id]]): Context = call.read.context
 
   /**
     * The id of the instance that decides the command or answers the query.
     */
-  final def id(using @implicitNotFound(Decider.outsideCall) call: Reader[Call[Context, Id]]): Id = call.read.id
+  final protected def id(using @implicitNotFound(Decider.outsideCall) call: Reader[Call[Context, Id]]): Id = call.read.id
 
   /**
     * The operations that reject a command or a query, from PureLogic, so that user code needs no import of its own. The

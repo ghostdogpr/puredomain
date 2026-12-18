@@ -19,19 +19,26 @@ final private[runtime] class DeadLetters[V](store: Store { type Stored = V }, po
     useStore(store)(_.get(keys.map(_._2).toSet)).flatMap { values =>
       runCodec(keys.flatMap { (policy, key) =>
         values.get(key).toList.flatMap(kept => decodedLetters(kept.value)).map { l =>
-          new DeadLetter(policy, l.aggregate, l.shownId, l.shownEvent, l.error, l.attempts)(l.id)
+          DeadLetter(l.id, policy, l.aggregate, l.shownId, l.shownEvent, l.error, l.attempts)
         }
       })
     }
   }
 
   /**
-    * What a batch writes to add `letter` to those of `policy`.
+    * Adds `letter` to those of `policy` in the batch that writes `queues`, and returns whether it was written. The letters of
+    * a policy are one value, so it writes again when the letters changed meanwhile. A write that conflicts while they didn't
+    * conflicts because of `queues` or of another write at the same time, and isn't written again.
     */
-  def valuesToAdd(policy: String, letter: Letter[V]): CIO[Values[V]] =
-    of(policy).flatMap(kept =>
-      runCodec(Values(expect = Map(kept.key -> kept.version), put = Map(kept.key -> encodedLetters(kept.letters :+ letter))))
-    )
+  def add(policy: String, letter: Letter[V], queues: Queues[V]): CIO[Boolean] =
+    of(policy).flatMap { kept =>
+      runCodec(encodedLetters(kept.letters :+ letter)).flatMap { all =>
+        useStore(store)(_.write(Batch(Values(expect = Map(kept.key -> kept.version), put = Map(kept.key -> all)), queues = queues))).flatMap {
+          case Result.Done => CIO.value(true)
+          case _           => of(policy).flatMap(now => if (now.version != kept.version) add(policy, letter, queues) else CIO.value(false))
+        }
+      }
+    }
 
   /**
     * Removes `letter` and queues its event again for its policy, with a new budget of retries. It returns whether `letter`
@@ -39,7 +46,9 @@ final private[runtime] class DeadLetters[V](store: Store { type Stored = V }, po
     */
   def replay(letter: DeadLetter): CIO[Boolean] =
     remove(letter)(found =>
-      Queues(add = Vector(Entries(Jobs.queue(letter.policy, found.aggregate), found.instance, Vector(Jobs.jobEntry(store, found.job, found.event)))))
+      Queues(add =
+        Vector(Entries(Jobs.queue(letter.policy, found.aggregate), found.instance, Vector(Jobs.jobEntry(store, found.job, 0, found.event))))
+      )
     )
 
   /**
@@ -49,7 +58,7 @@ final private[runtime] class DeadLetters[V](store: Store { type Stored = V }, po
 
   private def remove(letter: DeadLetter)(queues: Letter[V] => Queues[V]): CIO[Boolean] =
     of(letter.policy).flatMap { kept =>
-      kept.letters.find(_.id == letter.letter) match {
+      kept.letters.find(_.id == letter.id) match {
         case None        => CIO.value(false)
         case Some(found) =>
           runCodec(encodedLetters(kept.letters.filterNot(_ eq found))).flatMap { left =>

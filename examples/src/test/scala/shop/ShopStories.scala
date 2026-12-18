@@ -4,7 +4,7 @@ import crucible.*
 import crucible.testkit.*
 
 final class FakePayments(outcome: Payment = Payment.Charged("p-1")) extends Payments {
-  def charge(order: OrderId, customer: Customer)(using CallContext): Payment = outcome
+  def charge(order: OrderId, customer: Customer)(using CallKey): Payment = outcome
 }
 
 class ShopStories extends munit.FunSuite {
@@ -41,7 +41,7 @@ class ShopStories extends munit.FunSuite {
     assertEquals(shop.inspect(Order(order, CheckOut), ann).events, Vector(Order.Event.Placed(ann, Map(tea -> 3))))
   }
 
-  test("the sales of tea count what ann reserves and what she pays for, and can't be rebuilt, since orders keep no history") {
+  test("the sales of tea count what ann reserves and what she pays for") {
     import Inventory.Command.{Reserve, Restock}
     import Order.Command.{AddItem, CheckOut}
     val shop = TestRuntime(Shop, FakePayments())
@@ -53,8 +53,6 @@ class ShopStories extends munit.FunSuite {
     shop.send(Order(order, CheckOut), ann)
     assertEquals(shop.read(Sales(tea)), Sales.Item(reserved = 3, sold = 3))
     assertEquals(shop.read(Sales(mug)), Sales.Item(reserved = 0, sold = 0))
-
-    assertEquals(shop.rebuild(Sales), Left("Sales can't be rebuilt: Order keeps no history, since it isn't event-sourced."))
   }
 
   test("ann can't check out an order without items, even one she emptied, and bob can't check out hers") {

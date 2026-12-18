@@ -30,41 +30,10 @@ class ViewsSpec extends munit.FunSuite {
     assertEquals(runtime.read(LastChange("ann")), "changed")
   }
 
-  test("a view whose aggregates are all event-sourced is rebuilt from their history") {
-    val runtime = TestRuntime(Loyalty)
-    runtime.send(Points("ann", Points.Command.Earn(5)))
-    runtime.send(Points("bob", Points.Command.Earn(1)))
-    runtime.send(Points("ann", Points.Command.Earn(2)))
-    assertEquals(runtime.rebuild(Earnings), Right(()))
-    assertEquals(runtime.read(Earnings("ann")), 7)
-    assertEquals(runtime.read(Earnings("bob")), 1)
-  }
-
-  test("a view can't be rebuilt when one of its aggregates keeps no history") {
+  test("a runtime can't read a view that its model doesn't list") {
     assertEquals(
-      TestRuntime(Loyalty).rebuild(Activity),
-      Left("Activity can't be rebuilt: Referral keeps no history, since it isn't event-sourced.")
-    )
-  }
-
-  test("a runtime can't read or rebuild a view that its model doesn't list") {
-    assertNoDiff(
-      compileErrors("""TestRuntime(Jobs).read(Earnings("ann"))"""),
-      """|error:
-         |Found:    crucible.View.Entry[fixtures.Earnings.type]
-         |Required: crucible.View.Entry[Nothing & crucible.View[?, ?]]
-         |TestRuntime(Jobs).read(Earnings("ann"))
-         |                               ^
-         |""".stripMargin
-    )
-    assertNoDiff(
-      compileErrors("""TestRuntime(Jobs).rebuild(Earnings)"""),
-      """|error:
-         |Found:    fixtures.Earnings.type
-         |Required: Nothing & crucible.View[?, ?]
-         |TestRuntime(Jobs).rebuild(Earnings)
-         |                          ^
-         |""".stripMargin
+      compileErrors("""TestRuntime(Jobs).read(Earnings("ann"))""").linesIterator.take(1).toList,
+      List("error: Earnings isn't listed by the model of this runtime. Add it to the model.")
     )
   }
 
@@ -78,10 +47,9 @@ class ViewsSpec extends munit.FunSuite {
     )
   }
 
-  test("a view that the model's type allows but the runtime doesn't hold is reported when it is read or rebuilt") {
+  test("a view that the model's type allows but the runtime doesn't hold is reported when it is read") {
     def loyalty(full: Boolean) = crucible.Model[Unit](Points, Referral, Card)(if (full) Activity else Earnings)
     val runtime                = TestRuntime(loyalty(full = false))
     assertEquals(intercept[AssertionError](runtime.read(Activity("ann"))).getMessage, "Activity isn't listed by the model.")
-    assertEquals(intercept[AssertionError](runtime.rebuild(Activity)).getMessage, "Activity isn't listed by the model.")
   }
 }

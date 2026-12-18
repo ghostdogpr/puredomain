@@ -1,9 +1,6 @@
 package crucible
 
-import scala.annotation.implicitNotFound
 import scala.language.experimental.safe
-
-import purelogic.{Abort, Reader, Writer}
 
 import crucible.internal.Macros
 
@@ -63,14 +60,14 @@ import crucible.internal.Macros
   *     Assigned(name)
   * }
   * }}}
-  * A transition that several states share is declared once. It goes in a case such as `Waiting | Packed(_)`, `_: Active`
-  * for a sealed group or `_` for every state that a case names, or in a val declared first and combined with `orElse`.
+  * A transition that several states share is declared once, in a case such as `Waiting | Packed(_)`, `_: Active` for a
+  * sealed group or `_` for every state that a case names. A transition that stays in the current state returns `state`.
   * A transition can call a [[Decider.Rule]], and the graph shows its rejections.
   *
   * A transition can emit events of the `Event` type with `emit`, and send a command to its own instance later with
   * `schedule`, before it returns the next state.
   */
-trait StateMachine[I, C](using reads: Decider.Reads[C]) extends Decider {
+trait StateMachine[I, C](using reads: Decider.Reads[C]) extends StateKeeper {
   final type Id      = I
   final type Context = C
 
@@ -80,12 +77,6 @@ trait StateMachine[I, C](using reads: Decider.Reads[C]) extends Decider {
     * The rejections of the transitions, other than `NotAllowed`. A state machine that rejects nothing declares none.
     */
   type Error
-
-  /**
-    * What deciding a command can do: run a transition, which sets the state, emits events and schedules commands, and
-    * reject the command.
-    */
-  type Decide[+E, +A] = (purelogic.State[State], Abort[E], Reader[Call[Context, Id]], Writer[Event], Writer[Deadline[Command]]) ?-> A
 
   /**
     * The commands: an enum, a sealed trait or a sealed abstract class, whose cases don't extend one another.
@@ -104,9 +95,14 @@ trait StateMachine[I, C](using reads: Decider.Reads[C]) extends Decider {
   final def mermaid: String = machine.graph.mermaid
 
   /**
-    * The rejection of a command that the current state doesn't accept.
+    * The rejection of a command that the current state doesn't accept, as in `Delivery.NotAllowed(Waiting, Receive)`.
     */
-  final case class NotAllowed(state: State, command: Command)
+  final type NotAllowed = crucible.NotAllowed[State, Command]
+
+  /**
+    * Builds and matches a [[crucible.NotAllowed]] of this state machine.
+    */
+  final val NotAllowed: crucible.NotAllowed.type = crucible.NotAllowed
 
   /**
     * The request that sends `command` to the instance whose id is `id`, as in `Delivery(order, Pack(2))`. It is rejected
@@ -125,18 +121,15 @@ trait StateMachine[I, C](using reads: Decider.Reads[C]) extends Decider {
 
   final private[crucible] def request(id: Id, command: Command): Request[this.type, Any, Any] = apply(id, command)
 
-  final private[crucible] def run[E, A](state: State, context: Context, id: Id)(body: Decide[E, A]) =
-    Decider.runStored(state, new Call(context, id))(body)
-
-  /**
-    * Emits `event`, one of this state machine's own events, in a transition.
-    */
-  final protected def emit(event: Event)(using @implicitNotFound(Decider.outsideDecision) events: Writer[Event]): Unit = events.write(event)
-
   /**
     * The state machine that starts in `initial` and whose transitions are `cases`, as described above.
     */
-  inline def states(inline initial: State)(
+  final protected inline def states(inline initial: State)(
     inline cases: Transitions[State, Command, Error, Event, Context, Id]
   ): Machine[State, Command, Error, Event, Context, Id] = ${ Macros.states[State, Command, Error, Event, Context, Id]('initial, 'cases) }
 }
+
+/**
+  * The rejection of a `command` that a state machine's current `state` doesn't accept.
+  */
+final case class NotAllowed[+S, +C](state: S, command: C)

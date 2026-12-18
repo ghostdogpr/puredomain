@@ -7,7 +7,7 @@ import crucible.Graph
   * cases that uses only names: the states and commands each case matches, its guard and its targets. MachineReader
   * builds this description from the user's code; `P` is the position of a case in that code, used in error messages.
   */
-final private[crucible] case class MachineAnalysis[P](name: String, states: List[String], initial: String, cases: List[MachineAnalysis.Outer[P]]) {
+final private[crucible] case class MachineAnalysis[P](states: List[String], initial: String, cases: List[MachineAnalysis.Outer[P]]) {
   import MachineAnalysis.*
 
   /**
@@ -39,7 +39,6 @@ final private[crucible] case class MachineAnalysis[P](name: String, states: List
       ._2
 
   val graph: Graph = Graph(
-    name,
     initial,
     states,
     uses.flatMap { (o, us) =>
@@ -56,10 +55,7 @@ final private[crucible] case class MachineAnalysis[P](name: String, states: List
   val problems: List[Problem[P]] = {
     val (dead, applying) = uses.partition((_, us) => us.forall(_.live.isEmpty))
     val applied          = applying.flatMap(_._2)
-    dead.map((o, us) => Problem(o.at, us.flatMap(_.hidden))) ++
-      inOrder(applied.map(u => u.inner -> u)).collect {
-        case (in, each) if each.forall(_.live.isEmpty) => Problem(in.at, each.flatMap(_.hidden))
-      }
+    dead.map((o, us) => Problem(o.at, us.flatMap(_.hidden))) ++ applied.collect { case u if u.live.isEmpty => Problem(u.inner.at, u.hidden) }
   }
 }
 
@@ -80,7 +76,6 @@ private[crucible] object MachineAnalysis {
 
   final case class Outer[P](at: P, pattern: Matched, guard: Option[String], commands: List[Inner[P]])
 
-  // Several outer cases can share one inner case through a val, so `at` identifies it.
   final case class Inner[P](
     at: P,
     pattern: Matched,

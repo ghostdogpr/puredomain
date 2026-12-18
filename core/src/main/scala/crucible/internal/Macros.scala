@@ -42,10 +42,32 @@ object Macros {
   }
 
   /**
-    * The capability `T` that the cases of a policy are given, or an error at the call that uses it.
+    * The evidence that `D` is one of the members `G` of a model, or an error that names `D`.
+    */
+  def lists[G: Type, D: Type](using Quotes): Expr[Model.Lists[G, D]] = {
+    import quotes.reflect.*
+    Expr.summon[D <:< G] match {
+      case Some(member) => '{ new Model.Lists[G, D]($member) }
+      case None         =>
+        val member = TypeRepr.of[D]
+        val name   = if (member.termSymbol.exists) member.termSymbol.name else member.show(using Printer.TypeReprShortCode)
+        report.errorAndAbort(s"$name isn't listed by the model of this runtime. Add it to the model.")
+    }
+  }
+
+  /**
+    * The capability `T` that the cases of a policy are given, or an error at the call that uses it. A runtime finds an
+    * implementation by its class, which doesn't tell type arguments apart.
     */
   def capability[T: Type](using Quotes): Expr[T] = {
     import quotes.reflect.*
+    TypeRepr.of[T].dealias match {
+      case applied: AppliedType =>
+        report.errorAndAbort(
+          s"The capability ${applied.show(using Printer.TypeReprShortCode)} has type arguments, but a runtime finds a capability by its class alone. Declare its trait without type parameters."
+        )
+      case _                    => ()
+    }
     Expr.summon[T].getOrElse {
       val name = TypeRepr.of[T].typeSymbol.name
       report.errorAndAbort(s"$name can only be used in the cases of a policy that names it in its header, as in Policy[$name].")

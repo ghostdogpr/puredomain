@@ -1,9 +1,11 @@
 package crucible.runtime
 
+import scala.annotation.unused
+
 import kyo.compat.CIO
 import zio.{IO, Tag, ZIO, ZLayer}
 
-import crucible.{Model, Query, Request, Subscriber, View}
+import crucible.{Decider, Model, Query, Request, Subscriber, View}
 import crucible.runtime.internal.Engine
 
 /**
@@ -55,35 +57,45 @@ object Runtime extends SendOnce {
     /**
       * Sends `request` with `context`. It fails with the rejection of the command, or with a [[RuntimeFailure]].
       */
-    def send[E, A](request: Request[G, E, A], context: C): IO[E | RuntimeFailure, A] = reply(runtime.engine.send(request, context, None))
+    def send[D <: Decider, E, A](request: Request[D, E, A], context: C)(using listed: Model.Lists[G, D]): IO[E | RuntimeFailure, A] =
+      reply(runtime.engine.send(listed.member.liftCo[[d] =>> Request[d & Decider, E, A]](request), context, None))
 
     /**
       * Sends `request` as above, once: sending it again to the same instance with the same `id` and the same context has
-      * the same outcome, without applying it again. With another command or another context, it fails with an [[IdReuse]].
+      * the same outcome, without applying it again. With another command, or another context when the aggregate reads one, it
+      * fails with an [[IdReuse]].
       */
-    def send[E, A](request: Request[G, E, A], context: C, id: String): IO[E | RuntimeFailure, A] =
-      reply(runtime.engine.send(request, context, Some(id)))
+    def send[D <: Decider, E, A](request: Request[D, E, A], context: C, id: String)(using listed: Model.Lists[G, D]): IO[E | RuntimeFailure, A] =
+      reply(runtime.engine.send(listed.member.liftCo[[d] =>> Request[d & Decider, E, A]](request), context, Some(id)))
 
     /**
       * Sends `request` as above, in a model whose context is `Unit`.
       */
-    def send[E, A](request: Request[G, E, A])(using none: Model.NoContext[C]): IO[E | RuntimeFailure, A] = runtime.send(request, none.context)
+    def send[D <: Decider, E, A](
+      request: Request[D, E, A]
+    )(using none: Model.NoContext[C], @unused listed: Model.Lists[G, D]): IO[E | RuntimeFailure, A] =
+      runtime.send(request, none.context)
 
     /**
       * Asks `query` with `context`. It reads the stored state, so it sees every command sent before, by any runtime.
       */
-    def query[E, A](query: Query[G, E, A], context: C): IO[E | RuntimeFailure, A] = reply(runtime.engine.query(query, context))
+    def query[D <: Decider, E, A](query: Query[D, E, A], context: C)(using listed: Model.Lists[G, D]): IO[E | RuntimeFailure, A] =
+      reply(runtime.engine.query(listed.member.liftCo[[d] =>> Query[d & Decider, E, A]](query), context))
 
     /**
       * Asks `query` as above, in a model whose context is `Unit`.
       */
-    def query[E, A](query: Query[G, E, A])(using none: Model.NoContext[C]): IO[E | RuntimeFailure, A] = runtime.query(query, none.context)
+    def query[D <: Decider, E, A](
+      query: Query[D, E, A]
+    )(using none: Model.NoContext[C], @unused listed: Model.Lists[G, D]): IO[E | RuntimeFailure, A] =
+      runtime.query(query, none.context)
 
     /**
       * The value of a key of a view, as in `read(Sales(tea))`. The events are folded in the background, so it may not show the
       * last commands yet.
       */
-    def read(entry: View.Entry[W & View[?, ?]]): IO[RuntimeFailure, entry.view.Value] = refineFailures(runtime.engine.read(entry))
+    def read[V <: View[?, ?]](entry: View.Entry[V])(using @unused listed: Model.Lists[W, V]): IO[RuntimeFailure, entry.view.Value] =
+      refineFailures(runtime.engine.read(entry))
   }
 
   private def reply[E, A](outcome: CIO[Either[E, A]]): IO[E | RuntimeFailure, A] = refineFailures(outcome).flatMap(ZIO.fromEither(_))
@@ -99,6 +111,7 @@ sealed trait SendOnce {
     /**
       * Sends `request` once with the id `id`, in a model whose context is `Unit`.
       */
-    def send[E, A](request: Request[G, E, A], id: String): IO[E | RuntimeFailure, A] = Runtime.send(runtime)(request, (), id)
+    def send[D <: Decider, E, A](request: Request[D, E, A], id: String)(using @unused listed: Model.Lists[G, D]): IO[E | RuntimeFailure, A] =
+      Runtime.send(runtime)(request, (), id)
   }
 }

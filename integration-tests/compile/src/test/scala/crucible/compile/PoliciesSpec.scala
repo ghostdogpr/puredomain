@@ -12,10 +12,10 @@ class PoliciesSpec extends CompileSuite {
       model = model
     ) +
       s"""
-         |trait Payments { def charge(counter: String)(using CallContext): Int }
+         |trait Payments { def charge(counter: String)(using CallKey): Int }
          |object Payments extends Capability[Payments]
          |
-         |trait Mail { def write(text: String)(using CallContext): Unit }
+         |trait Mail { def write(text: String)(using CallKey): Unit }
          |object Mail extends Capability[Mail]
          |
          |object Billing extends Policy[$caps] {
@@ -49,6 +49,18 @@ class PoliciesSpec extends CompileSuite {
     assertErrors(
       writes,
       Error(lineOf(writes, "Mail.write"), "Mail can only be used in the cases of a policy that names it in its header, as in Policy[Mail].")
+    )
+  }
+
+  test("a capability whose trait has type parameters fails where it is called") {
+    val code = policy("if (Lookup.find(counter).isEmpty) ()", caps = "Lookup[String]") +
+      "trait Lookup[A] { def find(key: String)(using CallKey): A }\nobject Lookup extends Capability[Lookup[String]]\n"
+    assertErrors(
+      code,
+      Error(
+        lineOf(code, "Lookup.find"),
+        "The capability Lookup[String] has type arguments, but a runtime finds a capability by its class alone. Declare its trait without type parameters."
+      )
     )
   }
 

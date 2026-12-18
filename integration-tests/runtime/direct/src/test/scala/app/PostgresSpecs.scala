@@ -1,5 +1,7 @@
 package app
 
+import fixtures.{Gift, Wallet}
+
 import crucible.runtime.*
 
 class PostgresStoreSpec       extends StoreSpec with Postgres
@@ -17,6 +19,17 @@ class PostgresSendingSpec     extends SendingSpec with Postgres {
       first.send(Basket("filled", Basket.Command.Fill(many)))
       assertEquals(second.query(Basket.contents("emptied")), Basket.State(Set.empty, None))
       assertEquals(second.query(Basket.contents("filled")).items, many)
+    }
+  }
+
+  test("the store in Postgres keeps the rejection of a state machine that its state doesn't accept in a receipt") {
+    val node            = open()
+    val (first, second) = (Runtime(Wallet, node()), Runtime(Wallet, node()))
+    import Gift.{Command as Do, State}
+    useRuntimes(first, second) {
+      List(first, second).foreach { wallet =>
+        assertEquals(Abort(wallet.send(Gift("a", Do.Spend(1)), id = "1")), Left(Gift.NotAllowed(State.Blank, Do.Spend(1))))
+      }
     }
   }
 }

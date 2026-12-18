@@ -41,22 +41,23 @@ final class InMemoryStore private[runtime] () extends Store {
       case Some(first)        => (data, Result.Exists(first.value))
       case None if isConflict => (data, Result.Conflict)
       case None               =>
-        val written  = (values.put ++ values.insert).map((key, value) => key -> Versioned(data.version(key) + 1, value))
-        val appended = streams.append.map((key, entries) => key -> (data.stream(key) ++ entries))
-        val finished = queues.finish.foldLeft(data)((data, f) => data.updateLine(f.claim.queue, f.claim.id)(_.finish(f.done, data.now)))
-        val added    = queues.add.foldLeft(finished)((data, a) => data.updateLine(a.queue, a.id)(_.add(a.values, data.now + a.after.toMillis.max(0L))))
-        (added.copy(values = data.values ++ written, streams = data.streams ++ appended), Result.Done)
+        val valueUpdates             = (values.put ++ values.insert).map((key, value) => key -> Versioned(data.version(key) + 1, value))
+        val streamUpdates            = streams.append.map((key, entries) => key -> (data.stream(key) ++ entries))
+        def finishClaims(data: Data) = queues.finish.foldLeft(data)((data, f) => data.updateLine(f.claim.queue, f.claim.id)(_.finish(f, data.now)))
+        def addEntries(data: Data)   =
+          queues.add.foldLeft(data)((data, a) => data.updateLine(a.queue, a.id)(_.add(a.values, data.now + a.after.toMillis.max(0L))))
+        (addEntries(finishClaims(data)).copy(values = data.values ++ valueUpdates, streams = data.streams ++ streamUpdates), Result.Done)
     }
   }
 
   def take(queues: List[String], lease: FiniteDuration, limit: Int): CIO[Option[Claim[Any]]] = update { data =>
-    val ready = data.lines.iterator.filter { case ((queue, _), line) => queues.contains(queue) && line.readyAt.exists(_ <= data.now) }
-    ready.minByOption(_._2.readyAt) match {
+    val candidates = data.lines.iterator.filter { case ((queue, _), line) => queues.contains(queue) && line.readyAt.exists(_ <= data.now) }
+    candidates.minByOption(_._2.readyAt) match {
       case Some(((queue, id), line)) =>
-        val token = data.next
-        val taken = line.entries.iterator.takeWhile(_.due <= data.now).take(limit).map(_.value).toVector
-        val held  = data.updateLine(queue, id)(_.copy(token = Some(token), free = data.now + lease.toMillis))
-        (held.copy(next = token + 1), Some(Claim(token, queue, id, taken)))
+        val token   = data.next
+        val entries = line.entries.iterator.takeWhile(_.due <= data.now).take(limit).map(_.value).toVector
+        val hold    = data.updateLine(queue, id)(_.copy(token = Some(token), free = data.now + lease.toMillis))
+        (hold.copy(next = token + 1), Some(Claim(token, queue, id, entries)))
       case None                      => (data, None)
     }
   }
@@ -113,12 +114,15 @@ object InMemoryStore {
   final private case class Line(entries: Vector[Entry], token: Option[Long], free: Long) {
     def readyAt: Option[Long] = entries.headOption.map(_.due.max(free))
 
-    def finish(done: Int, now: Long): Line = Line(entries.drop(done), None, now)
+    def finish(how: Finish[Any], now: Long): Line = how match {
+      case Finish.Remove(_, done)          => Line(entries.drop(done), None, now)
+      case Finish.Replace(_, first, after) => Line(entries.take(1).map(_.copy(value = first)) ++ entries.drop(1), None, now + after.toMillis.max(0L))
+    }
 
     def add(values: Vector[Any], due: Long): Line = {
-      val added           = values.map(Entry(due, _))
+      val additions       = values.map(Entry(due, _))
       val (before, after) = if (entries.lastOption.forall(_.due <= due)) (entries, Vector.empty) else entries.span(_.due <= due)
-      copy(entries = before ++ added ++ after)
+      copy(entries = before ++ additions ++ after)
     }
   }
 }

@@ -11,7 +11,7 @@ import crucible.internal.Macros
   * extends `Capability[T]`:
   * {{{
   * trait Payments {
-  *   def charge(order: OrderId, customer: Customer)(using CallContext): Payment
+  *   def charge(order: OrderId, customer: Customer)(using CallKey): Payment
   * }
   * object Payments extends Capability[Payments]
   * }}}
@@ -19,8 +19,10 @@ import crucible.internal.Macros
   * runtime was given.
   *
   * What an implementation throws reaches the policy, and the runtime retries the handling of the event unless the policy
-  * catches it. Outcomes that the policy handles, such as a declined payment, are values. Since the runtime waits for each
-  * call, an implementation throws when its provider doesn't answer in time.
+  * catches it. Since a handling can run again, an implementation returns the original result for a [[CallKey]] that it
+  * was given before, as its provider does for an idempotency key. Outcomes that the policy handles, such as a declined
+  * payment, are values. Since the runtime waits for each call, an implementation throws when its provider doesn't answer
+  * in time.
   */
 trait Capability[T]
 

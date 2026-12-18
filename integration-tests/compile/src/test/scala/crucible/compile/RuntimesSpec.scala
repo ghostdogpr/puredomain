@@ -47,7 +47,7 @@ class RuntimesSpec extends CompileSuite {
   }
 
   test("what a model doesn't list, and a context of another type, are named where they are used, by the test runtime too") {
-    val code                    = aggregate(members = query("state.value", error = "Nothing"), model = "Customer").replace("(Counter)\n", "(Counter)(Sums)\n") +
+    val code = aggregate(members = query("state.value", error = "Nothing"), model = "Customer").replace("(Counter)\n", "(Counter)(Sums)\n") +
       """object Tally extends Aggregate[String, Unit] {
         |  case class State(value: Int)
         |  enum Command[+E, +A] { case Up extends Command[Nothing, Int] }
@@ -58,24 +58,30 @@ class RuntimesSpec extends CompileSuite {
         |object Ups extends View[String, Int] { def initial = 0; val on = from(Tally) { case _ => () } }
         |val Tallies = Model[Customer](Tally)(Ups)
         |""".stripMargin
-    def errors(runtime: String) = {
-      val used = code + application(s"""import crucible.testkit.*
-                                       |  val ann = Customer("ann")
-                                       |  def up(r: $runtime[Counters.type])(using Abort[Any]) = r.send(Tally("a", Tally.Command.Up), ann)
-                                       |  def send(r: $runtime[Counters.type])(using Abort[Any]) = r.send(Counter("a", Counter.Command.Add(1)), 5)
-                                       |  def ask(r: $runtime[Counters.type])(using Abort[Any]) = r.query(Counter.value("a"), 5)
-                                       |  def ups(r: $runtime[Counters.type]) = r.read(Ups("a"))""".stripMargin)
-      (used, List("def up(", "def send(", "def ask(", "def ups(").map(lineOf(used, _)))
-    }
+    // An aggregate or a view that the model doesn't list is reported once the code has no other errors.
     for (runtime <- List("Runtime", "TestRuntime")) {
-      val (used, lines) = errors(runtime)
-      val messages      = List(
-        "Found:    crucible.Request[snippet.Tally.type, Nothing, Int]\nRequired: crucible.Request[snippet.Counter.type, Any, Any]",
-        "Found:    (5 : Int)\nRequired: snippet.Customer",
-        "Found:    (5 : Int)\nRequired: snippet.Customer",
-        "Found:    crucible.View.Entry[snippet.Ups.type]\nRequired: crucible.View.Entry[snippet.Sums.type & crucible.View[?, ?]]"
+      // Only the test runtime reads the state of an instance.
+      val state    = if (runtime == "TestRuntime") "\n  def look(r: TestRuntime[Counters.type]) = r.state(Tally, \"a\")" else ""
+      val unlisted = code + application(s"""import crucible.testkit.*
+                                           |  def up(r: $runtime[Counters.type])(using Abort[Any]) = r.send(Tally("a", Tally.Command.Up), Customer("ann"))
+                                           |  def ups(r: $runtime[Counters.type]) = r.read(Ups("a"))$state""".stripMargin)
+      val tally    = "Tally isn't listed by the model of this runtime. Add it to the model."
+      assertApplicationErrors(
+        unlisted,
+        List(
+          Error(lineOf(unlisted, "def up("), tally),
+          Error(lineOf(unlisted, "def ups("), "Ups isn't listed by the model of this runtime. Add it to the model.")
+        ) ++
+          Option.when(state.nonEmpty)(Error(lineOf(unlisted, "def look("), tally))*
       )
-      assertApplicationErrors(used, lines.zip(messages).map(Error(_, _))*)
+      val mistyped = code + application(s"""import crucible.testkit.*
+                                           |  def send(r: $runtime[Counters.type])(using Abort[Any]) = r.send(Counter("a", Counter.Command.Add(1)), 5)
+                                           |  def ask(r: $runtime[Counters.type])(using Abort[Any]) = r.query(Counter.value("a"), 5)""".stripMargin)
+      assertApplicationErrors(
+        mistyped,
+        Error(lineOf(mistyped, "def send("), "Found:    (5 : Int)\nRequired: snippet.Customer"),
+        Error(lineOf(mistyped, "def ask("), "Found:    (5 : Int)\nRequired: snippet.Customer")
+      )
     }
   }
 
@@ -168,11 +174,11 @@ class RuntimesSpec extends CompileSuite {
 
   test("a runtime of a model with policies is given the capabilities that they call") {
     val code = aggregate().replace("Model[Unit](Counter)", "Model[Unit](Counter)(Billing)") +
-      """trait Payments { def charge(counter: String)(using CallContext): Int }
+      """trait Payments { def charge(counter: String)(using CallKey): Int }
         |object Payments extends Capability[Payments]
         |object Billing extends Policy[Payments] { val on = from(Counter) { case _ => () } }
         |""".stripMargin +
-      application("""final class Card extends Payments { def charge(counter: String)(using call: CallContext): Int = 1 }
+      application("""final class Card extends Payments { def charge(counter: String)(using call: CallKey): Int = 1 }
                     |  def memory = Runtime(Counters, Store.inMemory(), new Card)
                     |  def texts(store: TextStore) = Runtime(Counters, store, new Card)""".stripMargin)
     assertApplicationErrors(code)

@@ -3,13 +3,13 @@ package fixtures
 import crucible.*
 
 trait Transfers {
-  def transfer(to: String, amount: Int)(using CallContext): String
+  def transfer(to: String, amount: Int)(using CallKey): String
 }
 
 object Transfers extends Capability[Transfers]
 
 trait Notices {
-  def tell(to: String, text: String)(using CallContext): Unit
+  def tell(to: String, text: String)(using CallKey): Unit
 }
 
 object Notices extends Capability[Notices]

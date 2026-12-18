@@ -37,10 +37,13 @@ class StateMachinesSpec extends CompileSuite {
     )
   }
 
-  test("a transition to the state that the outer case binds stays in that state, so it doesn't make the other states reachable") {
-    val code = machine(transitions = """case Idle                   => { case Stop => Done }
-                                       |    case s @ (Idle | Playing(_)) => { case Pause => s }""".stripMargin)
-    assertErrors(code, graphError(code, "case Playing(at: Int)" -> "Playing can't be reached from the initial state."))
+  test("a transition to the state that the outer case binds, or to state, stays in that state, so it doesn't make the other states reachable") {
+    val bound = machine(transitions = """case Idle                   => { case Stop => Done }
+                                        |    case s @ (Idle | Playing(_)) => { case Pause => s }""".stripMargin)
+    assertErrors(bound, graphError(bound, "case Playing(at: Int)" -> "Playing can't be reached from the initial state."))
+    val state = machine(transitions = """case Idle               => { case Stop => Done }
+                                        |    case Idle | Playing(_) => { case Pause => state }""".stripMargin)
+    assertErrors(state, graphError(state, "case Playing(at: Int)" -> "Playing can't be reached from the initial state."))
   }
 
   test("a state that no case names is final, so a wildcard skips it, and a case that only matches final states never applies") {
@@ -104,27 +107,13 @@ class StateMachinesSpec extends CompileSuite {
   }
 
   test("a command case that earlier cases already accept in every state that uses it never applies, which is reported at that case") {
-    val later   = machine(transitions = """case Idle        => { case Start => Playing(0) }
+    val later = machine(transitions = """case Idle        => { case Start => Playing(0) }
                                           |    case Playing(at)  => { case Stop => Done }
                                           |    case Playing(_)   => {
                                           |      case Stop  => Idle
                                           |      case Pause => Playing(1)
                                           |    }""".stripMargin)
     assertErrors(later, neverApplies(later, "case Stop  => Idle", "Stop in Playing is", "case Playing(at)"))
-    val sharing = machine(transitions = """val stop: PartialFunction[Command, State] = { case Stop => Done }
-                                          |
-                                          |    {
-                                          |      case Idle        => { case Start => Playing(0) }
-                                          |      case Playing(at) => stop orElse { case Stop => Idle; case Pause => Playing(at) }
-                                          |    }""".stripMargin)
-    assertErrors(sharing, neverApplies(sharing, "case Stop => Idle", "Stop in Playing is", "val stop"))
-    assertCompiles(machine(transitions = """val halt: PartialFunction[Command, State] = { case Stop => Idle }
-                                           |    val stop: PartialFunction[Command, State] = { case Stop => if (id.isEmpty) fail(Jammed) else Done }
-                                           |
-                                           |    {
-                                           |      case Idle        => stop orElse { case Start => Playing(0) }
-                                           |      case Playing(at) => halt orElse stop orElse { case Pause => Playing(at) }
-                                           |    }""".stripMargin))
   }
 
   test("an extractor of the user's on one state names that state, and matches none of its values for sure") {
@@ -160,7 +149,7 @@ class StateMachinesSpec extends CompileSuite {
     assertErrors(extractor, Error(lineOf(extractor, "case Go()"), message))
   }
 
-  test("a guard that may reject the command, or a value declared before the cases that doesn't share transitions, is reported there") {
+  test("a guard or a pattern that may reject the command is reported there") {
     val pattern = guardError.replace("A guard", "A pattern")
     val code    = machine(
       transitions = "case Idle if isJammed() => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done }",
@@ -195,56 +184,6 @@ class StateMachinesSpec extends CompileSuite {
       members = "private object Jams { def unapply(at: Int)(using abort: purelogic.Abort[Error]): Boolean = abort.fail(Jammed) }"
     )
     assertErrors(field, Error(lineOf(field, "case Playing(Jams())"), pattern))
-    val implied = machine(
-      transitions = """given stop: PartialFunction[Command, State] = { case Stop => Done }
-                      |
-                      |    {
-                      |      case Idle            => { case Start => Playing(0) }
-                      |      case Playing(Stops()) => stop
-                      |    }""".stripMargin,
-      members = "private object Stops { def unapply(at: Int)(using stop: PartialFunction[Command, State]): Boolean = stop.isDefinedAt(Stop) }"
-    )
-    assertErrors(implied, Error(lineOf(implied, "case Playing(Stops())"), pattern))
-    val running = machine(transitions = """val stop: PartialFunction[Command, State] = { case Stop => Done }
-                                          |
-                                          |    {
-                                          |      case Idle if stop.isDefinedAt(Stop) => { case Start => Playing(0) }
-                                          |      case Playing(at)                    => stop
-                                          |    }""".stripMargin)
-    assertErrors(running, Error(lineOf(running, "case Idle if"), guardError))
-    val called  = machine(transitions = """val stop: PartialFunction[Command, State] = { case Stop => if (id.isEmpty) fail(Jammed) else Done }
-                                         |
-                                         |    {
-                                         |      case Idle        => { case Start => if (stop.isDefinedAt(Stop)) Playing(0) else Done }
-                                         |      case Playing(at) => stop
-                                         |    }""".stripMargin)
-    assertErrors(
-      called,
-      Error(lineOf(called, "stop.isDefinedAt"), "A val that shares transitions can only be the commands of a state, alone or combined with orElse.")
-    )
-    val sharing =
-      "A value declared before the cases can only share transitions, such as val cancel: PartialFunction[Command, State] = { case Cancel(reason) => Cancelled(reason) }. Compute other values in the transitions."
-    val value   = machine(transitions = """val start = List(0).map(at => if (id.isEmpty) fail(Jammed) else at).sum
-                                        |
-                                        |    {
-                                        |      case Idle        => { case Start => Playing(start) }
-                                        |      case Playing(at) => { case Stop => Done }
-                                        |    }""".stripMargin)
-    assertErrors(value, Error(lineOf(value, "val start"), sharing))
-    val itself  = machine(transitions = """lazy val stop: PartialFunction[Command, State] = stop
-                                         |
-                                         |    {
-                                         |      case Idle        => { case Start => Playing(0) }
-                                         |      case Playing(at) => stop
-                                         |    }""".stripMargin)
-    assertErrors(
-      itself,
-      Error(lineOf(itself, "lazy val stop"), sharing),
-      Error(
-        lineOf(itself, "case Playing(at) => stop"),
-        "The commands of a state are cases, possibly combined with orElse with a val declared first in the block given to states: { case Pay(amount) => ... }"
-      )
-    )
     assertCompiles(
       machine(
         transitions = "case Idle if isReady().orFail => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done }",
@@ -282,6 +221,22 @@ class StateMachinesSpec extends CompileSuite {
     )
   }
 
+  test("transitions that aren't a case for each state, such as a value declared before the cases, are reported there") {
+    val code = machine(transitions = """val stop: PartialFunction[Command, State] = { case Stop => Done }
+                                       |
+                                       |    {
+                                       |      case Idle        => { case Start => Playing(0) }
+                                       |      case Playing(at) => stop
+                                       |    }""".stripMargin)
+    assertErrors(
+      code,
+      Error(
+        lineOf(code, "states(Idle)"),
+        "Write the transitions as a case for each state, whose body is a case for each command: { case Draft(items) => { case Place => Placed(items) } }"
+      )
+    )
+  }
+
   test("the commands of a state written as a match on another value are reported at that match") {
     val code =
       machine(transitions = "case Idle => id match { case _ => { case Start => Playing(0) } }\n    case Playing(at) => { case Stop => Done }")
@@ -300,15 +255,15 @@ class StateMachinesSpec extends CompileSuite {
     val message =
       "The commands of a state can't come from an inline method called with arguments. Share them with an outer case that names the states, such as case Draft(_) | Placed(_, _), or call a helper from a case in each state."
     val path    = machine(
-      transitions = "case Idle => { case Start => Playing(0) }\n    case Playing(at) => stops(at) orElse { case Pause => Idle }",
+      transitions = "case Idle => { case Start => Playing(0) }\n    case Playing(at) => stops(at)",
       members = members
     )
-    assertErrors(path, Error(lineOf(path, "stops(at) orElse"), message))
+    assertErrors(path, Error(lineOf(path, "stops(at)"), message))
     val bound   = machine(transitions = "case Idle => { case Start => Playing(0) }\n    case Playing(at) => stops(at + 1)", members = members)
     assertErrors(bound, Error(lineOf(bound, "stops(at + 1)"), message))
     assertCompiles(
       machine(
-        transitions = "case Idle => { case Start => Playing(0) }\n    case Playing(at) => stop orElse { case Pause => Idle }",
+        transitions = "case Idle => { case Start => Playing(0) }\n    case Playing(at) => stop",
         members = members
       )
     )
@@ -321,10 +276,8 @@ class StateMachinesSpec extends CompileSuite {
       members = "private def start(): State = Playing(0)\n  private inline def restart(): State = start()"
     )
     val message =
-      "Can't tell which state this is from its type, State: build a case of State here or ascribe it a case or a union of cases. To stay in the state, bind it in the outer case, as in case s @ Placed(_), and return s."
+      "Can't tell which state this is from its type, State: build a case of State here or ascribe it a case or a union of cases. To stay in the state, return state."
     assertErrors(code, Error(lineOf(code, "restart() }"), message))
-    val stay    = machine(transitions = "case Idle => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done; case Pause => state }")
-    assertErrors(stay, Error(lineOf(stay, "case Pause => state"), message))
     val lost    = machine(
       transitions = "case Idle => { case Start => restart() }\n    case Playing(at) => { case Stop => finish }",
       moreStates = "case Lost",
@@ -340,20 +293,14 @@ class StateMachinesSpec extends CompileSuite {
     )
   }
 
-  test("a state can't keep emit, schedule, fail or a read of the state or the id for later, in a transition or a shared one") {
-    def holdingMachine(transition: String, shared: Boolean = false): String            = {
-      val idle =
-        if (shared) s"val hold: PartialFunction[Command, State] = { $transition }\n\n    {\n    case Idle => hold"
-        else s"case Idle => { $transition }"
-      machine(
-        transitions =
-          s"$idle\n    case Held(_) => { case Stop => Playing(0) }\n    case Playing(_) => { case Stop => Done }${if (shared) "\n    }" else ""}",
-        moreStates = "case Held(run: () => Unit)",
-        members = "enum Event { case Started }"
-      )
-    }
-    def assertRefused(call: String, capability: String, shared: Boolean = false): Unit = {
-      val code = holdingMachine(s"case Start => Held(() => $call)", shared)
+  test("a state can't keep emit, schedule, fail or a read of the state or the id for later in a transition") {
+    def holdingMachine(transition: String): String            = machine(
+      transitions = s"case Idle => { $transition }\n    case Held(_) => { case Stop => Playing(0) }\n    case Playing(_) => { case Stop => Done }",
+      moreStates = "case Held(run: () => Unit)",
+      members = "enum Event { case Started }"
+    )
+    def assertRefused(call: String, capability: String): Unit = {
+      val code = holdingMachine(s"case Start => Held(() => $call)")
       assertErrors(
         code,
         Error(
@@ -367,18 +314,9 @@ class StateMachinesSpec extends CompileSuite {
     assertRefused("fail(Jammed)", "abort")
     assertRefused("{ val now = state }", "reader")
     assertRefused("{ val now = id }", "call")
-    assertRefused("emit(Event.Started)", "events", shared = true)
-    val used                                                                           = "case Start => emit(Event.Started); schedule(1.minute)(Stop); ensure(id.isEmpty, Jammed); Held(() => ())"
+    val used                                                  = "case Start => emit(Event.Started); schedule(1.minute)(Stop); ensure(id.isEmpty, Jammed); Held(() => ())"
     assertCompiles(holdingMachine(used))
-    assertCompiles(holdingMachine(used, shared = true))
-    assertCompiles(holdingMachine(used).replace(s"{ $used }", s"({ $used }: PartialFunction[Command, State]) orElse { case Stop => Done }"))
-    val chained                                                                        = holdingMachine(used, shared = true)
-      .replace(
-        "\n\n    {",
-        "\n    val again: hold.type = hold\n    val both: PartialFunction[Command, State] = again orElse { case Stop => emit(Event.Started); Done }\n\n    {"
-      )
-      .replace("case Idle => hold", "case Idle => both")
-    assertCompiles(chained)
+    assertCompiles(holdingMachine(used).replace(s"{ $used }", s"({ $used }: PartialFunction[Command, State])"))
   }
 
   test("a partial function and a type test that a transition uses itself are compiled as written") {

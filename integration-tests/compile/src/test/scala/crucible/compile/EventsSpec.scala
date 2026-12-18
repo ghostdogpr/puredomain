@@ -104,7 +104,7 @@ class EventsSpec extends CompileSuite {
       other,
       Error(
         lineOf(other, "Delivery.emit"),
-        "method emit in trait StateMachine cannot be accessed as a member of snippet.Delivery.type from object Counter.\n  protected method emit can only be accessed from trait StateMachine in package crucible or one of its subclasses."
+        "method emit in trait StateKeeper cannot be accessed as a member of snippet.Delivery.type from object Counter.\n  protected method emit can only be accessed from object Counter in package snippet."
       )
     )
     val foreignInMachine = counterAndDelivery(pack = "emit(Counter.Event.Added(1))")
@@ -117,7 +117,7 @@ class EventsSpec extends CompileSuite {
       otherInMachine,
       Error(
         lineOf(otherInMachine, "Counter.emit"),
-        "method emit in trait Aggregate cannot be accessed as a member of snippet.Counter.type from object Delivery.\n  protected method emit can only be accessed from trait Aggregate in package crucible or one of its subclasses."
+        "method emit in trait StateKeeper cannot be accessed as a member of snippet.Counter.type from object Delivery.\n  protected method emit can only be accessed from object Delivery in package snippet."
       )
     )
   }

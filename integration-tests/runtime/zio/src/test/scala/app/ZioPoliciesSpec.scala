@@ -9,7 +9,7 @@ import fixtures.*
 import fixtures.Refund.Command.Ask
 import zio.{durationInt, Chunk, FiberRef, Promise, Ref, Schedule, Task, ZIO}
 
-import crucible.CallContext
+import crucible.CallKey
 import crucible.runtime.*
 
 /**
@@ -24,12 +24,12 @@ abstract class ZioPoliciesSpec extends munit.ZSuite with Stores {
     * Records each call with its key in `calls`, then runs `before`.
     */
   final private class ZioTransfers(calls: Ref[Chunk[Transfer]], before: Task[Unit]) extends Transfers {
-    def transfer(to: String, amount: Int)(using call: CallContext): String =
+    def transfer(to: String, amount: Int)(using call: CallKey): String =
       (calls.update(_ :+ (to, amount, call.key)) *> before.as(s"t-$to-$amount")).await
   }
 
   final private class ZioNotices(told: Ref[Chunk[Notice]], before: Task[Unit]) extends Notices {
-    def tell(to: String, text: String)(using call: CallContext): Unit = (told.update(_ :+ (to, text, call.key)) *> before).await
+    def tell(to: String, text: String)(using call: CallKey): Unit = (told.update(_ :+ (to, text, call.key)) *> before).await
   }
 
   private def refundingLayer(store: WatchedStore[Kept], transfers: ZioTransfers, notices: ZioNotices) =
@@ -106,7 +106,7 @@ abstract class ZioPoliciesSpec extends munit.ZSuite with Stores {
                    made    <- calls.get
                  } yield {
                    assertEquals(
-                     letters.map(l => (l.policy, l.id, l.error, l.attempts)),
+                     letters.map(l => (l.policy, l.instance, l.error, l.attempts)),
                      List(("Refunds", "ann", "java.io.IOException: the bank is down", 3))
                    )
                    assertEquals(made.size, 3)

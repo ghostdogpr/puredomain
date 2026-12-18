@@ -56,7 +56,7 @@ class StateMachinesSpec extends munit.FunSuite {
     assertEquals(runtime.state(Order, order), Refunded(5))
   }
 
-  test("a transition shared with orElse applies in each state that combines it, and reads the context and the id") {
+  test("a transition that several states share applies in each of them, and reads the context and the id") {
     import Ticket.Command.*, Ticket.State.*
     val runtime = TestRuntime(Helpdesk)
     runtime.send(Ticket(1, Assign("ann")), Agent("bob"))
@@ -95,6 +95,16 @@ class StateMachinesSpec extends munit.FunSuite {
     assertEquals(runtime.state(Job, "b"), Paused(10))
   }
 
+  test("a transition that returns the current state stays in it") {
+    import Job.Command.*, Job.State.*
+    val runtime = TestRuntime(Jobs)
+    assertEquals(runtime.send(Job("a", Pause)), Right(()))
+    assertEquals(runtime.state(Job, "a"), Queued)
+    List(Start, Advance(10), Pause, Pause).foreach(command => runtime.send(Job("b", command)))
+    assertEquals(runtime.state(Job, "b"), Paused(10))
+    assert(Job.mermaid.linesIterator.contains("  Paused --> Paused : Pause"))
+  }
+
   test("the final states of a graph are those that no case names") {
     assertEquals(Job.machine.graph.finalStates.toSet, Set("Finished", "Failed", "Cancelled"))
   }
@@ -109,7 +119,7 @@ class StateMachinesSpec extends munit.FunSuite {
 
   test("the graph is drawn in Mermaid with its transitions, guards and rejections, and a transition that only rejects as a note") {
     assertEquals(
-      Order.machine.graph.mermaid,
+      Order.mermaid,
       """stateDiagram-v2
         |  direction LR
         |  [*] --> Draft
@@ -128,13 +138,13 @@ class StateMachinesSpec extends munit.FunSuite {
         |  Refunded --> [*]""".stripMargin
     )
     assertEquals(
-      Ticket.machine.graph.mermaid,
+      Ticket.mermaid,
       """stateDiagram-v2
         |  direction LR
         |  [*] --> Open
         |  Open --> Closed : Close / ✗ NotAssignee
-        |  Open --> Assigned : Assign [agent.nonEmpty]
         |  Assigned --> Closed : Close / ✗ NotAssignee
+        |  Open --> Assigned : Assign [agent.nonEmpty]
         |  Assigned --> Assigned : Assign / ✗ AlreadyAssigned
         |  Closed --> [*]""".stripMargin
     )
@@ -142,13 +152,13 @@ class StateMachinesSpec extends munit.FunSuite {
 
   test("several transitions of a command from a state are told apart by their conditions, and the last one is otherwise") {
     assertEquals(
-      Job.machine.graph.mermaid.linesIterator.filter(_.contains(": Pause")).toList,
+      Job.mermaid.linesIterator.filter(_.startsWith("  Running --> ")).filter(_.contains(": Pause")).toList,
       List("  Running --> Queued : Pause [Running(0)]", "  Running --> Paused : Pause [otherwise]")
     )
   }
 
   test("the text of a label is escaped for Mermaid") {
-    val graph = crucible.Graph("Lamp", "Off", List("Off", "On"), List(crucible.Graph.Transition("Off", "Switch", List("On"), Nil, List("a; b: #1"))))
+    val graph = crucible.Graph("Off", List("Off", "On"), List(crucible.Graph.Transition("Off", "Switch", List("On"), Nil, List("a; b: #1"))))
     assert(graph.mermaid.linesIterator.contains("  Off --> On : Switch [a#59; b#58; #35;1]"))
   }
 

@@ -31,7 +31,7 @@ import purelogic.{Abort, EventSourcing, Reader, StateReader, Writer}
   * }
   * }}}
   * After `emit`, `state` reads the state that the event leaves. A rejected command emits nothing. A runtime keeps the
-  * events of each instance, so a view that folds them can be rebuilt.
+  * events of each instance, and replays them to find its state.
   */
 trait EventSourced[I, C] extends Commands[I, C] {
 

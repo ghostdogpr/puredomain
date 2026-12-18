@@ -43,11 +43,22 @@ import purelogic.{Abort, Reader, Writer}
   * accepted. It can also send a command to its own instance later with `schedule`. A rejected command emits and schedules
   * nothing.
   */
-trait Aggregate[I, C] extends Commands[I, C] {
+trait Aggregate[I, C] extends Commands[I, C] with StateKeeper {
 
   /**
-    * What deciding a command can do: read and set the state, emit events, schedule commands, reject the
-    * command with an `E`, and read the context and the id.
+    * The operations that write the state, from PureLogic, so that user code needs no import of its own.
+    */
+  export purelogic.State.{set, update}
+}
+
+/**
+  * What an [[Aggregate]] and a [[StateMachine]] share: they keep their state, which a command sets.
+  */
+private[crucible] trait StateKeeper extends Decider {
+
+  /**
+    * What deciding a command can do: read and set the state, emit events, schedule commands, reject the command with an
+    * `E`, and read the context and the id.
     */
   type Decide[+E, +A] = (purelogic.State[State], Abort[E], Reader[Call[Context, Id]], Writer[Event], Writer[Deadline[AnyCommand]]) ?-> A
 
@@ -55,14 +66,9 @@ trait Aggregate[I, C] extends Commands[I, C] {
     Decider.runStored(state, new Call(context, id))(body)
 
   /**
-    * Emits `event`, one of this aggregate's own events.
+    * Emits `event`, one of its own events, in a command or a transition.
     */
   final protected def emit(event: Event)(using @implicitNotFound(Decider.outsideDecision) events: Writer[Event]): Unit = events.write(event)
-
-  /**
-    * The operations that write the state, from PureLogic, so that user code needs no import of its own.
-    */
-  export purelogic.State.{set, update}
 }
 
 /**

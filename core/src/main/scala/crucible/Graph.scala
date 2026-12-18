@@ -4,10 +4,10 @@ import scala.language.experimental.safe
 
 /**
   * The shape of a state machine, read from its declaration: its states, the initial one, and its transitions. A state
-  * that no transition leaves is final. A state machine's graph is `machine.graph`, and `machine.graph.mermaid` draws
-  * it.
+  * that no transition leaves is final. A state machine's graph is `machine.graph`, and its diagram is the state
+  * machine's `mermaid`, as in `Delivery.mermaid`.
   */
-final case class Graph(name: String, initial: String, states: List[String], transitions: List[Graph.Transition]) {
+final case class Graph(initial: String, states: List[String], transitions: List[Graph.Transition]) {
 
   /**
     * The states that no transition leaves.

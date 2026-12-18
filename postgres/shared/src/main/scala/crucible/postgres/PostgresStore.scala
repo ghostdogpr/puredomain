@@ -81,10 +81,16 @@ final class PostgresStore private (transactor: Transactor) extends Store {
     }
     queues.finish.foreach { f =>
       val (queue, id) = (f.claim.queue, f.claim.id)
-      sql"""DELETE FROM crucible_queue_entries WHERE queue = $queue AND id = $id AND seq IN (
-              SELECT seq FROM crucible_queue_entries WHERE queue = $queue AND id = $id ORDER BY due, seq LIMIT ${f.done}
-            )""".update.run(): Unit
-      sql"UPDATE crucible_lines SET token = NULL, free = clock WHERE queue = $queue AND id = $id".update.run(): Unit
+      val ordered     = sql"SELECT seq FROM crucible_queue_entries WHERE queue = $queue AND id = $id ORDER BY due, seq"
+      val after       = f match {
+        case Finish.Remove(_, done)          =>
+          sql"DELETE FROM crucible_queue_entries WHERE queue = $queue AND id = $id AND seq IN ($ordered LIMIT $done)".update.run(): Unit
+          0L
+        case Finish.Replace(_, entry, after) =>
+          sql"UPDATE crucible_queue_entries SET value = $entry WHERE queue = $queue AND id = $id AND seq IN ($ordered LIMIT 1)".update.run(): Unit
+          after.toMillis.max(0L)
+      }
+      sql"UPDATE crucible_lines SET token = NULL, free = clock + $after WHERE queue = $queue AND id = $id".update.run(): Unit
     }
     // The clock of the line is the time of this write, and never goes back.
     queues.add.foreach { a =>

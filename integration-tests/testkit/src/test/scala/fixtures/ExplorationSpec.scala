@@ -55,24 +55,33 @@ class ExplorationSpec extends munit.FunSuite {
     assertEquals(Stock.explore().failure.flatMap(_.linesIterator.toList.lastOption), Some("  1. Restock(-2) → State(-2)"))
   }
 
-  test("exploring reports the states it reached within its bound, and for a state machine the states and transitions it never reached") {
+  test(
+    "exploring reports the states that the samples reached within its bound, and for a state machine the states and transitions it never reached"
+  ) {
     assertEquals(
       Job.explore(),
-      Exploration("Job a: 43 states within 8 commands. Never reached: state Finished, Running --Advance--> Finished.", None)
+      Exploration(
+        "Job a: reached 44 states with the supplied samples within 8 commands. Never reached: state Finished, Running --Advance--> Finished.",
+        None
+      )
     )
     assertEquals(
       Order.explore(upTo = 2).summary,
-      "Order a: 10 states within 2 commands. Never reached: state Paid, state Shipped, state Delivered, state Refunded, Placed --Pay--> Paid, Placed --Cancel--> Cancelled, Paid --Ship--> Shipped, Paid --Refund--> Refunded, Paid --Refund--> Paid, Shipped --Deliver--> Delivered."
+      "Order a: reached 27 states with the supplied samples within 2 commands. Never reached: state Paid, state Shipped, state Delivered, state Refunded, Placed --Pay--> Paid, Placed --Cancel--> Cancelled, Paid --Ship--> Shipped, Paid --Refund--> Refunded, Paid --Refund--> Paid, Shipped --Deliver--> Delivered."
     )
   }
 
-  test("exploring reports when it reached every state within its bound") {
-    assertEquals(Review.explore().summary, "Review 0: all 4 states, within 2 commands.")
+  test("exploring reports when the samples reach no new states within its bound") {
+    assertEquals(Review.explore().summary, "Review 0: reached 5 states with the supplied samples. No new states after 2 commands.")
   }
 
   test("samples that reach further reach what the derived ones never reached") {
     given Sample[Int] = Sample(1, 100)
-    assertEquals(Job.explore().summary, "Job a: 18 states within 8 commands.")
+    assertEquals(Job.explore().summary, "Job a: reached 19 states with the supplied samples within 8 commands.")
+  }
+
+  test("a command that takes a duration is explored with the samples of durations") {
+    assertEquals(Reminder.explore(upTo = 2).summary, "Reminder a: reached 10 states with the supplied samples within 2 commands.")
   }
 
   test("exploring a model explores each of its aggregates and state machines, and check fails with what breaks") {

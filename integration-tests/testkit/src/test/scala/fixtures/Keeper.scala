@@ -3,7 +3,7 @@ package fixtures
 import crucible.*
 
 trait Later {
-  def keep(send: () => Unit)(using CallContext): Unit
+  def keep(send: () => Unit)(using CallKey): Unit
 }
 
 object Later extends Capability[Later]

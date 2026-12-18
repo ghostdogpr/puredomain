@@ -21,17 +21,12 @@ private[crucible] object MachineCodegen {
     handlers: Capabilities[Expr[Any]]
   )(using Quotes): Expr[Option[S]] = {
     import quotes.reflect.*
-    val (capabilities, vals, outers) = transitions(cases.asTerm)
-    val owner                        = Symbol.spliceOwner
-    // A shared transition can use the capabilities, so its val is given a type that says so.
-    val capturing                    = '{ new scala.annotation.retainsCap() }.asTerm
-    val shared                       =
-      vals.map(v => (v, Symbol.newVal(owner, v.name, AnnotatedType(v.tpt.tpe.widen, capturing), Flags.EmptyFlags, Symbol.noSymbol)))
-    val provided                     =
-      (capabilities.toList.zip(handlers.toList.map(_.asTerm)) ++ shared.map((v, moved) => (v.symbol, Ref(moved)))).toMap
+    val (capabilities, outers) = transitions(cases.asTerm)
+    val owner                  = Symbol.spliceOwner
+    val replacements           = capabilities.toList.zip(handlers.toList.map(_.asTerm)).toMap
     class Move extends TreeMap {
       override def transformTerm(tree: Term)(o: Symbol): Term = tree match {
-        case Ident(_) => provided.getOrElse(tree.symbol, tree)
+        case Ident(_) => replacements.getOrElse(tree.symbol, tree)
         case _        => super.transformTerm(tree)(o)
       }
     }
@@ -66,9 +61,7 @@ private[crucible] object MachineCodegen {
       case Nil => first.asTerm
       case fs  => Match(state.asTerm, List(CaseDef(Alternatives(fs.map(pattern)), None, '{ None }.asTerm), CaseDef(Wildcard(), None, first.asTerm)))
     }
-    val declared       =
-      shared.map((v, moved) => ValDef(moved, v.rhs.map(rhs => commands.transformTerm(rhs)(moved).changeOwner(moved))))
-    Block(declared ++ tries, decision).asExprOf[Option[S]]
+    Block(tries, decision).asExprOf[Option[S]]
   }
 
   // The pattern of a case: its singleton, or a test of its type.

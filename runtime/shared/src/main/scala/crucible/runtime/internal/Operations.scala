@@ -26,7 +26,7 @@ private[runtime] object Operations {
     }
 
   def release[V](store: Store { type Stored = V })(claim: Claim[V]): CIO[Unit] =
-    useStore(store)(_.write(Batch(queues = Queues(finish = Some((claim = claim, done = 0)))))).unit
+    useStore(store)(_.write(Batch(queues = Queues(finish = Some(Finish.Remove(claim, 0)))))).unit
 
   /**
     * Encodes or decodes values with `conversion`.

@@ -5,8 +5,8 @@ import crucible.*
 final case class Agent(name: String)
 
 /**
-  * A support ticket that only its assigned agent can close. Close is shared by both states as a val combined with
-  * orElse, and checks the agent with a rule.
+  * A support ticket that only its assigned agent can close. Close is shared by both states through a case that names
+  * them both, and checks the agent with a rule.
   */
 object Ticket extends StateMachine[Int, Agent] {
   enum State {
@@ -30,20 +30,18 @@ object Ticket extends StateMachine[Int, Agent] {
   import State.*
 
   val machine = states(Open) {
-    val close: PartialFunction[Command, State] = {
+    case Open | Assigned(_) => {
       case Close =>
         mustBeAssignee
         Closed(id, context.name)
     }
-
-    {
-      case Open            => close orElse { case Assign(agent) if agent.nonEmpty => Assigned(agent) }
-      case Assigned(agent) =>
-        close orElse {
-          case Assign(other) =>
-            ensureNot(other == agent, AlreadyAssigned(agent))
-            Assigned(other)
-        }
+    case Open               => {
+      case Assign(agent) if agent.nonEmpty => Assigned(agent)
+    }
+    case Assigned(agent)    => {
+      case Assign(other) =>
+        ensureNot(other == agent, AlreadyAssigned(agent))
+        Assigned(other)
     }
   }
 

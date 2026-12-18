@@ -3,7 +3,7 @@ package shop
 import crucible.testkit.*
 
 class ShopRules extends munit.FunSuite {
-  test("whatever the customers send, the shop follows its rules") {
+  test("the shop follows its rules in every state that the sample commands of the sample customers reach") {
     Shop.check()
   }
 }

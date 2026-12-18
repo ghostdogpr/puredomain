@@ -53,7 +53,11 @@ class WatchedStore[V](open: () => Store { type Stored = V }) extends Store {
   def get(keys: Set[Key[V]]): CIO[Map[Key[V], Versioned[V]]] = reach(Call.Get)(shared.get(keys))
   def read(stream: Key[V], after: Long): CIO[Vector[V]]      = reach(Call.Read)(shared.read(stream, after))
   def write(batch: Batch[V]): CIO[Result[V]]                 =
-    reach(batch.queues.finish.filter(_.done > 0).fold(Call.Write)(finished => Call.Finish(finished.done)))(shared.write(batch))
+    reach(batch.queues.finish match {
+      case Some(Finish.Remove(_, done)) if done > 0 => Call.Finish(done)
+      case Some(Finish.Replace(_, _, _))            => Call.Finish(0)
+      case _                                        => Call.Write
+    })(shared.write(batch))
 
   def take(queues: List[String], lease: FiniteDuration, limit: Int): CIO[Option[Claim[V]]] =
     reach(Call.Take)(shared.take(queues, this.lease.getOrElse(lease), limit))
@@ -64,7 +68,8 @@ object WatchedStore {
     case Get, Read, Take, Write
 
     /**
-      * The write of what a runtime did in the background, and not the one that releases what it took.
+      * The write of what a runtime did in the background, and not the one that releases what it took. `done` is the number
+      * of entries that it removes, none when it replaces the first one.
       */
     case Finish(done: Int)
   }

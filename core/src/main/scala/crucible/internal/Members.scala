@@ -1,7 +1,6 @@
 package crucible.internal
 
 import scala.quoted.*
-import scala.reflect.ClassTag
 
 import crucible.{Decider, Model, Policy, Subscriber}
 
@@ -19,25 +18,17 @@ private[crucible] object Members {
   def article(name: String): String = s"${if (name.headOption.exists(c => "AEIOU".contains(c.toUpper))) "an" else "a"} $name"
 
   /**
-    * The capability of `capabilities` that extends the trait of `tag`.
+    * The policies of `model`, each with the first of `capabilities` that implements each capability that it needs, or what
+    * keeps a runtime from running `model` with them, one message each.
     */
-  def find[A](capabilities: Seq[Any], tag: ClassTag[A]): Option[A] = capabilities.collectFirst { case tag(found) => found }
-
-  /**
-    * What keeps a runtime from running `model` with `capabilities`, one message each.
-    */
-  def problems(model: Model[?, ?, ?], capabilities: Seq[Any]): List[String] = {
+  def bind(model: Model[?, ?, ?], capabilities: Seq[Any]): Either[List[String], List[Policy.Bound[?]]] = {
     val policies = model.subscribers.collect { case policy: Policy[?] => policy }
     val unlisted = for {
       subscriber <- model.subscribers
       from       <- subscriber.on.all
       if !model.aggregates.exists(_ eq from.aggregate)
     } yield s"${name(subscriber)} reads events from ${name(from.aggregate)}. Add ${name(from.aggregate)} to this model."
-    val missing  = for {
-      policy <- policies
-      tag    <- policy.needs.tags
-      if find(capabilities, tag).isEmpty
-    } yield s"${name(policy)} needs ${article(name(tag.runtimeClass))}. Give the runtime one."
+    val bound    = policies.map(bindPolicy(_, capabilities))
     val invalid  = policies.flatMap { policy =>
       val retries = policy.retries
       val reasons = List(
@@ -47,8 +38,16 @@ private[crucible] object Members {
       ).flatten
       Option.when(reasons.nonEmpty)(s"${name(policy)}'s retries are invalid: ${reasons.mkString(", ")}.")
     }
-    (unlisted ++ missing ++ invalid).distinct
+    val problems = (unlisted ++ bound.flatMap(_.left.getOrElse(Nil)) ++ invalid).distinct
+    if (problems.nonEmpty) Left(problems) else Right(bound.flatMap(_.toOption))
   }
+
+  private def bindPolicy[Caps](policy: Policy[Caps], capabilities: Seq[Any]): Either[List[String], Policy.Bound[Caps]] =
+    policy.needs
+      .provide(capabilities)
+      .left
+      .map(_.map(missing => s"${name(policy)} needs ${article(name(missing))}. Give the runtime one."))
+      .map(new Policy.Bound(policy, _))
 
   /**
     * The objects in `union`, the type of a model's aggregates or of its views and policies. `unknown` fails with a type

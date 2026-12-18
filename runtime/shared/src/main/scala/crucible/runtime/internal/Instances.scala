@@ -52,7 +52,7 @@ final private[runtime] class Instances[C, V, D <: Model.Member[C]](val aggregate
   def send[E, A](id: aggregate.Id, command: aggregate.AnyCommand, context: C | Unit, as: Option[String])(
     decide: aggregate.Decide[E, A]
   ): CIO[Either[E, A]] =
-    instance(id).flatMap(new Sending[E, A](_, id, command, aggregateContext(context), as, taken = None)(decide).settle)
+    instance(id).flatMap(new Sending[E, A](_, id, command, aggregateContext(context), as.fold(Origin.Send)(Origin.SendWithId(_)))(decide).settle)
 
   /**
     * Sends the first scheduled command of `taken`, unless another runtime did. When its instance changes meanwhile, the
@@ -63,9 +63,8 @@ final private[runtime] class Instances[C, V, D <: Model.Member[C]](val aggregate
       case Some(Record(_, command :: context)) => (formats.id.decode(taken.id), formats.command.decode(command), decodedContext(context))
       case other                               => throw new IllegalArgumentException(s"$other isn't a scheduled command.")
     }).flatMap { (id, command, context) =>
-      new Sending[Any, Any](instance(taken.id), id, command, context, as = None, Some(taken))(
-        aggregate.request(id, command).decide
-      ).attemptOnStored.flatMap(_.fold(release(store)(taken))(_ => CIO.unit))
+      new Sending[Any, Any](instance(taken.id), id, command, context, Origin.Deadline(taken))(aggregate.request(id, command).decide).attemptOnStored
+        .flatMap(_.fold(release(store)(taken))(_ => CIO.unit))
     }
 
   /**
@@ -133,16 +132,24 @@ final private[runtime] class Instances[C, V, D <: Model.Member[C]](val aggregate
       .flatMap(current => CIO.defer(cache.put(instance, current)))
 
   /**
-    * A command sent to `instance`. Its receipt is kept with `as`, the id that the caller gave it. If it was
-    * scheduled, it is the first entry of `taken`.
+    * Where a command comes from: a send without an id, a send with the id `as` that keeps its receipt, or a deadline, the
+    * first entry of `taken`, which its decision finishes.
+    */
+  private enum Origin {
+    case Send
+    case SendWithId(as: String)
+    case Deadline(taken: Claim[V])
+  }
+
+  /**
+    * A command sent to `instance` from `origin`.
     */
   final private class Sending[E, A](
     instance: Key[V],
     id: aggregate.Id,
     command: aggregate.AnyCommand,
     context: aggregate.Context,
-    as: Option[String],
-    taken: Option[Claim[V]]
+    origin: Origin
   )(decide: aggregate.Decide[E, A]) {
 
     def settle: CIO[Either[E, A]] = cache.get(instance).fold(attemptOnStored)(attempt(_, fresh = false)).flatMap(orAgain)
@@ -159,10 +166,11 @@ final private[runtime] class Instances[C, V, D <: Model.Member[C]](val aggregate
         {
           case (outcome, Some((after, batch))) =>
             useStore(store)(_.write(batch)).fold(
-              {
-                case Result.Done          => CIO.defer(cache.put(instance, after)).map(_ => Some(outcome))
-                case Result.Conflict      => CIO.value(None)
-                case Result.Exists(first) => firstOutcome(first).map(Some(_))
+              (_, origin) match {
+                case (Result.Done, _)                              => CIO.defer(cache.put(instance, after)).map(_ => Some(outcome))
+                case (Result.Exists(first), Origin.SendWithId(as)) => firstOutcome(as, first).map(Some(_))
+                // Only a command sent with an id has a receipt that can exist already.
+                case _                                             => CIO.value(None)
               },
               // The write may have been done even so, or done before.
               firstOutcomeOrFail(_).map(Some(_))
@@ -189,7 +197,7 @@ final private[runtime] class Instances[C, V, D <: Model.Member[C]](val aggregate
         val changed = events.nonEmpty || (after.asInstanceOf[AnyRef] ne current.state.asInstanceOf[AnyRef])
         runCodec {
           lazy val from = encodedContext(context)
-          val write     = Option.when(changed || planned.nonEmpty || as.isDefined || taken.isDefined) {
+          val write     = Option.when(changed || planned.nonEmpty || origin != Origin.Send) {
             val encodedEvents     = events.map(formats.event.encode)
             val commands          = planned.map { d =>
               Entries(
@@ -200,7 +208,10 @@ final private[runtime] class Instances[C, V, D <: Model.Member[C]](val aggregate
               )
             }
             val version           = Map(instance -> current.version)
-            val receipts          = as.map(as => (key = receipt(as), value = encodedReceipt(outcome, from)))
+            val receipts          = origin match {
+              case Origin.SendWithId(as) => Some((key = receipt(as), value = encodedReceipt(outcome, from)))
+              case _                     => None
+            }
             // The version is that of the history of an event-sourced instance, and that of the state of any other one.
             val (values, streams) =
               if (aggregate.keepsHistory)
@@ -211,14 +222,17 @@ final private[runtime] class Instances[C, V, D <: Model.Member[C]](val aggregate
                   Streams[V]()
                 )
             val jobs              = policies.filter(_ => events.nonEmpty).map { queue =>
-              Entries(queue, instance.id, encodedEvents.map(Jobs.jobEntry(store, UUID.randomUUID().toString, _)))
+              Entries(queue, instance.id, encodedEvents.map(Jobs.jobEntry(store, UUID.randomUUID().toString, 0, _)))
             }
             val batch             = Batch(
               values,
               streams,
               Queues(
                 add = folds.filter(_ => events.nonEmpty).map(work => Entries(work.queue, instance.id, encodedEvents)).toVector ++ jobs ++ commands,
-                finish = taken.map(claim => (claim = claim, done = 1))
+                finish = origin match {
+                  case Origin.Deadline(taken) => Some(Finish.Remove(taken, 1))
+                  case _                      => None
+                }
               )
             )
             (Snapshot(current.version + batch.values.put.size + batch.streams.append.values.map(_.size).sum, after), batch)
@@ -238,21 +252,24 @@ final private[runtime] class Instances[C, V, D <: Model.Member[C]](val aggregate
       * The first outcome of a command that fails now, if it was sent before with the same id, when the state was another one.
       * Otherwise it fails with `error`, even if the receipt can't be read.
       */
-    private def firstOutcomeOrFail(error: Throwable): CIO[Either[E, A]] = as.map(receipt).fold(CIO.fail(error)) { key =>
-      useStore(store)(_.get(Set(key))).fold(_.get(key).fold(CIO.fail(error))(first => firstOutcome(first.value)), _ => CIO.fail(error))
+    private def firstOutcomeOrFail(error: Throwable): CIO[Either[E, A]] = origin match {
+      case Origin.SendWithId(as) =>
+        val key = receipt(as)
+        useStore(store)(_.get(Set(key))).fold(_.get(key).fold(CIO.fail(error))(first => firstOutcome(as, first.value)), _ => CIO.fail(error))
+      case _                     => CIO.fail(error)
     }
 
     /**
-      * The outcome in the receipt `first`, which has the id of this command, if it is that of the same one.
+      * The outcome in the receipt `first`, which has the id `as` of this command, if it is that of the same one.
       */
-    private def firstOutcome(first: V): CIO[Either[E, A]] =
+    private def firstOutcome(as: String, first: V): CIO[Either[E, A]] =
       runCodec(store.records.decode(first) match {
         case Record(names, sent :: (from :+ outcome)) => (formats.command.decode(sent), decodedContext(from), names.headOption, outcome)
         case other                                    => throw new IllegalArgumentException(s"$other isn't a receipt.")
       }).flatMap { (sent, from, rejection, outcome) =>
         // The outcome has the types of this command's, since it is the outcome of the same one.
         if (sent == command && from == context) runCodec(formats.outcomes(command).decode(rejection, outcome).asInstanceOf[Either[E, A]])
-        else CIO.fail(IdReuse(name, id.toString, as.getOrElse("")))
+        else CIO.fail(IdReuse(name, id.toString, as))
       }
   }
 }

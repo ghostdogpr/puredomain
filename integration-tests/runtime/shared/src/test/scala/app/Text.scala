@@ -3,9 +3,6 @@ package app
 import java.io.{ByteArrayInputStream, ByteArrayOutputStream, ObjectInputStream, ObjectOutputStream, Serializable}
 import java.util.Base64
 
-import scala.runtime.ModuleSerializationProxy
-
-import crucible.Decider
 import crucible.runtime.Store
 
 /**
@@ -14,14 +11,7 @@ import crucible.runtime.Store
 final class Text[A, V](text: Store.Format[String, V]) extends Store.Format[A, V] {
   def encode(value: A): V  = {
     val bytes = new ByteArrayOutputStream
-    val out   = new ObjectOutputStream(bytes) {
-      enableReplaceObject(true)
-      // A NotAllowed refers to its state machine, which is an object.
-      override def replaceObject(value: Any): AnyRef = value match {
-        case aggregate: Decider => new ModuleSerializationProxy(aggregate.getClass)
-        case other              => other.asInstanceOf[AnyRef]
-      }
-    }
+    val out   = new ObjectOutputStream(bytes)
     out.writeObject(value)
     out.close()
     text.encode(Base64.getEncoder.encodeToString(bytes.toByteArray))

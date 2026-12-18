@@ -105,9 +105,6 @@ private[crucible] object MachineReader {
       each
     }
 
-    private val declaring: Option[Symbol] =
-      Iterator.iterate(Symbol.spliceOwner)(_.owner).takeWhile(!_.isNoSymbol).find(_.flags.is(Flags.Module))
-
     private val states: List[Case]   = distinctCases(casesOf(TypeRepr.of[S], Family.States), Family.States)
     private val commands: List[Case] = distinctCases(casesOf(TypeRepr.of[C], Family.Commands), Family.Commands)
     private val errors: List[Case]   = distinctCases(errorsOf(TypeRepr.of[E]), Family.Errors)
@@ -179,7 +176,7 @@ private[crucible] object MachineReader {
       narrowedCases(states, TypeRepr.of[S], tpe) match {
         case Nil   =>
           report.errorAndAbort(
-            s"Can't tell which state this is from its type, ${show(tpe)}: build a case of ${TypeRepr.of[S].dealias.typeSymbol.name} here or ascribe it a case or a union of cases. To stay in the state, bind it in the outer case, as in case s @ Placed(_), and return s.",
+            s"Can't tell which state this is from its type, ${show(tpe)}: build a case of ${TypeRepr.of[S].dealias.typeSymbol.name} here or ascribe it a case or a union of cases. To stay in the state, return state.",
             leaf.at
           )
         case cases => cases
@@ -304,8 +301,11 @@ private[crucible] object MachineReader {
       val call               = Position.ofMacroExpansion
       def place(p: Position) = s"${p.sourceFile.name}:${p.startLine + 1}"
       val graph              = d.graph.problems.map(p => p.message + states.find(_.name == p.state).flatMap(_.symbol.pos).fold("")(at => s" (${place(at)})"))
-      if (graph.nonEmpty)
-        report.error(graph.mkString(s"The graph of ${d.name} has problems:\n  - ", "\n  - ", ""), Position(call.sourceFile, call.start, call.start))
+      if (graph.nonEmpty) {
+        val declaring = Iterator.iterate(Symbol.spliceOwner)(_.owner).takeWhile(!_.isNoSymbol).find(_.flags.is(Flags.Module))
+        val name      = declaring.fold("?")(_.name.stripSuffix("$"))
+        report.error(graph.mkString(s"The graph of $name has problems:\n  - ", "\n  - ", ""), Position(call.sourceFile, call.start, call.start))
+      }
       d.problems.foreach(p => report.error(p.message(place), p.at))
     }
 
@@ -315,77 +315,58 @@ private[crucible] object MachineReader {
       Match(value.asTerm, named :+ CaseDef(Wildcard(), None, '{ "?" }.asTerm)).asExprOf[String]
     }
 
+    // Whether `symbol` is the state that a transition reads, which it returns to stay in it.
+    private def isCurrent(symbol: Symbol): Boolean = symbol.name == "state" && symbol.owner == TypeRepr.of[Decider].typeSymbol
+
     private def reportDecidesOnly(part: String, at: Position): Unit = report.error(
       s"$part can't reject the command, emit an event, schedule a command or run a transition, since it only decides whether the case applies: do it in the transition.",
       at
     )
 
-    private def casesOf(shared: Map[Symbol, List[CaseDef]])(t: Term): Either[Term, List[CaseDef]] = {
-      def both(a: Term, b: Term) = casesOf(shared)(a).flatMap(first => casesOf(shared)(b).map(first ++ _))
-      peel(t) match {
-        case Apply(Select(a, "orElse"), List(b))               => both(a, b)
-        case Apply(TypeApply(Select(a, "orElse"), _), List(b)) => both(a, b)
-        case ref: Ident                                        => shared.get(ref.symbol).toRight(ref)
-        case f @ Block(List(DefDef(_, List(TermParamClause(List(k))), _, Some(rhs))), Closure(_, _))
-            if f.tpe <:< TypeRepr.of[PartialFunction[?, ?]] =>
-          peel(rhs) match {
-            case Match(x, cs) if peel(x).symbol == k.symbol => Right(cs)
-            case other                                      => Left(other)
-          }
-        case other                                             => Left(other)
-      }
+    private def notCases(t: Term): Nothing = report.errorAndAbort(
+      t match {
+        case _: Inlined =>
+          "The commands of a state can't come from an inline method called with arguments. Share them with an outer case that names the states, such as case Draft(_) | Placed(_, _), or call a helper from a case in each state."
+        case _: Match   =>
+          "Write the commands of a state as a case block, such as { case Pay(amount) => ... }. A match on another value can't choose them, but a transition can match on it."
+        case _          =>
+          "Write the commands of a state as a case block, such as { case Pay(amount) => ... }. A state shares the transitions of others through an outer case that names them all, such as case Draft(_) | Placed(_, _)."
+      },
+      t.pos
+    )
+
+    private def casesOf(t: Term): List[CaseDef] = peel(t) match {
+      case f @ Block(List(DefDef(_, List(TermParamClause(List(k))), _, Some(rhs))), Closure(_, _)) if f.tpe <:< TypeRepr.of[PartialFunction[?, ?]] =>
+        peel(rhs) match {
+          case Match(x, cs) if peel(x).symbol == k.symbol => cs
+          case other                                      => notCases(other)
+        }
+      case other                                                                                                                                   => notCases(other)
     }
 
     def states[Ev: Type, Ctx: Type, Id: Type](
       initial: Expr[S],
       cases: Expr[Transitions[S, C, E, Ev, Ctx, Id]]
     ): Expr[Machine[S, C, E, Ev, Ctx, Id]] = {
-      val (capabilities, vals, outers) = transitions(cases.asTerm)
-      // Vals and guards run before a transition is chosen, so vals can only share transitions and guards can't reject.
-      val shared                       = vals.foldLeft(Map.empty[Symbol, List[CaseDef]]) { (shared, v) =>
-        v.rhs.map(casesOf(shared)) match {
-          case Some(Right(cs)) => shared + (v.symbol -> cs)
-          case _               =>
-            report.error(
-              "A value declared before the cases can only share transitions, such as val cancel: PartialFunction[Command, State] = { case Cancel(reason) => Cancelled(reason) }. Compute other values in the transitions.",
-              v.pos
-            )
-            shared
-        }
-      }
-      val effects                      = shared.keySet + capabilities.writer + capabilities.deadlines
-      def notCases(t: Term): Nothing   = report.errorAndAbort(
-        t match {
-          case _: Inlined =>
-            "The commands of a state can't come from an inline method called with arguments. Share them with an outer case that names the states, such as case Draft(_) | Placed(_, _), or call a helper from a case in each state."
-          case _: Match   =>
-            "Write the commands of a state as a case block, such as { case Pay(amount) => ... }. A match on another value can't choose them, but a transition can match on it."
-          case _          =>
-            "The commands of a state are cases, possibly combined with orElse with a val declared first in the block given to states: { case Pay(amount) => ... }"
-        },
-        t.pos
-      )
-      val read                         = outers.map(oc => (oc, casesOf(shared)(oc.rhs).fold(notCases, identity)))
-      val inners                       = read.flatMap(_._2).distinctBy(_.pos)
+      val (capabilities, outers) = transitions(cases.asTerm)
+      // Guards run before a transition is chosen, so they can't reject.
+      val effects                = Set(capabilities.writer, capabilities.deadlines)
+      val read                   = outers.map(oc => (oc, casesOf(oc.rhs)))
+      val inners                 = read.flatMap(_._2)
       (outers ++ inners).flatMap(_.guard).foreach { g =>
         if (rejections(g).nonEmpty || trees(g).exists(t => effects.contains(t.symbol))) reportDecidesOnly("A guard", g.pos)
       }
-      // Patterns also run before a transition is chosen, so they can't use the Abort or a shared transition.
-      val running                      = effects + capabilities.abort
+      // Patterns also run before a transition is chosen, so they can't use the Abort.
+      val running                = effects + capabilities.abort
       (outers ++ inners).flatMap(cd => trees(cd.pattern)).collect { case u: Unapply => u }.foreach { u =>
         if ((u.fun :: u.implicits).flatMap(trees).exists(t => running.contains(t.symbol))) reportDecidesOnly("A pattern", u.pos)
       }
-      // The graph only sees a shared transition where it is the commands of a state.
-      inners.flatMap(ic => trees(ic.rhs)).filter(t => shared.contains(t.symbol)).foreach { t =>
-        report.error("A val that shares transitions can only be the commands of a state, alone or combined with orElse.", t.pos)
-      }
-      val analysis                     = MachineAnalysis(
-        declaring.fold("?")(_.name.stripSuffix("$")),
+      val analysis               = MachineAnalysis(
         states.map(_.name),
         start(initial).name,
         read.map { (oc, ics) =>
           val bound          = Some(oc.pattern).collect { case b: Bind => b.symbol }
-          def stays(t: Term) = bound.contains(peel(t).symbol)
+          def stays(t: Term) = bound.contains(peel(t).symbol) || isCurrent(peel(t).symbol)
           // A wildcard names no state, since unnamed states are final, and every command.
           MachineAnalysis.Outer(
             oc.pos,
@@ -406,7 +387,7 @@ private[crucible] object MachineReader {
         }
       )
       reportProblems(analysis)
-      val finals                       = states.filter(c => analysis.finalStates.contains(c.name)).map(_.tpe.asType)
+      val finals                 = states.filter(c => analysis.finalStates.contains(c.name)).map(_.tpe.asType)
       // The decision is a method, because the capture checker doesn't check the body of a lambda that a macro generates.
       '{
         def decide(
@@ -446,6 +427,6 @@ private[crucible] object MachineReader {
 
   given ToExpr[Graph] with {
     def apply(g: Graph)(using Quotes): Expr[Graph] =
-      '{ Graph(${ Expr(g.name) }, ${ Expr(g.initial) }, ${ Expr(g.states) }, ${ Expr(g.transitions) }) }
+      '{ Graph(${ Expr(g.initial) }, ${ Expr(g.states) }, ${ Expr(g.transitions) }) }
   }
 }

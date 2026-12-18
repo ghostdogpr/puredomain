@@ -9,8 +9,9 @@ import scala.jdk.CollectionConverters.*
 
 import fixtures.*
 import fixtures.Refund.Command.Ask
+import kyo.compat.CIO
 
-import crucible.CallContext
+import crucible.CallKey
 import crucible.runtime.*
 
 abstract class PoliciesSpec extends RuntimeSuite {
@@ -23,7 +24,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
     val calls                                   = new CopyOnWriteArrayList[(to: String, amount: Int, key: String, at: Long)]
     @volatile var before: (String, Int) => Unit = (_, _) => ()
 
-    def transfer(to: String, amount: Int)(using call: CallContext): String = {
+    def transfer(to: String, amount: Int)(using call: CallKey): String = {
       calls.add((to, amount, call.key, System.currentTimeMillis())): Unit
       before(to, amount)
       s"t-$to-$amount"
@@ -36,7 +37,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
     val told                         = new CopyOnWriteArrayList[(to: String, text: String, key: String)]
     @volatile var before: () => Unit = () => ()
 
-    def tell(to: String, text: String)(using call: CallContext): Unit = {
+    def tell(to: String, text: String)(using call: CallKey): Unit = {
       told.add((to, text, call.key)): Unit
       before()
     }
@@ -126,7 +127,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
     // A newer version of the policy, which pays twice as much and so settles the refund with another transfer.
     val after                       = Runtime(Doubled.Refunding, shared.node(), transfers, notices)
     useRuntimes(after) {
-      eventually(after.deadLetters.map(l => (l.policy, l.id, l.attempts)), List(("Refunds", "ann", 1)))
+      eventually(after.deadLetters.map(l => (l.policy, l.instance, l.attempts)), List(("Refunds", "ann", 1)))
       assert(after.deadLetters.forall(_.error.startsWith("crucible.runtime.IdReuse: Refund ann was already sent another command")))
       assertEquals(transfers.payments, List(("ann", 10), ("ann", 20)))
       assertEquals(notices.told.size, 1)
@@ -153,6 +154,24 @@ abstract class PoliciesSpec extends RuntimeSuite {
       eventually(after.deadLetters.map(_.attempts), List(3))
       assertEquals(transfers.calls.size, 6)
       assertEquals(transfers.calls.asScala.map(_.key).distinct.size, 1)
+    }
+  }
+
+  test("a dead letter dropped while another is kept doesn't make the job of the other run again") {
+    val (store, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
+    transfers.before = (_, _) => throw new IOException("the bank is down")
+    val refunding                   = Runtime(Refunding, store, transfers, notices)
+    useRuntimes(refunding) {
+      refunding.send(Refund("cy", Ask(30)))
+      eventually(refunding.deadLetters.map(_.instance), List("cy"))
+      val (letters, dropped) = (refunding.deadLetters, new AtomicBoolean(false))
+      // Ann's retries replace her job, so the next job that is removed is hers, by the write that keeps her dead letter.
+      store.before = { case Call.Finish(1) if dropped.compareAndSet(false, true) => CIO.defer(letters.foreach(refunding.drop(_): Unit)) }
+      refunding.send(Refund("ann", Ask(10)))
+      eventually(refunding.deadLetters.map(l => (l.instance, l.attempts)), List(("ann", 3)))
+      Thread.sleep(500)
+      assertEquals((dropped.get, transfers.calls.asScala.count(_.to == "ann")), (true, 3))
+      assertEquals(refunding.deadLetters.map(_.instance), List("ann"))
     }
   }
 
@@ -195,7 +214,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
         case other     => fail(s"one dead letter was expected: $other")
       }
       assertEquals(
-        (letter.policy, letter.aggregate, letter.id, letter.event, letter.error, letter.attempts),
+        (letter.policy, letter.aggregate, letter.instance, letter.event, letter.error, letter.attempts),
         ("Refunds", "Refund", "ann", "Asked(10)", "java.io.IOException: the bank refused 10", 3)
       )
 
@@ -208,7 +227,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
       assert(!refunding.drop(letter))
 
       refunding.send(Refund("cy", Ask(30)))
-      eventually(refunding.deadLetters.map(_.id), List("cy"))
+      eventually(refunding.deadLetters.map(_.instance), List("cy"))
       val dropped = refunding.deadLetters
       assertEquals(dropped.map(refunding.drop), List(true))
       assertEquals(dropped.map(refunding.drop), List(false))

@@ -31,8 +31,8 @@ import purelogic.Writer
   * `Model[Customer](Inventory, Order)(Sales)`, and a caller reads the value of a key as `Sales(tea)`.
   *
   * A runtime folds the events of each instance in the order the instance emitted them. A view must not rely on the order
-  * of the events of different instances, which can change, as when the view is rebuilt. A view that needs such an order
-  * keeps its own ordering key, such as a time that its events carry.
+  * of the events of different instances, which a runtime doesn't keep. A view that needs such an order keeps its own
+  * ordering key, such as a time that its events carry.
   */
 trait View[K, V] extends Subscriber {
   final type Key    = K

@@ -7,7 +7,7 @@ import scala.util.Using
 
 import shop.*
 
-import crucible.CallContext
+import crucible.CallKey
 import crucible.runtime.*
 
 /**
@@ -24,7 +24,7 @@ final class Bank {
   * The shop's payments, through the bank.
   */
 final class BankPayments(bank: Bank) extends Payments {
-  def charge(order: OrderId, customer: Customer)(using call: CallContext): Payment =
+  def charge(order: OrderId, customer: Customer)(using call: CallKey): Payment =
     Payment.Charged(bank.charge(order.value, customer.name, idempotencyKey = call.key))
 }
 
@@ -56,8 +56,9 @@ object ShopApp {
 
   // Billing and the views run in the background, so the sales count the order a moment after it is checked out.
   @tailrec private def awaitSales(shop: Runtime[Shop.type], tries: Int = 500): Sales.Item = {
-    val sales = shop.read(Sales(tea))
-    if (sales.sold > 0 || tries == 0) sales
+    val sales    = shop.read(Sales(tea))
+    val expected = Sales.Item(reserved = 2, sold = 2)
+    if (sales == expected || tries == 0) sales
     else {
       Thread.sleep(10)
       awaitSales(shop, tries - 1)

@@ -2,22 +2,22 @@ package fixtures
 
 import scala.collection.mutable
 
-import crucible.CallContext
+import crucible.CallKey
 import crucible.testkit.*
 
 class PoliciesSpec extends munit.FunSuite {
 
   final private class FakePayments(answer: Answer) extends Payments {
-    val charged                                            = mutable.ListBuffer.empty[String]
-    def charge(booking: String)(using CallContext): Answer = {
+    val charged                                        = mutable.ListBuffer.empty[String]
+    def charge(booking: String)(using CallKey): Answer = {
       charged += booking
       answer
     }
   }
 
   final private class FakeMail extends Mail {
-    val written                                                  = mutable.ListBuffer.empty[(String, String)]
-    def write(to: String, text: String)(using CallContext): Unit = written += ((to, text))
+    val written                                              = mutable.ListBuffer.empty[(String, String)]
+    def write(to: String, text: String)(using CallKey): Unit = written += ((to, text))
   }
 
   test("a policy reacts to the events of two aggregates, calls its capabilities and sends commands that are decided before send returns") {
@@ -33,12 +33,12 @@ class PoliciesSpec extends munit.FunSuite {
     def keys(): List[String] = {
       val keys      = mutable.ListBuffer.empty[String]
       val transfers = new Transfers {
-        def transfer(to: String, amount: Int)(using call: CallContext): String = {
+        def transfer(to: String, amount: Int)(using call: CallKey): String = {
           keys += call.key
           s"t-$to"
         }
       }
-      val notices   = new Notices { def tell(to: String, text: String)(using call: CallContext): Unit = keys += call.key }
+      val notices   = new Notices { def tell(to: String, text: String)(using call: CallKey): Unit = keys += call.key }
       val runtime   = TestRuntime(Refunding, transfers, notices)
       runtime.send(Refund("ann", Refund.Command.Ask(10)))
       runtime.send(Refund("bob", Refund.Command.Ask(20)))
@@ -109,7 +109,7 @@ class PoliciesSpec extends munit.FunSuite {
 
   test("a policy can't send a command once it has handled the event, or while a command that it sent is decided") {
     var kept    = List.empty[() => Unit]
-    val later   = new Later { def keep(send: () => Unit)(using CallContext): Unit = kept = send :: kept }
+    val later   = new Later { def keep(send: () => Unit)(using CallKey): Unit = kept = send :: kept }
     val runtime = TestRuntime(crucible.Model[Unit](Task)(Keeper), later)
     val message = "Keeper can only send commands while it handles an event."
     runtime.send(Task("a", Task.Command.Add))
@@ -121,7 +121,7 @@ class PoliciesSpec extends munit.FunSuite {
   test("a policy can't send a command once it failed to handle the event") {
     var kept    = List.empty[() => Unit]
     val later   = new Later {
-      def keep(send: () => Unit)(using CallContext): Unit = {
+      def keep(send: () => Unit)(using CallKey): Unit = {
         kept = send :: kept
         throw new IllegalStateException("down")
       }
@@ -134,7 +134,7 @@ class PoliciesSpec extends munit.FunSuite {
 
   test("the events of a command that a capability sends to the runtime are handled after those before them") {
     var call    = () => ()
-    val later   = new Later { def keep(send: () => Unit)(using CallContext): Unit = call() }
+    val later   = new Later { def keep(send: () => Unit)(using CallKey): Unit = call() }
     val mail    = new FakeMail
     val runtime = TestRuntime(crucible.Model[Unit](Task)(Keeper, Journal), later, mail)
     call = () => {

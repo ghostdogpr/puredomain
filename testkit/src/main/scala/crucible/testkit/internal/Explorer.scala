@@ -64,8 +64,8 @@ object Explorer {
       depth += 1
     }
     val reached  =
-      if (frontier.isEmpty) s"all ${plural(seen.size, "state")}, within ${plural(depth - 1, "command")}"
-      else s"${plural(seen.size, "state")} within ${plural(upTo, "command")}"
+      if (frontier.isEmpty) s"reached ${plural(seen.size, "state")} with the supplied samples. No new states after ${plural(depth - 1, "command")}"
+      else s"reached ${plural(seen.size, "state")} with the supplied samples within ${plural(upTo, "command")}"
     val missed   = machine.toList.flatMap { m =>
       val states = seen.map(m.stateName)
       m.graph.states.filterNot(states).map(s => s"state $s") ++

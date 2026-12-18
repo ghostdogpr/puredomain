@@ -3,7 +3,7 @@ package fixtures
 import crucible.*
 
 trait Payments {
-  def charge(booking: String)(using CallContext): Answer
+  def charge(booking: String)(using CallKey): Answer
 }
 
 enum Answer {
@@ -14,7 +14,7 @@ enum Answer {
 object Payments extends Capability[Payments]
 
 trait Mail {
-  def write(to: String, text: String)(using CallContext): Unit
+  def write(to: String, text: String)(using CallKey): Unit
 }
 
 object Mail extends Capability[Mail]

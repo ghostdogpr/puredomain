@@ -10,7 +10,7 @@ import scala.reflect.ClassTag
   * its companion object, a [[Capability]]:
   * {{{
   * trait Payments {
-  *   def charge(order: OrderId, customer: Customer)(using CallContext): Payment
+  *   def charge(order: OrderId, customer: Customer)(using CallKey): Payment
   * }
   * object Payments extends Capability[Payments]
   *
@@ -26,16 +26,18 @@ import scala.reflect.ClassTag
   * }}}
   * A policy that needs several capabilities names them in a tuple, such as `Policy[(Payments, Mailer)]`, and one that
   * only sends commands is a `Policy[Unit]`. Its cases are given no other capability. A capability stays in
-  * policies: it never goes into commands or states. Its trait has no type parameters, since a runtime finds it by its
-  * class.
+  * policies: it never goes into commands or states.
   *
   * `from` and `orElse` match events as they do in a [[View]]. A guard only decides whether a case applies: a command that
   * it sends is sent even when the case doesn't apply. A model lists its policies with its views, as in
   * `Model[Customer](Inventory, Order)(Sales, Billing)`.
   *
-  * A handling of an event that fails or crashes runs again from the start, as `retries` says. Its calls keep their
-  * [[CallContext]] keys and its sends their ids, so each applies once, and a run that sends another command in the same
-  * place fails without retries.
+  * A runtime can run the handling of an event again from the start, after a failure as `retries` says, or after a
+  * restart. Its calls and its sends get keys in the order they run, so each run makes them in the same order. A
+  * capability returns the original result for a [[CallKey]] that it was given before, and a send that a run repeats to
+  * the same instance returns the original outcome without applying the command again. A run that sends another command
+  * to the same instance in the same place makes the event a dead letter. A run that sends to another instance there
+  * changes that instance too, as well as the one that the first run changed.
   */
 trait Policy[Caps](using private[crucible] val needs: Policy.Needs[Policy.Listed[Caps]]) extends Subscriber {
   final type Source = Policy.Source[Caps]
@@ -73,12 +75,12 @@ trait Policy[Caps](using private[crucible] val needs: Policy.Needs[Policy.Listed
 object Policy {
 
   /**
-    * The handling of one event by a policy, as a runtime runs it: where its commands are sent and its capabilities found.
+    * The handling of one event by a policy, as a runtime runs it: where its commands are sent and the keys of its calls
+    * come from.
     */
   trait Job {
     private[crucible] def send[E, A](request: Request[?, E, A], context: request.aggregate.Context): Either[E, A]
-    private[crucible] def capability[C](tag: ClassTag[C]): C
-    private[crucible] def call(): CallContext
+    private[crucible] def call(): CallKey
   }
 
   /**
@@ -89,11 +91,17 @@ object Policy {
   ) extends Subscriber.Source {
 
     /**
-      * Handles `event`, with the id of its instance, and returns whether a case matches it.
+      * Handles `event`, with the id of its instance, with the `implementations` of the capabilities, and returns whether a
+      * case matches it.
       */
-    def handle(event: (aggregate.Id, aggregate.Event))(needs: Needs[Listed[Caps]], job: Job): Boolean =
-      needs.give(cases(using job))(job).lift(event).isDefined
+    def handle(event: (aggregate.Id, aggregate.Event))(implementations: Implementations[Listed[Caps]], job: Job): Boolean =
+      implementations.give(cases(using job)).lift(event).isDefined
   }
+
+  /**
+    * A policy with the implementations of its capabilities, which a runtime finds once, when it starts.
+    */
+  final private[crucible] class Bound[Caps](val policy: Policy[Caps], val implementations: Implementations[Listed[Caps]])
 
   /**
     * The capabilities that a policy's header names, as a tuple.
@@ -113,22 +121,36 @@ object Policy {
   }
 
   /**
+    * The implementations of the capabilities `Caps`, which a policy's cases are given.
+    */
+  sealed trait Implementations[Caps <: Tuple] {
+    private[crucible] def give[A](body: Using[Caps, A]): A
+  }
+
+  /**
     * The capabilities that a policy needs, which a runtime finds by their types.
     */
   sealed trait Needs[Caps <: Tuple] extends caps.Pure {
-    private[crucible] def tags: List[ClassTag[?]]
-    private[crucible] def give[A](body: Using[Caps, A])(job: Job): A
+
+    /**
+      * The first of `implementations` that implements each capability, or the classes of the capabilities that none
+      * implements.
+      */
+    private[crucible] def provide(implementations: Seq[Any]): Either[List[Class[?]], Implementations[Caps]]
   }
 
   object Needs {
     given none: Needs[EmptyTuple] = new Needs[EmptyTuple] {
-      def tags                          = Nil
-      def give[A](body: A)(job: Job): A = body
+      def provide(implementations: Seq[Any]) = Right(new Implementations[EmptyTuple] { def give[A](body: A): A = body })
     }
 
     given more: [C, Cs <: Tuple] => (tag: ClassTag[C], rest: Needs[Cs]) => Needs[C *: Cs] = new Needs[C *: Cs] {
-      def tags                                           = tag :: rest.tags
-      def give[A](body: C ?-> Using[Cs, A])(job: Job): A = rest.give(body(using job.capability(tag)))(job)
+      def provide(implementations: Seq[Any]) =
+        (implementations.collectFirst { case tag(found) => found }, rest.provide(implementations)) match {
+          case (Some(found), Right(others)) =>
+            Right(new Implementations[C *: Cs] { def give[A](body: C ?-> Using[Cs, A]): A = others.give(body(using found)) })
+          case (found, others)              => Left(found.fold(List[Class[?]](tag.runtimeClass))(_ => Nil) ++ others.left.getOrElse(Nil))
+        }
     }
   }
 }

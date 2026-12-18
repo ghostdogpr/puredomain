@@ -54,7 +54,7 @@ abstract class StoreSpec extends RuntimeSuite {
     def add(name: String, entries: String*)                                      =
       store.write(Batch(queues = Queues(add = Vector(Entries("queue", id(store, name), entries.map(encode).toVector))))).lower
     def take(lease: FiniteDuration = 1.minute, from: WatchedStore[Kept] = store) = from.take(List("other", "queue"), lease, limit = 2).lower
-    def finish(claim: Claim[Kept], done: Int)                                    = store.write(Batch(queues = Queues(finish = Some((claim, done))))).lower
+    def finish(claim: Claim[Kept], done: Int)                                    = store.write(Batch(queues = Queues(finish = Some(Finish.Remove(claim, done))))).lower
     add("a", "1", "2", "3"): Unit
     val first                                                                    = takeSoon(take())
     assertEquals((first.id, first.entries), (id(store, "a"), Vector(encode("1"), encode("2"))))
@@ -89,7 +89,7 @@ abstract class StoreSpec extends RuntimeSuite {
     val store                                                                           = newStore()
     def take(lease: FiniteDuration)                                                     = store.take(List("queue"), lease, 10).lower
     def finish(claim: Claim[Kept], done: Int, expect: Map[Key[Kept], Long] = Map.empty) =
-      store.write(Batch(Values(expect = expect), queues = Queues(finish = Some((claim, done))))).lower
+      store.write(Batch(Values(expect = expect), queues = Queues(finish = Some(Finish.Remove(claim, done))))).lower
     add(store, "1")
     add(store, "2")
     val first                                                                           = takeSoon(take(1.minute))
@@ -115,7 +115,22 @@ abstract class StoreSpec extends RuntimeSuite {
     assertEquals(held.entries, Vector(encode("first"), encode("second")))
     // Even with a negative delay.
     add(store, "late", (-1).minute)
-    assertEquals(store.write(Batch(queues = Queues(finish = Some((held, 2))))).lower, Result.Done)
+    assertEquals(store.write(Batch(queues = Queues(finish = Some(Finish.Remove(held, 2))))).lower, Result.Done)
     assertEquals(takeSoon(take(1.minute)).entries, Vector(encode("late")))
+  }
+
+  test("replacing the first entry keeps its place before the others, and its line waits for the delay") {
+    val store                       = newStore()
+    def take(lease: FiniteDuration) = store.take(List("queue"), lease, 10).lower
+    def replace(claim: Claim[Kept]) = store.write(Batch(queues = Queues(finish = Some(Finish.Replace(claim, encode("1 again"), 1.second))))).lower
+    add(store, "1")
+    add(store, "2")
+    val first                       = takeSoon(take(1.minute))
+    assertEquals(replace(first), Result.Done)
+    assertEquals(replace(first), Result.Conflict)
+    add(store, "3")
+    assertEquals(take(1.minute), None)
+    Thread.sleep(1050)
+    assertEquals(takeSoon(take(1.minute)).entries, Vector(encode("1 again"), encode("2"), encode("3")))
   }
 }

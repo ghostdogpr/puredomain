@@ -12,9 +12,8 @@ import crucible.testkit.Sample
   */
 object Derivation {
 
-  def sample[A: Type](callers: Expr[Boolean])(using Quotes): Expr[Sample[A]] = {
+  def sample[A: Type](using Quotes): Expr[Sample[A]] = {
     import quotes.reflect.*
-    val inContext = callers.valueOrAbort
 
     // A nested type is named with the types that enclose it, such as Order.Command.
     def name(s: Symbol): String =
@@ -42,12 +41,9 @@ object Derivation {
       }
       def each[E: Type](wrap: Expr[Sample[E]] => Expr[Sample[?]])         = wrap(derive[E](here, seen)).asExprOf[Sample[T]]
       Implicits.search(TypeRepr.of[Sample[T]]) match {
-        // A context has two strings, so that two callers are explored, unless a given in scope says otherwise.
-        case found: ImplicitSearchSuccess if inContext && found.tree.symbol == '{ Sample.string }.asTerm.underlyingArgument.symbol =>
-          '{ Sample("a", "b") }.asExprOf[Sample[T]]
-        case found: ImplicitSearchSuccess                                                                                          => found.tree.asExprOf[Sample[T]]
-        case ambiguous: AmbiguousImplicits                                                                                         => report.errorAndAbort(ambiguous.explanation)
-        case _                                                                                                                     =>
+        case found: ImplicitSearchSuccess  => found.tree.asExprOf[Sample[T]]
+        case ambiguous: AmbiguousImplicits => report.errorAndAbort(ambiguous.explanation)
+        case _                             =>
           t match {
             case AppliedType(tycon, List(a)) if tycon.typeSymbol == TypeRepr.of[Option[Any]].typeSymbol =>
               a.asType match { case '[a] => each[a](s => '{ Sample.option[a]($s) }) }

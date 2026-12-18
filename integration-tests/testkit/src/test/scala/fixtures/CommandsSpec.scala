@@ -57,43 +57,21 @@ class CommandsSpec extends munit.FunSuite {
   }
 
   test("a runtime can't send to, query or read an aggregate that its model doesn't list, even one with the same context") {
-    assertNoDiff(
-      compileErrors("""TestRuntime(Jobs).send(Account(alice, Command.Deposit(10)))"""),
-      """|error:
-         |Found:    crucible.Request[fixtures.Account.type, fixtures.Account.Closed.type, Int]
-         |Required: crucible.Request[fixtures.Job.type, Any, Any]
-         |TestRuntime(Jobs).send(Account(alice, Command.Deposit(10)))
-         |                              ^
-         |""".stripMargin
+    assertEquals(
+      compileErrors("""TestRuntime(Jobs).send(Account(alice, Command.Deposit(10)))""").linesIterator.take(1).toList,
+      List("error: Account isn't listed by the model of this runtime. Add it to the model.")
     )
-    assertNoDiff(
-      compileErrors("""TestRuntime(Jobs).query(Account.balance(alice))"""),
-      """|error:
-         |Found:    fixtures.Account.Query[Nothing, Int]
-         |Required: crucible.Query[fixtures.Job.type, Any, Any]
-         |TestRuntime(Jobs).query(Account.balance(alice))
-         |                                       ^
-         |""".stripMargin
+    assertEquals(
+      compileErrors("""TestRuntime(Jobs).query(Account.balance(alice))""").linesIterator.take(1).toList,
+      List("error: Account isn't listed by the model of this runtime. Add it to the model.")
     )
-    assertNoDiff(
-      compileErrors("""TestRuntime(Jobs).state(Account, alice)"""),
-      """|error:
-         |Found:    fixtures.Account.type
-         |Required: fixtures.Job.type
-         |TestRuntime(Jobs).state(Account, alice)
-         |                        ^
-         |""".stripMargin
+    assertEquals(
+      compileErrors("""TestRuntime(Jobs).state(Account, alice)""").linesIterator.take(1).toList,
+      List("error: Account isn't listed by the model of this runtime. Add it to the model.")
     )
-    // A model that lists views names only its aggregates.
-    assertNoDiff(
-      compileErrors("""TestRuntime(Loyalty).send(Account(alice, Command.Deposit(10)))"""),
-      """|error:
-         |Found:    crucible.Request[fixtures.Account.type, fixtures.Account.Closed.type, Int]
-         |Required: crucible.Request[
-         |  fixtures.Points.type | fixtures.Referral.type | fixtures.Card.type, Any, Any]
-         |TestRuntime(Loyalty).send(Account(alice, Command.Deposit(10)))
-         |                                 ^
-         |""".stripMargin
+    assertEquals(
+      compileErrors("""TestRuntime(Loyalty).send(Account(alice, Command.Deposit(10)))""").linesIterator.take(1).toList,
+      List("error: Account isn't listed by the model of this runtime. Add it to the model.")
     )
   }
 }

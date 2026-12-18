@@ -6,7 +6,8 @@ import kyo.compat.*
 
 /**
   * Where runtimes keep their models, and how those that share a store coordinate. An application creates one, such as
-  * `Store.inMemory()`, gives it to its runtimes and closes it after them.
+  * `Store.inMemory()`, and gives it to its runtimes. What a store uses, such as a pool of connections, belongs to the
+  * application, which closes it after its runtimes.
   *
   * A store knows nothing of models. It keeps three things, whose contents it never looks into:
   *   - values, each by its key,
@@ -94,7 +95,7 @@ object Store {
   }
 
   /**
-    * Several values that are kept as one, with the names that tell what they are.
+    * Several values that are kept as one, with the texts that the runtime keeps with them.
     */
   final case class Record[+V](names: List[String], values: List[V])
 
@@ -136,10 +137,29 @@ object Store {
   /**
     * What a batch writes to queues.
     *   - `add`: the entries to add to queues, after `finish` is applied.
-    *   - `finish`: what was claimed from a queue, with how many of its entries are done. `done` is at most the number of
-    *     those entries, and the others can be taken again at once, so that finishing none releases them.
+    *   - `finish`: what was claimed from a queue, and what becomes of its entries.
     */
-  final case class Queues[V](add: Vector[Entries[V]] = Vector.empty, finish: Option[(claim: Claim[V], done: Int)] = None)
+  final case class Queues[V](add: Vector[Entries[V]] = Vector.empty, finish: Option[Finish[V]] = None)
+
+  /**
+    * How a batch finishes `claim`, so that its line can be taken again.
+    */
+  enum Finish[+V] {
+
+    /**
+      * The first `done` entries of `claim` are removed, at most their number, and the others can be taken again at once,
+      * so that removing none releases them.
+      */
+    case Remove(claim: Claim[V], done: Int)
+
+    /**
+      * The first entry of `claim` becomes `first`, in the same place in its line, so that the entries after it stay after
+      * it, and the line can be taken again once the delay `after` is over.
+      */
+    case Replace(claim: Claim[V], first: V, after: FiniteDuration)
+
+    def claim: Claim[V]
+  }
 
   /**
     * `values` to add to the line of `id` in `queue`, which can be taken once the delay `after` is over, by the clock of the

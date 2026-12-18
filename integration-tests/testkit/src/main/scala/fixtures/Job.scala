@@ -4,7 +4,7 @@ import crucible.*
 
 /**
   * A job whose states are a sealed trait that groups some of them. A paused job goes back to the queue if it hasn't made
-  * progress yet.
+  * progress yet, and pausing a job that doesn't run leaves it as it is.
   */
 object Job extends StateMachine[String, Unit] {
   sealed trait State
@@ -32,15 +32,16 @@ object Job extends StateMachine[String, Unit] {
   import State.*
 
   val machine = states(Queued) {
-    case Queued        => { case Start => Running(0) }
-    case Running(0)    => { case Pause => Queued }
-    case Running(done) => {
+    case Queued             => { case Start => Running(0) }
+    case Running(0)         => { case Pause => Queued }
+    case Running(done)      => {
       case Advance(by) => if (done + by >= 100) Finished else Running(done + by)
       case Pause       => Paused(done)
     }
-    case Paused(done)  => { case Resume => Running(done) }
-    case _: Active     => { case Fail(why) => Failed(why) }
-    case _             => { case Cancel => Cancelled }
+    case Paused(done)       => { case Resume => Running(done) }
+    case Queued | Paused(_) => { case Pause => state }
+    case _: Active          => { case Fail(why) => Failed(why) }
+    case _                  => { case Cancel => Cancelled }
   }
 }
 

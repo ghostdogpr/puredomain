@@ -4,7 +4,7 @@ import scala.concurrent.duration.*
 
 import kyo.compat.*
 
-import crucible.{Decider, Model, Policy, Query, Request, Subscriber, View}
+import crucible.{Decider, Model, Query, Request, Subscriber, View}
 import crucible.internal.Members
 import crucible.runtime.{Formats, Store}
 import crucible.runtime.internal.Operations.*
@@ -93,23 +93,21 @@ private[runtime] object Engine {
     formats: Formats[C, G, W, V, F],
     capabilities: Seq[Any]
   ): CIO[Engine[C, V]] = {
-    val policies = model.subscribers.collect { case policy: Policy[?] => policy }
-    val problems = Members.problems(model, capabilities)
-    if (problems.nonEmpty) throw new IllegalArgumentException(problems.mkString("\n"))
+    val policies = Members.bind(model, capabilities).fold(problems => throw new IllegalArgumentException(problems.mkString("\n")), identity)
     val values   = model.subscribers.collect { case view: View[?, ?] => new ViewValues(entryOf(formats.views)(_.view, view), store) }
-    val reads    = policies.flatMap(policy => Model.distinctMembers(policy.on.all.map(_.aggregate)).map((policy, _)))
+    val reads    = policies.flatMap(bound => Model.distinctMembers(bound.policy.on.all.map(_.aggregate)).map((bound, _)))
 
     // Its type parameters name the types of the member.
     def instancesOf[I, S, Ev, Cmd](one: Formats.Aggregate[C, V, I, S, Ev, Cmd]): Instances[C, V, ?] = {
       val folding = values.filter(_.view.on.all.exists(_.aggregate eq one.aggregate))
-      val queues  = reads.collect { case (policy, aggregate) if aggregate eq one.aggregate => Jobs.queue(Members.name(policy), one.name) }
+      val queues  = reads.collect { case (bound, aggregate) if aggregate eq one.aggregate => Jobs.queue(Members.name(bound.policy), one.name) }
       new Instances[C, V, one.aggregate.type](one.aggregate)(store, formats.context, one, folding, queues)
     }
 
     val instances = model.aggregates.map(aggregate => instancesOf(entryOf(formats.aggregates)(_.aggregate, aggregate)))
-    val letters   = new DeadLetters[V](store, policies.map(Members.name))
-    val jobs      = reads.map { (policy, aggregate) =>
-      new Jobs[C, V](policy, entryOf(formats.aggregates)(_.aggregate, aggregate), store, capabilities, entryOf(instances)(_.aggregate, _), letters)
+    val letters   = new DeadLetters[V](store, policies.map(bound => Members.name(bound.policy)))
+    val jobs      = reads.map { (bound, aggregate) =>
+      new Jobs[C, V](bound, entryOf(formats.aggregates)(_.aggregate, aggregate), store, entryOf(instances)(_.aggregate, _), letters)
     }
     CLatch.init(1).flatMap { stop =>
       CLatch.init(1).flatMap { stopped =>

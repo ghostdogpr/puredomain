@@ -1,8 +1,10 @@
 package crucible.runtime
 
+import scala.annotation.unused
+
 export purelogic.Abort
 
-import crucible.{Model, Query, Request, Subscriber, View}
+import crucible.{Decider, Model, Query, Request, Subscriber, View}
 import crucible.runtime.internal.Engine
 
 /**
@@ -67,36 +69,41 @@ object Runtime extends SendOnce {
       * Sends `request` with `context` and returns its reply, or rejects through the `Abort` in scope. Commands that are sent to
       * one instance at the same time, from any runtime, are each decided on the state that the ones before leave.
       */
-    def send[E, A](request: Request[G, E, A], context: C)(using covers: Covers[E]): A = covers(runtime.engine.send(request, context, None).lower)
+    def send[D <: Decider, E, A](request: Request[D, E, A], context: C)(using listed: Model.Lists[G, D], covers: Covers[E]): A =
+      covers(runtime.engine.send(listed.member.liftCo[[d] =>> Request[d & Decider, E, A]](request), context, None).lower)
 
     /**
       * Sends `request` as above, once: sending it again to the same instance with the same `id` and the same context has
-      * the same outcome, without applying it again. With another command or another context, it throws an [[IdReuse]].
+      * the same outcome, without applying it again. With another command, or another context when the aggregate reads one, it
+      * throws an [[IdReuse]].
       */
-    def send[E, A](request: Request[G, E, A], context: C, id: String)(using covers: Covers[E]): A =
-      covers(runtime.engine.send(request, context, Some(id)).lower)
+    def send[D <: Decider, E, A](request: Request[D, E, A], context: C, id: String)(using listed: Model.Lists[G, D], covers: Covers[E]): A =
+      covers(runtime.engine.send(listed.member.liftCo[[d] =>> Request[d & Decider, E, A]](request), context, Some(id)).lower)
 
     /**
       * Sends `request` as above, in a model whose context is `Unit`.
       */
-    def send[E, A](request: Request[G, E, A])(using none: Model.NoContext[C], covers: Covers[E]): A = runtime.send(request, none.context)
+    def send[D <: Decider, E, A](request: Request[D, E, A])(using none: Model.NoContext[C], @unused listed: Model.Lists[G, D], covers: Covers[E]): A =
+      runtime.send(request, none.context)
 
     /**
       * Asks `query` with `context` and returns its reply, or rejects through the `Abort` in scope. It reads the stored state,
       * so it sees every command sent before, by any runtime.
       */
-    def query[E, A](query: Query[G, E, A], context: C)(using covers: Covers[E]): A = covers(runtime.engine.query(query, context).lower)
+    def query[D <: Decider, E, A](query: Query[D, E, A], context: C)(using listed: Model.Lists[G, D], covers: Covers[E]): A =
+      covers(runtime.engine.query(listed.member.liftCo[[d] =>> Query[d & Decider, E, A]](query), context).lower)
 
     /**
       * Asks `query` as above, in a model whose context is `Unit`.
       */
-    def query[E, A](query: Query[G, E, A])(using none: Model.NoContext[C], covers: Covers[E]): A = runtime.query(query, none.context)
+    def query[D <: Decider, E, A](query: Query[D, E, A])(using none: Model.NoContext[C], @unused listed: Model.Lists[G, D], covers: Covers[E]): A =
+      runtime.query(query, none.context)
 
     /**
       * The value of a key of a view, as in `read(Sales(tea))`. The events are folded in the background, so it may not show the
       * last commands yet.
       */
-    def read(entry: View.Entry[W & View[?, ?]]): entry.view.Value = runtime.engine.read(entry).lower
+    def read[V <: View[?, ?]](entry: View.Entry[V])(using @unused listed: Model.Lists[W, V]): entry.view.Value = runtime.engine.read(entry).lower
   }
 }
 
@@ -110,6 +117,7 @@ sealed trait SendOnce {
     /**
       * Sends `request` once with the id `id`, in a model whose context is `Unit`.
       */
-    def send[E, A](request: Request[G, E, A], id: String)(using Covers[E]): A = Runtime.send(runtime)(request, (), id)
+    def send[D <: Decider, E, A](request: Request[D, E, A], id: String)(using @unused listed: Model.Lists[G, D], covers: Covers[E]): A =
+      Runtime.send(runtime)(request, (), id)
   }
 }
