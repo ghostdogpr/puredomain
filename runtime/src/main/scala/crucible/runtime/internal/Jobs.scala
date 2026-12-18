@@ -36,15 +36,12 @@ final private[runtime] class Jobs[C, V](
   /**
     * Runs the first job of the instance of `taken`.
     */
-  private def handle(taken: Claim[V]): Unit = taken.entries.headOption match {
-    case None        => Work.release(store, taken)
-    case Some(first) =>
-      convert(records.decode(first) match {
-        case Record(List(job, attempts), List(event)) =>
-          new Run(taken, job, event, attempts.toInt + 1, source.id.decode(taken.id), source.event.decode(event))
-        case other                                    => throw new IllegalArgumentException(s"$other isn't the job of a policy.")
-      }).run()
-  }
+  private def handle(taken: Claim[V]): Unit =
+    convert(taken.entries.headOption.map(records.decode) match {
+      case Some(Record(List(job, attempts), List(event))) =>
+        new Run(taken, job, event, attempts.toInt + 1, source.id.decode(taken.partition.id), source.event.decode(event))
+      case other                                          => throw new IllegalArgumentException(s"$other isn't the job of a policy.")
+    }).run()
 
   final private class Run(taken: Claim[V], job: String, encoded: V, attempt: Int, id: Any, event: Any) extends Policy.Job {
     private var position = 0
@@ -68,10 +65,10 @@ final private[runtime] class Jobs[C, V](
     // that the policy changed what it sends, so retrying it would change nothing.
     private def ending(thrown: Option[Throwable]): Unit = (unsent, thrown) match {
       case (Some(error: StoreFailure), _)         => throw error
-      case (Some(error: IdReuse), _)              => dead(error.toString)
+      case (Some(error: IdReuse), _)              => bury(error.toString)
       case (None, None)                           => Work.finish(store, Finish.Remove(taken, 1))
       case (None, Some(error)) if NonFatal(error) =>
-        if (attempt >= retries.attempts) dead(error.toString)
+        if (attempt >= retries.attempts) bury(error.toString)
         else Work.finish(store, convert(Finish.Replace(taken, jobEntry(store, job, attempt, encoded), delay)))
       case (None, Some(error))                    => throw error
     }
@@ -102,9 +99,9 @@ final private[runtime] class Jobs[C, V](
       s"$name/$job/${position - 1}"
     }
 
-    private def dead(error: String): Unit = {
+    private def bury(error: String): Unit = {
       val letter = DeadLetter(UUID.randomUUID().toString, name, source.name, id.toString, event.toString, error, attempt)
-      letters.add(Letter(letter, job, taken.id, encoded), Finish.Remove(taken, 1))
+      letters.add(Letter(letter, job, encoded), taken)
     }
 
     private def delay: FiniteDuration = {

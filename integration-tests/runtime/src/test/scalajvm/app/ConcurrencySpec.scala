@@ -82,8 +82,7 @@ abstract class ConcurrencySpec extends RuntimeSuite {
     val shared                                                                                         = newStore()
     val stores                                                                                         = List.fill(2)(shared.node())
     val banks                                                                                          = stores.map(Runtime(Bank, _))
-    // Each runtime waits for the other before its first write. A store can answer the second one with a conflict, after
-    // which it decides again and writes without waiting.
+    // Each runtime waits for the other before its first write.
     def both(request: crucible.Request[Account.type, Account.Insufficient | Account.Closed.type, Int]) = {
       val decided = new CyclicBarrier(2)
       stores.foreach { store =>

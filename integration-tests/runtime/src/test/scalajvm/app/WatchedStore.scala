@@ -51,14 +51,15 @@ class WatchedStore[V](open: () => Store { type Stored = V }) extends Store {
 
   def records: Store.Format[Record[V], V] = shared.records
 
-  def get(keys: Set[Key[V]]): Map[Key[V], Versioned[V]] = reach(Call.Get)(shared.get(keys))
-  def read(stream: Key[V], after: Long): Vector[V]      = reach(Call.Read)(shared.read(stream, after))
-  def write(batch: Batch[V]): Result[V]                 =
-    reach(batch.queues.finish match {
+  def get(partition: Partition[V], keys: Set[Key[V]]): Map[Key[V], Versioned[V]] = reach(Call.Get)(shared.get(partition, keys))
+  def read(partition: Partition[V], stream: Key[V], after: Long): Vector[V]      = reach(Call.Read)(shared.read(partition, stream, after))
+  def list(key: Key[V]): Map[Partition[V], Versioned[V]]                         = reach(Call.List)(shared.list(key))
+  def write(partition: Partition[V], batch: Batch[V]): Boolean                   =
+    reach(batch.finish match {
       case Some(Finish.Remove(_, done)) if done > 0 => Call.Finish(done)
       case Some(Finish.Replace(_, _, _))            => Call.Finish(0)
       case _                                        => Call.Write
-    })(shared.write(batch))
+    })(shared.write(partition, batch))
 
   def take(queues: List[String], lease: FiniteDuration, limit: Int): Option[Claim[V]] =
     reach(Call.Take)(shared.take(queues, this.lease.getOrElse(lease), limit))
@@ -66,7 +67,7 @@ class WatchedStore[V](open: () => Store { type Stored = V }) extends Store {
 
 object WatchedStore {
   enum Call {
-    case Get, Read, Take, Write
+    case Get, Read, Take, List, Write
 
     /**
       * The write of what a runtime did in the background, and not the one that releases what it took. `done` is the number

@@ -1,8 +1,8 @@
 package app
 
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit.SECONDS
-import java.util.concurrent.atomic.AtomicBoolean
 
 import scala.concurrent.duration.DurationInt
 
@@ -35,21 +35,33 @@ abstract class BackgroundSpec extends RuntimeSuite {
     }
   }
 
-  test("closing a runtime stops its steps before the work that they take, even if the store swallowed the interruption") {
-    val (store, taking, closing) = (newStore(), new CountDownLatch(1), new AtomicBoolean(false))
+  // Closes the runtime that `open` opens on `store` during its first call `at`, which swallows the interruption, and returns
+  // how many reads and writes it made.
+  private def closeDuring(at: Call, store: WatchedStore[Kept])(open: => AutoCloseable): Int = {
+    val gate = new Gate
     store.before = {
-      case Call.Take               =>
-        taking.countDown()
-        try Thread.sleep(60000)
+      case `at` if gate.reached.getCount > 0 =>
+        try gate.pass()
         catch { case _: InterruptedException => () }
-      case Call.Get if closing.get => Thread.sleep(60000)
     }
-    val loyalty                  = Runtime(Loyalty, store)
-    useRuntimes(loyalty) {
-      loyalty.send(Points("ann", Earn(1)))
-      taking.await()
-      closing.set(true)
-    }
+    useRuntimes(open)(gate.waitUntilReached())
+    store.calls { case Call.Get | Call.Write => }
+  }
+
+  test("closing a runtime stops its steps before the work that they take, even if the store swallowed the interruption") {
+    val store  = newStore()
+    val sender = Runtime(Alarms, store.node())
+    sender.close()
+    sender.send(Alarm("a", Alarm.Command.Set(early = false)), "ann")
+    assertEquals(closeDuring(Call.Take, store)(Runtime(Alarms, store)), 0)
+  }
+
+  test("closing a runtime stops a fold between two of the keys that it changes, even if the store swallowed the interruption") {
+    val store  = newStore()
+    val sender = Runtime(Loyalty, store.node())
+    sender.close()
+    Abort(sender.send(Referral("ann", Referral.Command.Refer(List("bob", "cy"))))): Unit
+    assertEquals(closeDuring(Call.Write, store)(Runtime(Loyalty, store)), 2)
   }
 
   test("a key that the events of many instances change keeps every change") {
@@ -62,6 +74,30 @@ abstract class BackgroundSpec extends RuntimeSuite {
       ): Unit
       eventually(nodes.head.read(Activity("zoe")).sorted, referring.map(member => s"referred by $member").toList.sorted)
     }
+  }
+
+  test("events that are folded again after a crash, between two of the keys that they change or after the last one, change each key once") {
+    val shared   = newStore()
+    val crashing = shared.node()
+    def writes   = crashing.calls { case Call.Write => }
+    def finishes = crashing.calls { case Call.Finish(_) => }
+    crashing.lease = Some(100.millis)
+    crashing.before = {
+      case Call.Write if writes == 2       => throw new IOException("crash")
+      case Call.Finish(_) if finishes == 1 => throw new IOException("crash")
+    }
+    val sender   = Runtime(Loyalty, shared)
+    sender.close()
+    Abort(sender.send(Referral("ann", Referral.Command.Refer(List("bob", "cy"))))): Unit
+    useRuntimes(Runtime(Loyalty, crashing)) {
+      eventually(finishes, 2)
+      Abort(sender.send(Referral("ann", Referral.Command.Refer(List("dan"))))): Unit
+      eventually(sender.read(Activity("dan")), List("referred by ann"))
+      eventually(sender.read(Activity("ann")), List("referred bob", "referred cy", "referred dan"))
+      assertEquals(List("bob", "cy").map(friend => sender.read(Activity(friend))), List.fill(2)(List("referred by ann")))
+    }
+    // The first try crashed at its second key, and the second one skipped the key that was done.
+    assertEquals(writes, 6)
   }
 
   test("a scheduled command is sent once when it is due, by one runtime, with the context of the command that scheduled it") {
@@ -133,30 +169,39 @@ abstract class BackgroundSpec extends RuntimeSuite {
     useRuntimes(Runtime(Reminders, store))(eventually(other.read(Reminded("ann")), List("quiet")))
   }
 
-  // A runtime that is held before it reads works on the latest values, so only its claim tells that it is late.
-  private def testLate(what: String)(body: (WatchedStore[Kept], WatchedStore[Kept], Gate) => Unit): Unit =
+  // A runtime that is held before it reads works on the latest values, so only its claim, or the versions that a key of a view
+  // has, tell that it is late.
+  private def testLate(what: String, at: Call = Call.Get)(body: (WatchedStore[Kept], WatchedStore[Kept], Gate) => Unit): Unit =
     test(s"a runtime that is late $what changes nothing after another one did it") {
       val shared = newStore()
       val slow   = shared.node()
       val gate   = new Gate
       slow.lease = Some(100.millis)
-      slow.before = { case Call.Get => gate.pass() }
+      slow.before = { case call if call == at => gate.pass() }
       body(slow, shared, gate)
     }
 
-  testLate("before it reads the values to fold events into") { (slow, shared, gate) =>
-    val a = Runtime(Loyalty, slow)
-    useRuntimes(a) {
-      a.send(Points("ann", Earn(1))): Unit
-      gate.waitUntilReached()
-      val b = Runtime(Loyalty, shared)
-      useRuntimes(b)(eventually((b.read(Earnings("ann")), b.read(Activity("ann"))), (1, List("earned 1"))))
-      // Closed, so that these events wait for `a`.
-      b.send(Points("ann", Earn(2))): Unit
-      gate.open.countDown()
-      eventually((b.read(Earnings("ann")), b.read(Activity("ann"))), (3, List("earned 1", "earned 2")))
+  for ((what, at) <- List(("before it reads the values to fold events into", Call.Get), ("between reading a value and writing it", Call.Write)))
+    testLate(what, at) { (slow, shared, gate) =>
+      // A runtime can close between writing a value and finishing its claim, which holds the next events for a lease.
+      shared.lease = Some(100.millis)
+      // With one view, so that the late one holds the events of the view that is read.
+      val model  = crucible.Model[Unit](Points, Referral, Card)(Activity)
+      val other  = Runtime(model, shared.node())
+      other.close()
+      def values = other.read(Activity("ann"))
+      useRuntimes(Runtime(model, slow)) {
+        other.send(Points("ann", Earn(1))): Unit
+        gate.waitUntilReached()
+        // An event that the late one didn't take, so that it would lose it by writing what it read.
+        other.send(Points("ann", Earn(2))): Unit
+        useRuntimes(Runtime(model, shared))(eventually(values, List("earned 1", "earned 2")))
+        // The late one is the only one left to fold this one.
+        other.send(Points("ann", Earn(3))): Unit
+        gate.open.countDown()
+        eventually(values, List("earned 1", "earned 2", "earned 3"))
+      }
     }
-  }
 
   testLate("before it reads the state to fire a deadline on") { (slow, shared, gate) =>
     val (a, b) = (Runtime(Alarms, slow), Runtime(Alarms, shared))

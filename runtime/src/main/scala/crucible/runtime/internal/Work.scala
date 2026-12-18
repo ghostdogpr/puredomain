@@ -13,17 +13,14 @@ final private[runtime] class Work[V](val queue: String, val apart: Boolean)(val 
 private[runtime] object Work {
 
   /**
-    * Writes `values` and finishes the claim of `finish`, or releases the claim if another write changed what they expect.
+    * Finishes the claim of `finish`, or releases it if another write at the same time prevents that.
     */
-  def finish[V](store: Store { type Stored = V }, finish: Finish[V], values: Values[V] = Values[V]()): Unit =
-    store.write(Batch(values, queues = Queues(finish = Some(finish)))) match {
-      case Result.Done => ()
-      case _           => release(store, finish.claim)
-    }
+  def finish[V](store: Store { type Stored = V }, finish: Finish[V]): Unit =
+    if (!store.write(finish.claim.partition, Batch(finish = Some(finish)))) release(store, finish.claim)
 
   /**
     * Finishes `claim` without removing any of its entries, so that they can be taken again at once.
     */
   def release[V](store: Store { type Stored = V }, claim: Claim[V]): Unit =
-    store.write(Batch(queues = Queues(finish = Some(Finish.Remove(claim, 0))))): Unit
+    store.write(claim.partition, Batch(finish = Some(Finish.Remove(claim, 0)))): Unit
 }

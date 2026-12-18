@@ -20,45 +20,41 @@ final class InMemoryStore private[runtime] () extends Store {
 
   def records: AsIs[Record[Any]] = AsIs.any
 
-  def get(keys: Set[Key[Any]]): Map[Key[Any], Versioned[Any]] = {
+  def get(partition: Partition[Any], keys: Set[Key[Any]]): Map[Key[Any], Versioned[Any]] = {
     val values = data.get.values
-    keys.flatMap(key => values.get(key).map(key -> _)).toMap
+    keys.flatMap(key => values.get((partition, key)).map(key -> _)).toMap
   }
 
-  def read(stream: Key[Any], after: Long): Vector[Any] = {
-    val entries = data.get.stream(stream)
+  def read(partition: Partition[Any], stream: Key[Any], after: Long): Vector[Any] = {
+    val entries = data.get.stream(partition, stream)
     entries.drop(after.min(entries.size).toInt)
   }
 
-  def write(batch: Batch[Any]): Result[Any] = update { data =>
-    val Batch(values, streams, queues) = batch
-    def isStale                        = queues.finish.exists(f => !data.line(f.claim.queue, f.claim.id).token.contains(f.claim.token))
-    def isConflict                     =
-      values.expect.exists((k, v) => data.version(k) != v) || streams.expect.exists((k, v) => data.stream(k).size != v) || isStale
-    values.insert.flatMap(one => data.values.get(one.key)) match {
-      case Some(first)        => (data, Result.Exists(first.value))
-      case None if isConflict => (data, Result.Conflict)
-      case None               =>
-        val valueUpdates             = (values.put ++ values.insert).map((key, value) => key -> Versioned(data.version(key) + 1, value))
-        val streamUpdates            = streams.append.map((key, entries) => key -> (data.stream(key) ++ entries))
-        def finishClaims(data: Data) = queues.finish.foldLeft(data)((data, f) => data.updateLine(f.claim.queue, f.claim.id)(_.finish(f, data.now)))
-        def addEntries(data: Data)   =
-          queues.add.foldLeft(data)((data, a) => data.updateLine(a.queue, a.id)(_.add(a.values, data.now + a.after.toMillis.max(0L))))
-        (addEntries(finishClaims(data)).copy(values = data.values ++ valueUpdates, streams = data.streams ++ streamUpdates), Result.Done)
+  def write(partition: Partition[Any], batch: Batch[Any]): Boolean = update { data =>
+    val isStale = batch.finish.exists(f => !data.line(partition, f.claim.queue).token.contains(f.claim.token))
+    if (isStale || batch.expect.exists((key, version) => data.version(partition, key) != version)) (data, false)
+    else {
+      val values  = batch.put.map((key, value) => (partition, key) -> Versioned(data.version(partition, key) + 1, value))
+      val streams = batch.append.map((key, entries) => (partition, key) -> (data.stream(partition, key) ++ entries))
+      val rest    = batch.finish.foldLeft(data)((data, f) => data.updateLine(partition, f.claim.queue)(_.finish(f, data.now)))
+      val lines   = batch.add.foldLeft(rest)((data, a) => data.updateLine(partition, a.queue)(_.add(a.values, data.now + a.after.toMillis.max(0L))))
+      (lines.copy(values = data.values ++ values, streams = data.streams ++ streams), true)
     }
   }
 
   def take(queues: List[String], lease: FiniteDuration, limit: Int): Option[Claim[Any]] = update { data =>
-    val candidates = data.lines.iterator.filter { case ((queue, _), line) => queues.contains(queue) && line.readyAt.exists(_ <= data.now) }
+    val candidates = data.lines.iterator.filter { case ((_, queue), line) => queues.contains(queue) && line.readyAt.exists(_ <= data.now) }
     candidates.minByOption(_._2.readyAt) match {
-      case Some(((queue, id), line)) =>
-        val token   = data.next
+      case Some(((partition, queue), line)) =>
+        val token   = data.token + 1
         val entries = line.entries.iterator.takeWhile(_.due <= data.now).take(limit).map(_.value).toVector
-        val hold    = data.updateLine(queue, id)(_.copy(token = Some(token), free = data.now + lease.toMillis))
-        (hold.copy(next = token + 1), Some(Claim(token, queue, id, entries)))
-      case None                      => (data, None)
+        val hold    = data.updateLine(partition, queue)(_.copy(token = Some(token), free = data.now + lease.toMillis))
+        (hold.copy(token = token), Some(Claim(token, partition, queue, entries)))
+      case None                             => (data, None)
     }
   }
+
+  def list(key: Key[Any]): Map[Partition[Any], Versioned[Any]] = data.get.values.collect { case ((partition, `key`), value) => partition -> value }
 
   @tailrec private def update[A](change: Data => (Data, A)): A = {
     val before     = data.get
@@ -84,21 +80,21 @@ object InMemoryStore {
 
   // Times are in milliseconds.
   final private case class Data(
-    values: Map[Key[Any], Versioned[Any]],
-    streams: Map[Key[Any], Vector[Any]],
-    // By queue and id. A line without entries isn't kept.
-    lines: Map[(String, Any), Line],
-    // The next token.
-    next: Long,
+    values: Map[(Partition[Any], Key[Any]), Versioned[Any]],
+    streams: Map[(Partition[Any], Key[Any]), Vector[Any]],
+    // By partition and queue. A line without entries isn't kept.
+    lines: Map[(Partition[Any], String), Line],
+    token: Long,
     now: Long
   ) {
-    def stream(key: Key[Any]): Vector[Any] = streams.getOrElse(key, Vector.empty)
-    def version(key: Key[Any]): Long       = values.get(key).fold(0L)(_.version)
-    def line(queue: String, id: Any): Line = lines.getOrElse((queue, id), Line(Vector.empty, None, 0L))
+    def stream(partition: Partition[Any], key: Key[Any]): Vector[Any] = streams.getOrElse((partition, key), Vector.empty)
+    def version(partition: Partition[Any], key: Key[Any]): Long       =
+      values.get((partition, key)).fold(stream(partition, key).size.toLong)(_.version)
+    def line(partition: Partition[Any], queue: String): Line          = lines.getOrElse((partition, queue), Line(Vector.empty, None, 0L))
 
-    def updateLine(queue: String, id: Any)(change: Line => Line): Data = {
-      val line = change(this.line(queue, id))
-      copy(lines = if (line.entries.isEmpty) lines - ((queue, id)) else lines.updated((queue, id), line))
+    def updateLine(partition: Partition[Any], queue: String)(change: Line => Line): Data = {
+      val line = change(this.line(partition, queue))
+      copy(lines = if (line.entries.isEmpty) lines - ((partition, queue)) else lines.updated((partition, queue), line))
     }
   }
 

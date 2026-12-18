@@ -174,21 +174,42 @@ abstract class PoliciesSpec extends RuntimeSuite {
     }
   }
 
-  test("a dead letter dropped while another is kept doesn't make the job of the other run again") {
+  test("dead letters of several instances are listed together, and replaying or dropping one leaves the others") {
+    val (transfers, notices) = (FakeTransfers(), FakeNotices())
+    transfers.before = (_, _) => throw new IOException("the bank is down")
+    val refunding            = Runtime(Refunding, newStore(), transfers, notices)
+    def instances            = refunding.deadLetters.map(_.instance).toSet
+    useRuntimes(refunding) {
+      val members = List("ann", "bob", "cy")
+      members.foreach(member => refunding.send(Refund(member, Ask(10))))
+      eventually(instances, members.toSet)
+      transfers.before = (_, _) => ()
+      val letters = refunding.deadLetters.map(letter => letter.instance -> letter).toMap
+      assertEquals(letters.get("ann").map(refunding.replay), Some(true))
+      assertEquals(letters.get("bob").map(refunding.drop), Some(true))
+      assertEquals(instances, Set("cy"))
+      eventually(refunding.query(Refund.transfers("ann")), List("t-ann-10"))
+      assertEquals(List("ann", "bob").flatMap(letters.get).map(refunding.replay), List(false, false))
+      assertEquals(refunding.query(Refund.transfers("bob")), Nil)
+      assertEquals(refunding.deadLetters, letters.get("cy").toList)
+    }
+  }
+
+  test("a dead letter dropped while another of its instance is kept doesn't make the job of the other run again") {
     val (store, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
     transfers.before = (_, _) => throw new IOException("the bank is down")
     val refunding                   = Runtime(Refunding, store, transfers, notices)
     useRuntimes(refunding) {
-      refunding.send(Refund("cy", Ask(30)))
-      eventually(refunding.deadLetters.map(_.instance), List("cy"))
+      refunding.send(Refund("ann", Ask(30)))
+      eventually(refunding.deadLetters.map(_.event), List("Asked(30)"))
       val (letters, dropped) = (refunding.deadLetters, new AtomicBoolean(false))
-      // Ann's retries replace her job, so the next job that is removed is hers, by the write that keeps her dead letter.
+      // The retries of the second job replace it, so the next job that is removed is this one, by the write that keeps its letter.
       store.before = { case Call.Finish(1) if dropped.compareAndSet(false, true) => letters.foreach(refunding.drop(_): Unit) }
       refunding.send(Refund("ann", Ask(10)))
-      eventually(refunding.deadLetters.map(l => (l.instance, l.attempts)), List(("ann", 3)))
+      eventually(refunding.deadLetters.map(l => (l.event, l.attempts)), List(("Asked(10)", 3)))
       Thread.sleep(500)
-      assertEquals((dropped.get, transfers.calls.asScala.count(_.to == "ann")), (true, 3))
-      assertEquals(refunding.deadLetters.map(_.instance), List("ann"))
+      assertEquals((dropped.get, transfers.calls.asScala.count(_.amount == 10)), (true, 3))
+      assertEquals(refunding.deadLetters.map(_.event), List("Asked(10)"))
     }
   }
 
@@ -207,10 +228,9 @@ abstract class PoliciesSpec extends RuntimeSuite {
     )
   }
 
-  test("a failing capability is retried, then becomes a dead letter that doesn't block the events after it, and can be replayed or dropped") {
+  test("a failing capability is retried, then becomes a dead letter that doesn't block the events after it, and can be replayed") {
     val (transfers, notices) = (FakeTransfers(), FakeNotices())
-    @volatile var refused    = Set(10, 30)
-    transfers.before = (_, amount) => if (refused.contains(amount)) throw new IOException(s"the bank refused $amount")
+    transfers.before = (_, amount) => if (amount == 10) throw new IOException(s"the bank refused $amount")
     val refunding            = Runtime(Refunding, newStore(), transfers, notices)
     useRuntimes(refunding) {
       refunding.send(Refund("ann", Ask(10)))
@@ -235,22 +255,13 @@ abstract class PoliciesSpec extends RuntimeSuite {
         ("Refunds", "Refund", "ann", "Asked(10)", "java.io.IOException: the bank refused 10", 3)
       )
 
-      refused = Set(30)
+      transfers.before = (_, _) => ()
       assert(refunding.replay(letter))
       eventually(refunding.query(Refund.transfers("ann")), List("t-ann-20", "t-ann-10"))
       assertEquals(transfers.calls.asScala.filter(_.amount == 10).map(_.key).distinct.size, 1)
       assertEquals(refunding.deadLetters, Nil)
       assert(!refunding.replay(letter))
       assert(!refunding.drop(letter))
-
-      refunding.send(Refund("cy", Ask(30)))
-      eventually(refunding.deadLetters.map(_.instance), List("cy"))
-      val dropped = refunding.deadLetters
-      assertEquals(dropped.map(refunding.drop), List(true))
-      assertEquals(dropped.map(refunding.drop), List(false))
-      assertEquals(dropped.map(refunding.replay), List(false))
-      assertEquals(refunding.deadLetters, Nil)
-      assertEquals(refunding.query(Refund.transfers("cy")), Nil)
     }
   }
 }

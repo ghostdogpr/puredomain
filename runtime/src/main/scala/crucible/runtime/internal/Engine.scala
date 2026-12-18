@@ -44,7 +44,7 @@ final private[runtime] class Engine[C, V] private (
   private val queues                     = work.keys.toList
 
   /**
-    * Does the work of one id of a queue, and returns how long to wait before the next step.
+    * Does the work of one line, and returns how long to wait before the next step.
     */
   private def step(): FiniteDuration =
     attempt {
@@ -53,7 +53,8 @@ final private[runtime] class Engine[C, V] private (
         case Some((taken, one)) =>
           // The store may have swallowed the interruption of `close`.
           background.proceed()
-          def handle(): Unit = attempt(one.handle(taken))(background.log(s"${one.describe(taken.id)} failed. It is tried again in $Lease.", _))
+          def handle(): Unit =
+            attempt(one.handle(taken))(background.log(s"${one.describe(taken.partition.id)} failed. It is tried again in $Lease.", _))
           if (one.apart) background.apart { () => prepare(); handle() } else handle()
           Duration.Zero
         case None               => Poll
@@ -80,7 +81,7 @@ private[runtime] object Engine {
 
   // How long a runtime holds the work it takes. Work that fails, or whose runtime stops, is taken again after it.
   private val Lease = 30.seconds
-  // How many events a runtime folds at once, so that it can do it in the time of a lease.
+  // Of how many commands a runtime folds the events at once, within the time of a lease.
   private val Most  = 100
   // How long a runtime waits when it takes nothing, and when it can't reach the store.
   private val Poll  = 100.millis
@@ -99,7 +100,7 @@ private[runtime] object Engine {
   ): Engine[C, V] = {
     val policies   = Members.bind(model, capabilities).fold(problems => throw new IllegalArgumentException(problems.mkString("\n")), identity)
     val background = new Background
-    val values     = model.subscribers.collect { case view: View[?, ?] => new ViewValues(entryOf(formats.views)(_.view, view), store) }
+    val values     = model.subscribers.collect { case view: View[?, ?] => new ViewValues(entryOf(formats.views)(_.view, view), store, background) }
     val reads      = policies.flatMap(bound => Model.distinctMembers(bound.policy.on.all.map(_.aggregate)).map((bound, _)))
 
     // Its type parameters name the types of the member.
