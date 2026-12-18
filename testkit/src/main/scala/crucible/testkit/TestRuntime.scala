@@ -84,7 +84,7 @@ final class TestRuntime[M <: Model[?, ?, ?]] private (
       }
       current.state = decided.after
       decided.events.foreach(event => emitted += new Emitted(aggregate)(id, event))
-      // A negative delay is no delay, as in the stores, so that commands scheduled at the same time keep their order.
+      // A negative delay is no delay, as in the runtime, so that commands scheduled at the same time keep their order.
       decided.deadlines.foreach(d => scheduled += ((now + d.after.millis.max(0L), () => decide(aggregate.request(id, d.command), context): Unit)))
       decided.reply
     }

@@ -10,17 +10,12 @@ import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import org.testcontainers.postgresql.PostgreSQLContainer
 
 import crucible.postgres.PostgresStore
-import crucible.runtime.{Json, Store}
 
 /**
   * Postgres in Docker, with a schema for each store and a pool of connections for each node, which are closed after each
   * test.
   */
 trait Postgres extends munit.FunSuite with Stores {
-  type Kept = String
-
-  given text: Store.Format[String, String] = summon[Json[String]]
-
   private val pools = new ConcurrentLinkedQueue[HikariDataSource]
 
   def open(): () => PostgresStore = {

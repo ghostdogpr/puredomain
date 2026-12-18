@@ -2,12 +2,15 @@ package app
 
 import java.io.IOException
 
+import com.github.plokhotnyuk.jsoniter_scala.core.{JsonReader, JsonValueCodec, JsonWriter}
 import fixtures.*
 import fixtures.Account.{Closed, Command, Insufficient}
 
+import crucible.Duration
 import crucible.runtime.*
 
 abstract class SendingSpec extends RuntimeSuite {
+  import Cell.State.*
   import WatchedStore.Call
 
   private val alice = AccountId("alice")
@@ -72,14 +75,14 @@ abstract class SendingSpec extends RuntimeSuite {
   test("a command sent again with its id has its first outcome, even when the state since can't be loaded or decoded, or its write fails") {
     val shared = newStore()
     val a      = Runtime(Cells, shared)
-    val first  = Cell("a", Cell.Command.Set("first"))
+    val first  = Cell("a", Cell.Command.Set(Text("first")))
     a.send(first, id = "1")
-    a.send(Cell("a", Cell.Command.Set(Unreadable())), id = "2")
+    a.send(Cell("a", Cell.Command.Set(ReadFailure)), id = "2")
     // It has no cached state.
     val b      = Runtime(Cells, shared.node())
     useRuntimes(a, b) {
       b.send(first, id = "1")
-      intercept[IdReuse](b.send(Cell("a", Cell.Command.Set("other")), id = "1")): Unit
+      intercept[IdReuse](b.send(Cell("a", Cell.Command.Set(Text("other"))), id = "1")): Unit
       intercept[CodecFailure](b.send(first, id = "3")): Unit
       intercept[CodecFailure](b.send(first)): Unit
     }
@@ -141,15 +144,15 @@ abstract class SendingSpec extends RuntimeSuite {
     }
   }
 
-  test("a value that the store can't encode is a CodecFailure, and nothing is saved") {
-    val cells                            = Runtime(Cells, newStore())
-    def set(value: java.io.Serializable) = Cell("a", Cell.Command.Set(value))
+  test("a value that can't be encoded is a CodecFailure, and nothing is saved") {
+    val cells                  = Runtime(Cells, newStore())
+    def set(state: Cell.State) = Cell("a", Cell.Command.Set(state))
     useRuntimes(cells) {
-      intercept[CodecFailure](cells.send(set(Some(new Thread)))): Unit
-      assertEquals(cells.query(Cell.text("a")), "empty")
-      cells.send(set("one"), id = "1")
+      intercept[CodecFailure](cells.send(set(WriteFailure))): Unit
+      assertEquals(cells.query(Cell.content("a")), Text("empty"))
+      cells.send(set(Text("one")), id = "1")
       // The id was used, whatever is sent with it now.
-      intercept[IdReuse](cells.send(set(Some(new Thread)), id = "1")): Unit
+      intercept[IdReuse](cells.send(set(WriteFailure), id = "1")): Unit
     }
   }
 
@@ -158,5 +161,37 @@ abstract class SendingSpec extends RuntimeSuite {
       intercept[IllegalArgumentException](Runtime(crucible.Model[Unit](Points)(Activity), newStore())).getMessage,
       "Activity reads events from Referral. Add Referral to this model.\nActivity reads events from Card. Add Card to this model."
     )
+  }
+
+  test("the codecs of a model are derived, and a runtime reads what another wrote as it is, however large or nested") {
+    val store           = newStore()
+    val (first, second) = (Runtime(Baskets, store.node()), Runtime(Baskets, store.node()))
+    val many            = (1 to 2000).map(_.toString).toSet
+    val box             = Basket.Wrap.Box(Some(Basket.Wrap.Paper), Nil, Map.empty)
+    val boxes           = Basket.Wrap.Box(Some(box), List(box, Basket.Wrap.Paper), Map(box -> box, Basket.Wrap.Paper -> box))
+    val fill            = Basket("large", Basket.Command.Fill(Set("a" * 5000000)))
+    useRuntimes(first, second) {
+      first.send(Basket("emptied", Basket.Command.Empty))
+      first.send(Basket("filled", Basket.Command.Fill(many)))
+      first.send(Basket("packed", Basket.Command.Pack(boxes)))
+      assertEquals(second.query(Basket.contents("emptied")), Basket.State(Set.empty, None))
+      assertEquals(second.query(Basket.contents("filled")).items, many)
+      assertEquals(second.query(Basket.contents("packed")).wrap, boxes)
+      // The second runtime compares it with what it reads in the receipt of the first one.
+      List(first, second).foreach(_.send(fill, id = "1"))
+    }
+  }
+
+  test("a codec given where the runtime is created is used for its type in the fields of the others too") {
+    given JsonValueCodec[Duration] {
+      def nullValue: Duration                                      = crucible.seconds(0)
+      def encodeValue(value: Duration, out: JsonWriter): Unit      = throw new IllegalArgumentException("the given codec")
+      def decodeValue(in: JsonReader, default: Duration): Duration = default
+    }
+    val reminders = Runtime(Reminders, newStore())
+    useRuntimes(reminders) {
+      val start = Reminder("a", Reminder.Command.Start(crucible.hours(1)))
+      assertEquals(intercept[CodecFailure](Abort(reminders.send(start, "ann", id = "1"))).cause.getMessage, "the given codec")
+    }
   }
 }

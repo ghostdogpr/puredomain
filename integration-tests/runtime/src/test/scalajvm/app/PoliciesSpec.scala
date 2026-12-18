@@ -45,7 +45,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
   /**
     * A store whose leases are short, so that what a crash leaves is taken again soon.
     */
-  private def crashingStore(): WatchedStore[Kept] = {
+  private def crashingStore(): WatchedStore = {
     val store = newStore()
     store.lease = Some(100.millis)
     store
@@ -230,7 +230,8 @@ abstract class PoliciesSpec extends RuntimeSuite {
 
   test("a failing capability is retried, then becomes a dead letter that doesn't block the events after it, and can be replayed") {
     val (transfers, notices) = (FakeTransfers(), FakeNotices())
-    transfers.before = (_, amount) => if (amount == 10) throw new IOException(s"the bank refused $amount")
+    // A message that was cut in the middle of a character.
+    transfers.before = (_, amount) => if (amount == 10) throw new IOException(s"the bank refused $amount \ud83d")
     val refunding            = Runtime(Refunding, newStore(), transfers, notices)
     useRuntimes(refunding) {
       refunding.send(Refund("ann", Ask(10)))
@@ -252,7 +253,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
       }
       assertEquals(
         (letter.policy, letter.aggregate, letter.instance, letter.event, letter.error, letter.attempts),
-        ("Refunds", "Refund", "ann", "Asked(10)", "java.io.IOException: the bank refused 10", 3)
+        ("Refunds", "Refund", "ann", "Asked(10)", "java.io.IOException: the bank refused 10 ?", 3)
       )
 
       transfers.before = (_, _) => ()

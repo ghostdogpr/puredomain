@@ -25,7 +25,7 @@ abstract class ZioPoliciesSpec extends munit.ZSuite with Stores {
     def tell(to: String, text: String)(using call: CallKey): Unit = notice.await
   }
 
-  private def refundingLayer(store: WatchedStore[Kept], transfers: Transfers, notices: ZioNotices) =
+  private def refundingLayer(store: WatchedStore, transfers: Transfers, notices: ZioNotices) =
     ZioRuntime.layer(Refunding, store, transfers, notices)
 
   private def refunds = ZIO.service[ZioRuntime[Refunding.type]]

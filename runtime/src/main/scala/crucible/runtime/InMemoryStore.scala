@@ -7,42 +7,34 @@ import scala.concurrent.duration.FiniteDuration
 
 import crucible.runtime.Store.*
 
-/**
-  * A [[Store]] that keeps the values themselves, so it can keep any type.
-  */
-final class InMemoryStore private[runtime] () extends Store {
+final private[runtime] class InMemoryStore extends Store {
   import InMemoryStore.*
-
-  type Stored    = Any
-  type Format[A] = AsIs[A]
 
   private val data = new AtomicReference(Data(Map.empty, Map.empty, Map.empty, 0L, 0L))
 
-  def records: AsIs[Record[Any]] = AsIs.any
-
-  def get(partition: Partition[Any], keys: Set[Key[Any]]): Map[Key[Any], Versioned[Any]] = {
+  def get(partition: Partition, keys: Set[Key]): Map[Key, Versioned] = {
     val values = data.get.values
     keys.flatMap(key => values.get((partition, key)).map(key -> _)).toMap
   }
 
-  def read(partition: Partition[Any], stream: Key[Any], after: Long): Vector[Any] = {
+  def read(partition: Partition, stream: Key, after: Long): Vector[String] = {
     val entries = data.get.stream(partition, stream)
     entries.drop(after.min(entries.size).toInt)
   }
 
-  def write(partition: Partition[Any], batch: Batch[Any]): Boolean = update { data =>
+  def write(partition: Partition, batch: Batch): Boolean = update { data =>
     val isStale = batch.finish.exists(f => !data.line(partition, f.claim.queue).token.contains(f.claim.token))
     if (isStale || batch.expect.exists((key, version) => data.version(partition, key) != version)) (data, false)
     else {
       val values  = batch.put.map((key, value) => (partition, key) -> Versioned(data.version(partition, key) + 1, value))
       val streams = batch.append.map((key, entries) => (partition, key) -> (data.stream(partition, key) ++ entries))
       val rest    = batch.finish.foldLeft(data)((data, f) => data.updateLine(partition, f.claim.queue)(_.finish(f, data.now)))
-      val lines   = batch.add.foldLeft(rest)((data, a) => data.updateLine(partition, a.queue)(_.add(a.values, data.now + a.after.toMillis.max(0L))))
+      val lines   = batch.add.foldLeft(rest)((data, a) => data.updateLine(partition, a.queue)(_.add(a.values, data.now + a.after.toMillis)))
       (lines.copy(values = data.values ++ values, streams = data.streams ++ streams), true)
     }
   }
 
-  def take(queues: List[String], lease: FiniteDuration, limit: Int): Option[Claim[Any]] = update { data =>
+  def take(queues: List[String], lease: FiniteDuration, limit: Int): Option[Claim] = update { data =>
     val candidates = data.lines.iterator.filter { case ((_, queue), line) => queues.contains(queue) && line.readyAt.exists(_ <= data.now) }
     candidates.minByOption(_._2.readyAt) match {
       case Some(((partition, queue), line)) =>
@@ -54,7 +46,7 @@ final class InMemoryStore private[runtime] () extends Store {
     }
   }
 
-  def list(key: Key[Any]): Map[Partition[Any], Versioned[Any]] = data.get.values.collect { case ((partition, `key`), value) => partition -> value }
+  def list(key: Key): Map[Partition, Versioned] = data.get.values.collect { case ((partition, `key`), value) => partition -> value }
 
   @tailrec private def update[A](change: Data => (Data, A)): A = {
     val before     = data.get
@@ -64,53 +56,41 @@ final class InMemoryStore private[runtime] () extends Store {
   }
 }
 
-object InMemoryStore {
-
-  /**
-    * The format of every type, which keeps its values as they are.
-    */
-  final class AsIs[A] private[InMemoryStore] () extends Store.Format[A, Any] {
-    def encode(value: A): Any  = value
-    def decode(stored: Any): A = stored.asInstanceOf[A]
-  }
-
-  object AsIs {
-    given any: [A] => AsIs[A] = new AsIs[A]
-  }
+private[runtime] object InMemoryStore {
 
   // Times are in milliseconds.
   final private case class Data(
-    values: Map[(Partition[Any], Key[Any]), Versioned[Any]],
-    streams: Map[(Partition[Any], Key[Any]), Vector[Any]],
+    values: Map[(Partition, Key), Versioned],
+    streams: Map[(Partition, Key), Vector[String]],
     // By partition and queue. A line without entries isn't kept.
-    lines: Map[(Partition[Any], String), Line],
+    lines: Map[(Partition, String), Line],
     token: Long,
     now: Long
   ) {
-    def stream(partition: Partition[Any], key: Key[Any]): Vector[Any] = streams.getOrElse((partition, key), Vector.empty)
-    def version(partition: Partition[Any], key: Key[Any]): Long       =
+    def stream(partition: Partition, key: Key): Vector[String] = streams.getOrElse((partition, key), Vector.empty)
+    def version(partition: Partition, key: Key): Long          =
       values.get((partition, key)).fold(stream(partition, key).size.toLong)(_.version)
-    def line(partition: Partition[Any], queue: String): Line          = lines.getOrElse((partition, queue), Line(Vector.empty, None, 0L))
+    def line(partition: Partition, queue: String): Line        = lines.getOrElse((partition, queue), Line(Vector.empty, None, 0L))
 
-    def updateLine(partition: Partition[Any], queue: String)(change: Line => Line): Data = {
+    def updateLine(partition: Partition, queue: String)(change: Line => Line): Data = {
       val line = change(this.line(partition, queue))
       copy(lines = if (line.entries.isEmpty) lines - ((partition, queue)) else lines.updated((partition, queue), line))
     }
   }
 
-  final private case class Entry(due: Long, value: Any)
+  final private case class Entry(due: Long, value: String)
 
   // `entries` are in the order in which they are due. `token` is that of the last take, until it is finished, and nothing can
   // be taken before `free`.
   final private case class Line(entries: Vector[Entry], token: Option[Long], free: Long) {
     def readyAt: Option[Long] = entries.headOption.map(_.due.max(free))
 
-    def finish(how: Finish[Any], now: Long): Line = how match {
+    def finish(how: Finish, now: Long): Line = how match {
       case Finish.Remove(_, done)          => Line(entries.drop(done), None, now)
-      case Finish.Replace(_, first, after) => Line(entries.take(1).map(_.copy(value = first)) ++ entries.drop(1), None, now + after.toMillis.max(0L))
+      case Finish.Replace(_, first, after) => Line(entries.take(1).map(_.copy(value = first)) ++ entries.drop(1), None, now + after.toMillis)
     }
 
-    def add(values: Vector[Any], due: Long): Line = {
+    def add(values: Vector[String], due: Long): Line = {
       val additions       = values.map(Entry(due, _))
       val (before, after) = if (entries.lastOption.forall(_.due <= due)) (entries, Vector.empty) else entries.span(_.due <= due)
       copy(entries = before ++ additions ++ after)

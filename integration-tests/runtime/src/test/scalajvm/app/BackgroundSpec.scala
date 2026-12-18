@@ -37,7 +37,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
 
   // Closes the runtime that `open` opens on `store` during its first call `at`, which swallows the interruption, and returns
   // how many reads and writes it made.
-  private def closeDuring(at: Call, store: WatchedStore[Kept])(open: => AutoCloseable): Int = {
+  private def closeDuring(at: Call, store: WatchedStore)(open: => AutoCloseable): Int = {
     val gate = new Gate
     store.before = {
       case `at` if gate.reached.getCount > 0 =>
@@ -129,6 +129,15 @@ abstract class BackgroundSpec extends RuntimeSuite {
     }
   }
 
+  test("a command scheduled with a negative delay is sent at once, after those that were due before it") {
+    val store  = newStore()
+    val sender = Runtime(Alarms, store.node())
+    sender.close()
+    sender.send(Alarm("a", Alarm.Command.Set(early = false)), "ann")
+    sender.send(Alarm("a", Alarm.Command.Set(early = false, after = crucible.hours(-1))), "bob")
+    useRuntimes(Runtime(Alarms, store))(eventually(sender.read(Rings("a")), List("ann", "bob")))
+  }
+
   test("a runtime with an older version of a view leaves it the events of an aggregate that only the newer one reads") {
     val store    = newStore()
     val (old, b) = (Runtime(Before.Loyalty, store.node()), Runtime(Loyalty, store.node()))
@@ -171,7 +180,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
 
   // A runtime that is held before it reads works on the latest values, so only its claim, or the versions that a key of a view
   // has, tell that it is late.
-  private def testLate(what: String, at: Call = Call.Get)(body: (WatchedStore[Kept], WatchedStore[Kept], Gate) => Unit): Unit =
+  private def testLate(what: String, at: Call = Call.Get)(body: (WatchedStore, WatchedStore, Gate) => Unit): Unit =
     test(s"a runtime that is late $what changes nothing after another one did it") {
       val shared = newStore()
       val slow   = shared.node()

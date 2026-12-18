@@ -10,7 +10,7 @@ import scala.util.control.NonFatal
 
 import com.augustnagro.magnum.{batchUpdate, sql, DbCodec, DbCon, Frag, Transactor}
 
-import crucible.postgres.internal.{Tables, Texts}
+import crucible.postgres.internal.Tables
 import crucible.runtime.{Json, Store, StoreFailure}
 import crucible.runtime.Store.*
 
@@ -21,52 +21,44 @@ import crucible.runtime.Store.*
   * Using.resource(Runtime(Shop, store, BankPayments(bank)))(serve)
   * }}}
   * The application owns `dataSource`, such as a pool of connections, and closes it after its runtimes.
-  *
-  * Where the runtime is created, the codec of each type of the model is derived with jsoniter-scala's
-  * `JsonCodecMaker.make`, unless a `JsonValueCodec` of the type is given there.
   */
 final class PostgresStore private (transactor: Transactor) extends Store {
   import PostgresStore.{*, given}
 
-  type Stored    = String
-  type Format[A] = Json[A]
-
-  def records: Store.Format[Record[String], String] = Texts.records
-
-  def get(partition: Partition[String], keys: Set[Key[String]]): Map[Key[String], Versioned[String]] = attempt {
+  def get(partition: Partition, keys: Set[Key]): Map[Key, Versioned] = attempt {
     val byText = keys.map(key => text(key) -> key).toMap
     val found  = transactor.connect {
       sql"""SELECT key, version, value FROM crucible_keys
-            WHERE key IN (SELECT json_array_elements_text(${Texts.array(byText.keys.toList)}::json)) AND ${in(partition)} AND value IS NOT NULL"""
-        .query[(String, Versioned[String])]
+            WHERE key IN (SELECT json_array_elements_text(${Texts.encode(byText.keys.toList)}::json)) AND ${in(partition)} AND value IS NOT NULL"""
+        .query[(String, Versioned)]
         .run()
     }
     found.flatMap((key, value) => byText.get(key).map(_ -> value)).toMap
   }
 
-  def read(partition: Partition[String], stream: Key[String], after: Long): Vector[String] = attempt {
+  def read(partition: Partition, stream: Key, after: Long): Vector[String] = attempt {
     transactor.connect {
       sql"""SELECT entry FROM crucible_stream_entries
             WHERE key = ${text(stream)} AND ${in(partition)} AND position > $after ORDER BY position""".query[String].run()
     }
   }
 
-  def list(key: Key[String]): Map[Partition[String], Versioned[String]] = attempt {
+  def list(key: Key): Map[Partition, Versioned] = attempt {
     transactor.connect {
       sql"SELECT name, id, version, value FROM crucible_keys WHERE key = ${text(key)} AND value IS NOT NULL"
-        .query[(Partition[String], Versioned[String])]
+        .query[(Partition, Versioned)]
         .run()
         .toMap
     }
   }
 
-  def write(partition: Partition[String], batch: Batch[String]): Boolean = attempt {
+  def write(partition: Partition, batch: Batch): Boolean = attempt {
     orIfConcurrent(false)(boundary(transactor.transact(writeBatch(partition, batch))))
   }
 
   // It locks every row that it checks or changes, in the same order as other writes so that they don't deadlock, and changes
   // them once every check passed. A check that fails rolls back the rows that the locks inserted.
-  private def writeBatch(partition: Partition[String], batch: Batch[String])(using DbCon, boundary.Label[Boolean]): Boolean = {
+  private def writeBatch(partition: Partition, batch: Batch)(using DbCon, boundary.Label[Boolean]): Boolean = {
     def line(queue: String) = sql"queue = $queue AND ${in(partition)}"
     val versions            = lockKeys(partition, batch.expect.keySet ++ batch.put.keys ++ batch.append.keys)
     val tokens              = lockLines(partition, batch.finish.map(_.claim.queue).toSet ++ batch.add.map(_.queue))
@@ -93,7 +85,7 @@ final class PostgresStore private (transactor: Transactor) extends Store {
           0L
         case Finish.Replace(_, entry, after) =>
           sql"UPDATE crucible_queue_entries SET value = $entry WHERE $claim AND seq IN ($order LIMIT 1)".update.run(): Unit
-          after.toMillis.max(0L)
+          after.toMillis
       }
       sql"UPDATE crucible_lines SET token = NULL, free = clock + $after WHERE $claim".update.run(): Unit
     }
@@ -101,7 +93,7 @@ final class PostgresStore private (transactor: Transactor) extends Store {
     batch.add.foreach { a =>
       batchUpdate(a.values) { value =>
         sql"""INSERT INTO crucible_queue_entries (queue, name, id, due, value)
-              SELECT queue, name, id, clock + ${a.after.toMillis.max(0L)}, $value FROM crucible_lines WHERE ${line(a.queue)}""".update
+              SELECT queue, name, id, clock + ${a.after.toMillis}, $value FROM crucible_lines WHERE ${line(a.queue)}""".update
       }: Unit
     }
     tokens.keys.foreach { queue =>
@@ -112,7 +104,7 @@ final class PostgresStore private (transactor: Transactor) extends Store {
   }
 
   // Each lock inserts the row that it locks if there is none, so that a check that it is missing holds until the commit.
-  private def lockKeys(partition: Partition[String], keys: Set[Key[String]])(using DbCon): Map[Key[String], Long] =
+  private def lockKeys(partition: Partition, keys: Set[Key])(using DbCon): Map[Key, Long] =
     keys.toList
       .sortBy(text)
       .flatMap { key =>
@@ -123,24 +115,24 @@ final class PostgresStore private (transactor: Transactor) extends Store {
       .toMap
 
   // It also moves the clock of each line to now, unless the clock of the database went back.
-  private def lockLines(partition: Partition[String], queues: Set[String])(using DbCon): Map[String, Option[Long]] =
+  private def lockLines(partition: Partition, queues: Set[String])(using DbCon): Map[String, Option[Long]] =
     queues.toList.sorted.flatMap { queue =>
       sql"""INSERT INTO crucible_lines (queue, name, id, free, clock) VALUES ($queue, ${partition.name}, ${partition.id}, 0, $Now)
             ON CONFLICT (queue, name, id) DO UPDATE SET clock = greatest(crucible_lines.clock, EXCLUDED.clock)
             RETURNING token""".query[Option[Long]].run().map(queue -> _)
     }.toMap
 
-  def take(queues: List[String], lease: FiniteDuration, limit: Int): Option[Claim[String]] = attempt {
+  def take(queues: List[String], lease: FiniteDuration, limit: Int): Option[Claim] = attempt {
     orIfConcurrent(None)(transactor.transact {
       val taken = sql"""UPDATE crucible_lines AS l SET token = nextval('crucible_tokens'), clock = t.now, free = t.now + ${lease.toMillis}
                         FROM (
                           SELECT queue, name, id, greatest(clock, $Now) AS now FROM crucible_lines
-                          WHERE queue IN (SELECT json_array_elements_text(${Texts.array(queues)}::json))
+                          WHERE queue IN (SELECT json_array_elements_text(${Texts.encode(queues)}::json))
                             AND head IS NOT NULL AND greatest(head, free) <= $Now
                           ORDER BY greatest(head, free) LIMIT 1 FOR UPDATE SKIP LOCKED
                         ) AS t
                         WHERE l.queue = t.queue AND l.name = t.name AND l.id = t.id
-                        RETURNING l.queue, l.name, l.id, l.token, l.clock""".query[(String, Partition[String], Long, Long)].run()
+                        RETURNING l.queue, l.name, l.id, l.token, l.clock""".query[(String, Partition, Long, Long)].run()
       taken.headOption.map { (queue, partition, token, now) =>
         val entries = sql"""SELECT value FROM crucible_queue_entries WHERE queue = $queue AND ${in(partition)} AND due <= $now
                             ORDER BY due, seq LIMIT $limit""".query[String].run()
@@ -166,15 +158,16 @@ object PostgresStore {
   // Postgres can look up in an index, unlike `clock_timestamp()`.
   private val Now = sql"(extract(epoch FROM statement_timestamp()) * 1000)::bigint"
 
-  // A key as one text: its names as a JSON array, then the JSON text of its id, so that two keys that differ have texts that
-  // differ.
-  private def text(key: Key[String]): String = Texts.array(key.names) + key.id.getOrElse("")
+  // Several texts as one, a JSON array, as Postgres takes them in a query.
+  private val Texts: Json[List[String]] = Json.derived
 
-  private given DbCodec[Versioned[String]] = DbCodec[(Long, String)].biMap(Versioned(_, _), value => (value.version, value.value))
+  private def text(key: Key): String = Texts.encode(key.names)
 
-  private given DbCodec[Partition[String]] = DbCodec[(String, String)].biMap(Partition(_, _), partition => (partition.name, partition.id))
+  private given DbCodec[Versioned] = DbCodec[(Long, String)].biMap(Versioned(_, _), value => (value.version, value.value))
 
-  private def in(partition: Partition[String]): Frag = sql"name = ${partition.name} AND id = ${partition.id}"
+  private given DbCodec[Partition] = DbCodec[(String, String)].biMap(Partition(_, _), partition => (partition.name, partition.id))
+
+  private def in(partition: Partition): Frag = sql"name = ${partition.name} AND id = ${partition.id}"
 
   // Errors that Postgres stops a transaction with because of another one at the same time. The sorted locks prevent them at READ
   // COMMITTED, but a database or a pool can default to a stricter isolation level.

@@ -1,49 +1,48 @@
 package crucible.runtime.internal
 
+import java.nio.charset.StandardCharsets.UTF_8
 import java.util.UUID
 
 import scala.concurrent.duration.*
 import scala.util.control.NonFatal
 
-import crucible.{CallKey, Decider, Policy, Request}
+import crucible.{CallKey, Policy, Request}
 import crucible.internal.Members
 import crucible.runtime.{DeadLetter, Formats, IdReuse, Store, StoreFailure}
-import crucible.runtime.Formats.convert
 import crucible.runtime.Store.*
-import crucible.runtime.internal.DeadLetters.Letter
+import crucible.runtime.internal.Records.{Job, Letter}
 
 /**
   * Runs the jobs of `bound`'s policy for the events of `source`, each from the start after a failure or a crash, with the
   * same keys. A failed job keeps its place in the queue, before the later events of its instance, with the number of its
   * failures, until its retry.
   */
-final private[runtime] class Jobs[C, V](
+final private[runtime] class Jobs[C](
   bound: Policy.Bound[?],
-  source: Formats.Aggregate[C, V, ?, ?, ?, ?],
-  store: Store { type Stored = V },
-  targets: Decider -> Instances[C, V, ?],
-  letters: DeadLetters[V],
+  source: Formats.Aggregate[C, ?, ?, ?, ?, ?],
+  store: Store,
+  targets: List[Instances[C, ?]],
+  letters: DeadLetters,
   background: Background
 ) {
   import Jobs.*
 
   private val name    = Members.name(bound.policy)
   private val retries = bound.policy.retries
-  private val records = store.records
 
-  val work: Work[V] = new Work[V](queue(name, source.name), apart = true)(id => s"$name's handling of an event of ${source.name} $id")(handle)
+  val work: Work = new Work(queue(name, source.name), apart = true)(id => s"$name's handling of an event of ${source.name} $id")(handle)
 
   /**
     * Runs the first job of the instance of `taken`.
     */
-  private def handle(taken: Claim[V]): Unit =
-    convert(taken.entries.headOption.map(records.decode) match {
-      case Some(Record(List(job, attempts), List(event))) =>
-        new Run(taken, job, event, attempts.toInt + 1, source.id.decode(taken.partition.id), source.event.decode(event))
-      case other                                          => throw new IllegalArgumentException(s"$other isn't the job of a policy.")
-    }).run()
+  private def handle(taken: Claim): Unit =
+    taken.entries.headOption.foreach { entry =>
+      val job = Records.job.decode(entry)
+      new Run(taken, job, source.id.decode(taken.partition.id), source.event.decode(job.event)).run()
+    }
 
-  final private class Run(taken: Claim[V], job: String, encoded: V, attempt: Int, id: Any, event: Any) extends Policy.Job {
+  final private class Run(taken: Claim, job: Job, id: Any, event: Any) extends Policy.Job {
+    private val attempt  = job.failures + 1
     private var position = 0
     // Whether the policy can still call and send: not once the run is over, by a function that a case kept.
     private var open     = true
@@ -69,7 +68,7 @@ final private[runtime] class Jobs[C, V](
       case (None, None)                           => Work.finish(store, Finish.Remove(taken, 1))
       case (None, Some(error)) if NonFatal(error) =>
         if (attempt >= retries.attempts) bury(error.toString)
-        else Work.finish(store, convert(Finish.Replace(taken, jobEntry(store, job, attempt, encoded), delay)))
+        else Work.finish(store, Finish.Replace(taken, Records.job.encode(job.copy(failures = attempt)), delay))
       case (None, Some(error))                    => throw error
     }
 
@@ -81,7 +80,7 @@ final private[runtime] class Jobs[C, V](
 
     def send[E, A](request: Request[?, E, A], context: request.aggregate.Context): Either[E, A] = {
       val as = key()
-      try targets(request.aggregate).sendFor(request, context, as)
+      try Engine.instancesOf(targets, request.aggregate).send(request.id, request.command, context, Some(as))(request.decide)
       catch {
         case error: (IdReuse | StoreFailure) =>
           unsent = unsent.orElse(Some(error))
@@ -96,13 +95,16 @@ final private[runtime] class Jobs[C, V](
       if (!open) throw new IllegalStateException(s"$name can only call its capabilities and send commands while it handles an event.")
       background.proceed()
       position += 1
-      s"$name/$job/${position - 1}"
+      s"$name/${job.id}/${position - 1}"
     }
 
     private def bury(error: String): Unit = {
-      val letter = DeadLetter(UUID.randomUUID().toString, name, source.name, id.toString, event.toString, error, attempt)
-      letters.add(Letter(letter, job, encoded), taken)
+      val letter = DeadLetter(UUID.randomUUID().toString, name, source.name, repair(id.toString), repair(event.toString), repair(error), attempt)
+      letters.add(Letter(letter, job.copy(failures = 0)), taken)
     }
+
+    // A text that was cut in the middle of a character can't be encoded, and the job would run again for ever.
+    private def repair(text: String): String = new String(text.getBytes(UTF_8), UTF_8)
 
     private def delay: FiniteDuration = {
       val (first, max) = (retries.first.millis, retries.max.millis)
@@ -115,10 +117,4 @@ final private[runtime] class Jobs[C, V](
 private[runtime] object Jobs {
 
   def queue(policy: String, aggregate: String): String = s"policy/$policy/$aggregate"
-
-  /**
-    * The entry of the job `job` for `event`, which failed `attempts` times.
-    */
-  def jobEntry[V](store: Store { type Stored = V }, job: String, attempts: Int, event: V): V =
-    store.records.encode(Record(List(job, attempts.toString), List(event)))
 }

@@ -5,55 +5,50 @@ import scala.quoted.*
 
 import crucible.{EventSourced, Model, Policy, StateMachine, View}
 import crucible.internal.Members
-import crucible.runtime.Formats
-import crucible.runtime.Store.Format
+import crucible.runtime.{Formats, Json}
 
 /**
-  * Finds the format of each type of a model at the user's `Runtime(Shop, store)`, and reports there everything that
+  * Finds the [[Json]] of each type of a model at the user's `Runtime(Shop, store)`, and reports there everything that
   * prevents the runtime from running the model.
   */
 object FormatsMacro {
 
-  def derive[C: Type, G: Type, W: Type, V: Type, F[_]: Type](using Quotes): Expr[Formats[C, G, W, V, F]] = {
+  def derive[C: Type, G: Type, W: Type](using Quotes): Expr[Formats[C, G, W]] = {
     import quotes.reflect.*
 
     var problems = List.empty[String]
 
-    def abortUnknown(other: String): Nothing                                           = report.errorAndAbort(
+    def abortUnknown(other: String): Nothing                                        = report.errorAndAbort(
       s"The members of the model are unknown here, since its type lists $other, which isn't an object. Declare the model as a val whose type lists its objects, such as val Shop = Model[Customer](Order)."
     )
-    def show(t: TypeRepr): String                                                      = t.show(using Printer.TypeReprShortCode)
-    def none[A: Type]: Expr[Format[A, V]]                                              = '{ Formats.none[A, V] }
-    def format[A: Type](what: String): Expr[Format[A, V]]                              = Implicits.search(TypeRepr.of[F[A]].dealias) match {
-      case found: ImplicitSearchSuccess   => found.tree.asExprOf[Format[A, V]]
+    def show(t: TypeRepr): String                                                   = t.show(using Printer.TypeReprShortCode)
+    def none[A: Type]: Expr[Json[A]]                                                = '{ new Json[A](Codecs.none) }
+    def format[A: Type](what: String): Expr[Json[A]]                                = Implicits.search(TypeRepr.of[Json[A]]) match {
+      case found: ImplicitSearchSuccess   => found.tree.asExprOf[Json[A]]
       case failure: ImplicitSearchFailure =>
-        // An explanation can be long, such as the log of a derivation, whose first lines say what is missing. One that only
-        // repeats the type that was searched says nothing more.
-        val lines = failure.explanation.linesIterator.map(_.trim).filter(_.nonEmpty).take(2).toList
-        val why   =
-          if (lines.exists(l => l.startsWith("no implicit values") || l.startsWith("Found:"))) "the store has no format for it."
-          else lines.mkString(" ")
+        // An explanation can be long, and its first lines say what is missing.
+        val why = failure.explanation.linesIterator.map(_.trim).filter(_.nonEmpty).take(2).mkString(" ")
         problems ::= s"$what, ${show(TypeRepr.of[A])}: $why"
         none[A]
     }
-    def member(of: Symbol, name: String): TypeRepr                                     = of.termRef.select(of.moduleClass.typeMember(name)).dealias
+    def member(of: Symbol, name: String): TypeRepr                                  = of.termRef.select(of.moduleClass.typeMember(name)).dealias
     // Not a type that the object leaves abstract, such as the events of an aggregate that emits none. An opaque type looks
     // abstract too.
-    def isDeclared(t: TypeRepr): Boolean                                               =
+    def isDeclared(t: TypeRepr): Boolean                                            =
       !t.typeSymbol.isAbstractType || t.typeSymbol.flags.is(Flags.Opaque)
-    def types(union: TypeRepr): List[TypeRepr]                                         = union.dealias match {
+    def types(union: TypeRepr): List[TypeRepr]                                      = union.dealias match {
       case OrType(a, b)                    => types(a) ++ types(b)
       case t if t =:= TypeRepr.of[Nothing] => Nil
       case t if !isDeclared(t)             => Nil
       case t                               => List(t)
     }
-    def nameOf(t: TypeRepr): String                                                    = t match {
+    def nameOf(t: TypeRepr): String                                                 = t match {
       case one: TermRef    => one.name
       case ConstantType(c) => String.valueOf(c.value)
       case _               => t.typeSymbol.name.stripSuffix("$")
     }
-    def instanceOf(t: TypeRepr): Expr[Any -> Boolean]                                  = t.asType match { case '[a] => '{ (x: Any) => x.isInstanceOf[a] } }
-    def isA(t: TypeRepr, command: String): Expr[Any -> Boolean]                        = t match {
+    def instanceOf(t: TypeRepr): Expr[Any -> Boolean]                               = t.asType match { case '[a] => '{ (x: Any) => x.isInstanceOf[a] } }
+    def isA(t: TypeRepr, command: String): Expr[Any -> Boolean]                     = t match {
       // The objects and the constants.
       case _ if t.isSingleton           => instanceOf(t)
       // Type arguments are erased, and the names of the types have been checked to differ.
@@ -62,7 +57,7 @@ object FormatsMacro {
         problems ::= s"a rejection of $command, ${show(t)}: it can't be told apart from the other ones when it is stored."
         '{ (_: Any) => false }
     }
-    def outcomes(command: String, rejection: TypeRepr, reply: TypeRepr)                = {
+    def outcomes(command: String, rejection: TypeRepr, reply: TypeRepr)             = {
       val rejections = types(rejection)
       rejections.groupBy(nameOf).foreach { (name, same) =>
         if (same.sizeIs > 1)
@@ -70,16 +65,16 @@ object FormatsMacro {
       }
       val stored     = rejections.map { t =>
         val is = if (rejections.sizeIs == 1) '{ (_: Any) => true } else isA(t, command)
-        t.asType match { case '[e] => '{ new Formats.Rejection[V, e](${ Expr(nameOf(t)) }, $is, ${ format[e](s"a rejection of $command") }) } }
+        t.asType match { case '[e] => '{ new Formats.Rejection(${ Expr(nameOf(t)) }, $is, ${ format[e](s"a rejection of $command") }) } }
       }
       val replied    = reply.asType match {
         case '[Nothing] => none[Nothing]
         case '[a]       => format[a](s"the reply of $command")
       }
-      '{ new Formats.Outcomes[V]($replied, ${ Expr.ofList(stored) }) }
+      '{ new Formats.Outcomes($replied, ${ Expr.ofList(stored) }) }
     }
     // The outcomes of each command of an aggregate, which declares them in what it extends.
-    def byCommand[T: Type](base: Symbol, name: String): Expr[T -> Formats.Outcomes[V]] = {
+    def byCommand[T: Type](base: Symbol, name: String): Expr[T -> Formats.Outcomes] = {
       def elements(t: TypeRepr): List[TypeRepr] = t.dealias match {
         case AppliedType(_, List(one, rest)) => one :: elements(rest)
         case _                               => Nil
@@ -89,22 +84,33 @@ object FormatsMacro {
           val each = elements(TypeRepr.of[cases]).map { t =>
             val command = s"$name.${nameOf(t)}"
             (t.asType match {
-              case '[c] if Expr.summon[Mirror.SumOf[c]].isDefined => '{ ${ byCommand[c](base, name) }.asInstanceOf[Any -> Formats.Outcomes[V]] }
+              case '[c] if Expr.summon[Mirror.SumOf[c]].isDefined => '{ ${ byCommand[c](base, name) }.asInstanceOf[Any -> Formats.Outcomes] }
               case _                                              =>
                 val one = t.baseType(base).typeArgs match {
                   case List(e, a) => outcomes(command, e, a)
                   case _          => outcomes(command, TypeRepr.of[Nothing], TypeRepr.of[Nothing])
                 }
                 '{ val formats = $one; (_: Any) => formats }
-            }): Expr[Any -> Formats.Outcomes[V]]
+            }): Expr[Any -> Formats.Outcomes]
           }
           '{ val all = Vector(${ Varargs(each) }*); (command: T) => all($m.ordinal(command))(command) }
         case _                                                                 =>
           problems ::= s"$name's Command: its commands are unknown, since it isn't an enum or a sealed type."
-          '{ (_: T) => new Formats.Outcomes[V](Formats.none[Nothing, V], Nil) }
+          '{ (_: T) => new Formats.Outcomes(${ none[Nothing] }, Nil) }
       }
     }
-    def aggregate(one: Symbol): Expr[Formats.Aggregate[C, V, ?, ?, ?, ?]]              = {
+    def aggregate(
+      one: Symbol,
+      context: Expr[Json[C]]
+    ): Expr[Formats.Aggregate[C, ?, ?, ?, ?, ?]]                                    =
+      if (member(one, "Context") =:= TypeRepr.of[Unit]) formatsOf[Unit](one, '{ new Json[Unit](Codecs.unit) }, '{ (_: C) => () })
+      else formatsOf[C](one, context, '{ (context: C) => context })
+    // The formats of an aggregate that reads an `X`.
+    def formatsOf[X: Type](
+      one: Symbol,
+      context: Expr[Json[X]],
+      contextOf: Expr[C -> X]
+    ): Expr[Formats.Aggregate[C, ?, ?, ?, ?, ?]]                                    = {
       val name        = one.name
       def is[A: Type] = one.termRef <:< TypeRepr.of[A]
       val event       = member(one, "Event")
@@ -122,15 +128,29 @@ object FormatsMacro {
               val each  = outcomes(name, if (isDeclared(error)) OrType(known, error) else known, TypeRepr.of[Unit])
               '{ val formats = $each; (_: command) => formats }
             } else byCommand[command](one.moduleClass.typeMember("Command"), name)
-          val itself   = Ref(one).asExprOf[Model.Member[C] { type Id = id; type State = state; type Event = ev; type AnyCommand = command }]
-          '{ new Formats.Aggregate[C, V, id, state, ev, command]($itself, ${ Expr(name) }, $ids, $states, $events, $commands, $results) }
+          val itself   = Ref(one).asExprOf[
+            Model.Member[C] { type Context = X; type Id = id; type State = state; type Event = ev; type AnyCommand = command }
+          ]
+          '{
+            new Formats.Aggregate[C, X, id, state, ev, command](
+              $itself,
+              ${ Expr(name) },
+              $context,
+              $contextOf,
+              $ids,
+              $states,
+              $events,
+              $commands,
+              $results
+            )
+          }
       }
     }
-    def view(one: Symbol): Expr[Formats.View[V, ?, ?]]                                 =
+    def view(one: Symbol): Expr[Formats.View[?, ?]]                                 =
       (member(one, "Key").asType, member(one, "Value").asType).runtimeChecked match {
         case ('[key], '[value]) =>
           '{
-            new Formats.View[V, key, value](
+            new Formats.View[key, value](
               ${ Ref(one).asExprOf[View[key, value]] },
               ${ Expr(one.name) },
               ${ format[key](s"${one.name}'s keys") },
@@ -139,10 +159,6 @@ object FormatsMacro {
           }
       }
 
-    if (!isDeclared(TypeRepr.of[F[Unit]]))
-      report.errorAndAbort(
-        "The type of the store doesn't say how it stores values. Give the runtime a store whose type is its own, such as InMemoryStore, instead of Store."
-      )
     val aggregates        = Members.objects(TypeRepr.of[G])(abortUnknown)
     val (policies, views) = Members.objects(TypeRepr.of[W])(abortUnknown).partition(_.termRef <:< TypeRepr.of[Policy[?]])
     (aggregates ++ views ++ policies).groupBy(_.name).foreach { (name, same) =>
@@ -152,9 +168,9 @@ object FormatsMacro {
         )
     }
     val formats           = '{
-      new Formats[C, G, W, V, F](
-        ${ format[C]("the context") },
-        ${ Expr.ofList(aggregates.map(aggregate)) },
+      val context = ${ format[C]("the context") }
+      new Formats[C, G, W](
+        ${ Expr.ofList(aggregates.map(aggregate(_, 'context))) },
         ${ Expr.ofList(views.map(view)) }
       )
     }

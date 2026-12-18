@@ -15,11 +15,8 @@ import crucible.runtime.Store.*
   * One node's connection to a store that it shares with others, which `open` opens. A test counts its calls, shortens its
   * leases and makes it fail or wait.
   */
-class WatchedStore[V](open: () => Store { type Stored = V }) extends Store {
+class WatchedStore(open: () => Store) extends Store {
   import WatchedStore.Call
-
-  type Stored    = V
-  type Format[A] = Text[A, V]
 
   private val shared = open()
   private val made   = new ConcurrentLinkedQueue[Call]
@@ -27,7 +24,7 @@ class WatchedStore[V](open: () => Store { type Stored = V }) extends Store {
   /**
     * The connection of another node to the same store.
     */
-  def node(): WatchedStore[V] = new WatchedStore(open)
+  def node(): WatchedStore = new WatchedStore(open)
 
   def calls(which: PartialFunction[Call, Any]): Int = made.asScala.count(which.isDefinedAt)
 
@@ -49,19 +46,17 @@ class WatchedStore[V](open: () => Store { type Stored = V }) extends Store {
     run
   }
 
-  def records: Store.Format[Record[V], V] = shared.records
-
-  def get(partition: Partition[V], keys: Set[Key[V]]): Map[Key[V], Versioned[V]] = reach(Call.Get)(shared.get(partition, keys))
-  def read(partition: Partition[V], stream: Key[V], after: Long): Vector[V]      = reach(Call.Read)(shared.read(partition, stream, after))
-  def list(key: Key[V]): Map[Partition[V], Versioned[V]]                         = reach(Call.List)(shared.list(key))
-  def write(partition: Partition[V], batch: Batch[V]): Boolean                   =
+  def get(partition: Partition, keys: Set[Key]): Map[Key, Versioned]       = reach(Call.Get)(shared.get(partition, keys))
+  def read(partition: Partition, stream: Key, after: Long): Vector[String] = reach(Call.Read)(shared.read(partition, stream, after))
+  def list(key: Key): Map[Partition, Versioned]                            = reach(Call.List)(shared.list(key))
+  def write(partition: Partition, batch: Batch): Boolean                   =
     reach(batch.finish match {
       case Some(Finish.Remove(_, done)) if done > 0 => Call.Finish(done)
       case Some(Finish.Replace(_, _, _))            => Call.Finish(0)
       case _                                        => Call.Write
     })(shared.write(partition, batch))
 
-  def take(queues: List[String], lease: FiniteDuration, limit: Int): Option[Claim[V]] =
+  def take(queues: List[String], lease: FiniteDuration, limit: Int): Option[Claim] =
     reach(Call.Take)(shared.take(queues, this.lease.getOrElse(lease), limit))
 }
 

@@ -10,24 +10,30 @@ import crucible.runtime.{Formats, Store}
   * Runs a model on a store: it decides commands, answers queries and reads views for callers, and folds events, fires
   * deadlines and runs the jobs of policies in the background, until it is closed.
   */
-final private[runtime] class Engine[C, V] private (
-  store: Store { type Stored = V },
-  instances: List[Instances[C, V, ?]],
-  values: List[ViewValues[V, ?, ?]],
-  jobs: List[Jobs[C, V]],
-  letters: DeadLetters[V],
+final private[runtime] class Engine[C] private (
+  store: Store,
+  instances: List[Instances[C, ?]],
+  values: List[ViewValues[?, ?]],
+  jobs: List[Jobs[C]],
+  letters: DeadLetters,
   background: Background,
   prepare: () -> Unit
 ) {
   import Engine.*
 
-  def send[E, A](request: Request[Model.Member[C], E, A], context: C, id: Option[String]): Either[E, A] =
-    of(request.aggregate).send(request.id, request.command, context, id)(request.decide)
+  def send[E, A](request: Request[Model.Member[C], E, A], context: C, id: Option[String]): Either[E, A] = {
+    val target = instancesOf(instances, request.aggregate)
+    target.send(request.id, request.command, target.contextOf(context), id)(request.decide)
+  }
 
-  def query[E, A](query: Query[Model.Member[C], E, A], context: C): Either[E, A] = of(query.aggregate).answer(query.id, context)(query.read)
+  def query[E, A](query: Query[Model.Member[C], E, A], context: C): Either[E, A] = {
+    val target = instancesOf(instances, query.aggregate)
+    target.answer(query.id, target.contextOf(context))(query.read)
+  }
 
+  // The values are those of the view found, but the compiler can't tell.
   def read(entry: View.Entry[View[?, ?]]): entry.view.Value =
-    entryOf(values)(_.view, entry.view).asInstanceOf[ViewValues[V, entry.view.Key, entry.view.Value]].read(entry.key)
+    entryOf(values)(_.view, entry.view).asInstanceOf[ViewValues[entry.view.Key, entry.view.Value]].read(entry.key)
 
   export letters.{all as deadLetters, drop, replay}
 
@@ -36,12 +42,8 @@ final private[runtime] class Engine[C, V] private (
     */
   def close(): Unit = background.close()
 
-  // The instances and the values are those of the member found, but the compiler can't tell.
-  private def of(aggregate: Model.Member[C]): Instances[C, V, aggregate.type] =
-    entryOf(instances)(_.aggregate, aggregate).asInstanceOf[Instances[C, V, aggregate.type]]
-
-  private val work: Map[String, Work[V]] = (instances.flatMap(_.work) ++ jobs.map(_.work)).map(one => one.queue -> one).toMap
-  private val queues                     = work.keys.toList
+  private val work: Map[String, Work] = (instances.flatMap(_.work) ++ jobs.map(_.work)).map(one => one.queue -> one).toMap
+  private val queues                  = work.keys.toList
 
   /**
     * Does the work of one line, and returns how long to wait before the next step.
@@ -76,7 +78,7 @@ private[runtime] object Engine {
     * The engine of the model `M`, whose context is all that its type tells.
     */
   type ForModel[M <: Model[?, ?, ?]] = M match {
-    case Model[c, g, w] => Engine[c, ?]
+    case Model[c, g, w] => Engine[c]
   }
 
   // How long a runtime holds the work it takes. Work that fails, or whose runtime stops, is taken again after it.
@@ -91,34 +93,38 @@ private[runtime] object Engine {
     * Opens the engine of `model`, which calls `prepare` on the thread of each policy's handling, before it. It fails, naming each
     * problem, when the model can't run.
     */
-  def open[C, G <: Model.Member[C], W <: Subscriber, V, F[_]](
+  def open[C, G <: Model.Member[C], W <: Subscriber](
     model: Model[C, G, W],
-    store: Store { type Stored = V },
-    formats: Formats[C, G, W, V, F],
+    store: Store,
+    formats: Formats[C, G, W],
     capabilities: Seq[Any],
     prepare: () -> Unit = () => ()
-  ): Engine[C, V] = {
+  ): Engine[C] = {
     val policies   = Members.bind(model, capabilities).fold(problems => throw new IllegalArgumentException(problems.mkString("\n")), identity)
     val background = new Background
     val values     = model.subscribers.collect { case view: View[?, ?] => new ViewValues(entryOf(formats.views)(_.view, view), store, background) }
     val reads      = policies.flatMap(bound => Model.distinctMembers(bound.policy.on.all.map(_.aggregate)).map((bound, _)))
 
     // Its type parameters name the types of the member.
-    def instancesOf[I, S, Ev, Cmd](one: Formats.Aggregate[C, V, I, S, Ev, Cmd]): Instances[C, V, ?] = {
+    def openInstances[X, I, S, Ev, Cmd](one: Formats.Aggregate[C, X, I, S, Ev, Cmd]): Instances[C, ?] = {
       val folding = values.filter(_.view.on.all.exists(_.aggregate eq one.aggregate))
       val queues  = reads.collect { case (bound, aggregate) if aggregate eq one.aggregate => Jobs.queue(Members.name(bound.policy), one.name) }
-      new Instances[C, V, one.aggregate.type](one.aggregate)(store, formats.context, one, folding, queues)
+      new Instances[C, one.aggregate.type](one.aggregate)(store, one, folding, queues)
     }
 
-    val instances = model.aggregates.map(aggregate => instancesOf(entryOf(formats.aggregates)(_.aggregate, aggregate)))
-    val letters   = new DeadLetters[V](store, policies.map(bound => Members.name(bound.policy)))
+    val instances = model.aggregates.map(aggregate => openInstances(entryOf(formats.aggregates)(_.aggregate, aggregate)))
+    val letters   = new DeadLetters(store, policies.map(bound => Members.name(bound.policy)))
     val jobs      = reads.map { (bound, aggregate) =>
-      new Jobs[C, V](bound, entryOf(formats.aggregates)(_.aggregate, aggregate), store, entryOf(instances)(_.aggregate, _), letters, background)
+      new Jobs[C](bound, entryOf(formats.aggregates)(_.aggregate, aggregate), store, instances, letters, background)
     }
-    val engine    = new Engine[C, V](store, instances, values, jobs, letters, background, prepare)
+    val engine    = new Engine[C](store, instances, values, jobs, letters, background, prepare)
     background.start(() => engine.step())
     engine
   }
+
+  // The instances are those of the aggregate found, but the compiler can't tell.
+  def instancesOf[C](all: List[Instances[C, ?]], aggregate: Decider): Instances[C, aggregate.type] =
+    entryOf(all)(_.aggregate, aggregate).asInstanceOf[Instances[C, aggregate.type]]
 
   // Members are found by reference, since an object may override equals.
   private def entryOf[A](all: List[A])(member: A => AnyRef, wanted: Decider | Subscriber): A =

@@ -54,13 +54,14 @@ object Runtime extends SendOnce {
     * {{{
     * Using.resource(Runtime(Shop, store, BankPayments(bank)))(shop => serve(shop))
     * }}}
-    * Several runtimes, on one node or on many, can run the same model on the same store. The store must be able to keep every
-    * type of the model, or this is a compile error.
+    * Several runtimes, on one node or on many, can run the same model on the same store. The [[Json]] codec of each type of the
+    * model is derived with jsoniter-scala, unless a `JsonValueCodec` is given here, and a type that has neither is a compile
+    * error.
     * It fails, naming each problem, when the model can't run with them. During a rolling deploy, a change to what a view
     * reads only counts for the commands handled after every older node has stopped.
     */
   def apply[C, G <: Model.Member[C], W <: Subscriber](model: Model[C, G, W], store: Store, capabilities: Any*)(
-    using formats: Formats[C, G, W, store.Stored, store.Format]
+    using formats: Formats[C, G, W]
   ): Runtime[model.type] = new Runtime[model.type](Engine.open(model, store, formats, capabilities))
 
   extension [C, G <: Model.Member[C], W <: Subscriber](runtime: Runtime[? <: Model[C, G, W]]) {

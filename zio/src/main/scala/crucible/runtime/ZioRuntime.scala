@@ -36,11 +36,12 @@ object ZioRuntime extends ZioSendOnce {
   /**
     * Runs `model` on `store`, until the scope of the layer is closed. Its policies call `capabilities`, each found by the
     * trait it extends, as in `ZioRuntime.layer(Shop, store, ZioPayments(bank))`, whose methods run their `Task`s with
-    * `await`, with the ZIO runtime of the fiber that builds the layer. The store must be able to keep every type of the
-    * model, or this is a compile error. The layer dies, naming each problem, when the model can't run with them.
+    * `await`, with the ZIO runtime of the fiber that builds the layer. The [[Json]] codec of each type of the
+    * model is derived, unless a `JsonValueCodec` is given here, and a type that has neither is a compile error. The layer
+    * dies, naming each problem, when the model can't run with them.
     */
   def layer[C, G <: Model.Member[C], W <: Subscriber](model: Model[C, G, W], store: Store, capabilities: Any*)(
-    using formats: Formats[C, G, W, store.Stored, store.Format],
+    using formats: Formats[C, G, W],
     tag: Tag[ZioRuntime[model.type]]
   ): ZLayer[Any, RuntimeFailure, ZioRuntime[model.type]] =
     ZLayer.scoped {

@@ -100,15 +100,15 @@ abstract class ConcurrencySpec extends RuntimeSuite {
   }
 
   test("a state that is equal to the one before it, but not the same, is saved") {
-    val store             = newStore()
-    val (a, b)            = (Runtime(Cells, store.node()), Runtime(Cells, store.node()))
-    def set(text: String) = Cell("tea", Cell.Command.Set(BigDecimal(text)))
-    def texts             = List(a, b).map(_.query(Cell.text("tea")))
+    val store               = newStore()
+    val (a, b)              = (Runtime(Baskets, store.node()), Runtime(Baskets, store.node()))
+    def weigh(text: String) = Basket("tea", Basket.Command.Weigh(BigDecimal(text)))
+    def texts               = List(a, b).map(_.query(Basket.contents("tea")).weight.toString)
     useRuntimes(a, b) {
-      a.send(set("1.0"))
-      a.send(set("1.00"))
+      a.send(weigh("1.0"))
+      a.send(weigh("1.00"))
       assertEquals(texts, List("1.00", "1.00"))
-      a.send(set("1.000"), id = "1")
+      a.send(weigh("1.000"), id = "1")
       assertEquals(texts, List("1.000", "1.000"))
     }
   }

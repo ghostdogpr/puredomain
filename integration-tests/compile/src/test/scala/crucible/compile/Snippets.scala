@@ -131,25 +131,12 @@ object Snippets {
        |""".stripMargin
 
   /**
-    * Code of an application that wires and calls the runtime of `Counters`, with a store that only keeps what it has a `Text`
-    * for. Such code isn't in safe mode.
+    * Code of an application that wires and calls the runtime of `Counters`. Such code isn't in safe mode.
     */
   def application(main: String): String =
     s"""
        |object Application {
        |  import crucible.runtime.*
-       |
-       |  final class Text[A] extends Store.Format[A, String] {
-       |    def encode(value: A): String  = value.toString
-       |    def decode(stored: String): A = sys.error(stored)
-       |  }
-       |  object Text {
-       |    given text: [A <: java.io.Serializable | AnyVal] => Text[A] = new Text[A]
-       |  }
-       |  trait TextStore extends Store {
-       |    type Stored    = String
-       |    type Format[A] = Text[A]
-       |  }
        |
        |  $main
        |}
