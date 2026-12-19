@@ -17,7 +17,7 @@ object Snippets {
   private val safeMode = "-language:experimental.safe"
 
   // Warnings don't fail the compilation, so that each test sees only the errors it is about.
-  private val options = List("-color:never")
+  private val options = List("-color:never", "-Xcheck-macros")
 
   def compile(code: String, safe: Boolean = true): List[Error] = {
     val dir = Files.createTempDirectory("crucible-snippet")

@@ -190,7 +190,9 @@ lazy val commonSettings = Def.settings(
     "-Werror",
     "-no-indent",
     "-Wunused:imports,params,privates,implicits,explicits",
-    "-Wvalue-discard"
+    "-Wvalue-discard",
+    // Users may compile with it, so the macros must pass its checks.
+    "-Xcheck-macros"
   )
 )
 

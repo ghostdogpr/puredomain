@@ -172,14 +172,16 @@ object FormatsMacro {
     (aggregates ++ views ++ policies).filterNot(isStatic).foreach { one =>
       problems ::= s"${one.name}: it is declared inside a class or a method. Declare it at the top level or in an object."
     }
-    val formats           = '{
-      val context = ${ format[C]("the context") }
-      new Formats[C, G, W](
-        ${ Expr.ofList(aggregates.filter(isStatic).map(aggregate(_, 'context))) },
-        ${ Expr.ofList(views.filter(isStatic).map(view)) }
-      )
+    // A quote that declared the val would have its own Quotes, which the functions above don't use.
+    val formats           = ValDef.let(Symbol.spliceOwner, "context", format[C]("the context").asTerm) { context =>
+      '{
+        new Formats[C, G, W](
+          ${ Expr.ofList(aggregates.filter(isStatic).map(aggregate(_, context.asExprOf[Json[C]]))) },
+          ${ Expr.ofList(views.filter(isStatic).map(view)) }
+        )
+      }.asTerm
     }
     if (problems.nonEmpty) report.errorAndAbort(problems.reverse.distinct.mkString("This model can't be stored:\n- ", "\n- ", ""))
-    formats
+    formats.asExprOf[Formats[C, G, W]]
   }
 }

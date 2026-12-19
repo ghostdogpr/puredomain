@@ -26,8 +26,10 @@ private[crucible] object MachineCodegen {
     val replacements           = capabilities.toList.zip(handlers.toList.map(_.asTerm)).toMap
     class Move extends TreeMap {
       override def transformTerm(tree: Term)(o: Symbol): Term = tree match {
-        case Ident(_) => replacements.getOrElse(tree.symbol, tree)
-        case _        => super.transformTerm(tree)(o)
+        case Ident(_)      => replacements.getOrElse(tree.symbol, tree)
+        // It only names its method, and a copy would lose the position of its type, which -Xcheck-macros requires.
+        case Closure(_, _) => tree
+        case _             => super.transformTerm(tree)(o)
       }
     }
     val move = new Move
