@@ -47,8 +47,8 @@ object Inventory extends EventSourced[Sku, Unit] {
   }
 
   override val invariants = List(
-    invariant("the stock is never negative")(_.stock >= 0),
-    stepInvariant("a reservation never adds stock") { case Step(before, Command.Reserve(_), after, _) => after.stock <= before.stock }
+    onState("the stock is never negative")(_.stock >= 0),
+    onCommand("a reservation never adds stock") { case Command.Reserve(_) => after.stock <= before.stock }
   )
 
   def stock(sku: Id): Query[Nothing, Int] = query(sku) {

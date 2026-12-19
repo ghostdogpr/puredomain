@@ -24,16 +24,15 @@ object Explorer {
     contexts: List[aggregate.Context],
     upTo: Int
   ): Exploration = {
-    type Taken = Step[aggregate.State, aggregate.AnyCommand, aggregate.Context]
     // A state first reached by `steps`, the latest first.
-    final case class Reached(state: aggregate.State, steps: List[Taken])
+    final case class Reached(state: aggregate.State, steps: List[aggregate.AnyStep])
     val initial = aggregate.initial
     val title   = s"${Members.name(aggregate)} $id"
     val machine = aggregate.machineOf
     val seen    = mutable.HashSet(initial)
     val taken   = mutable.HashSet.empty[(String, String, String)]
 
-    def failureReport(rules: String, steps: List[Taken]): String = {
+    def failureReport(rules: String, steps: List[aggregate.AnyStep]): String = {
       val lines =
         steps.zipWithIndex.map((s, i) => s"  ${i + 1}. ${Some(s.context).filterNot(_ == ()).fold("")(c => s"$c: ")}${s.command} → ${s.after}")
       val when  = if (steps.isEmpty) "in its initial state" else s"after ${plural(steps.size, "command")}"
@@ -43,15 +42,15 @@ object Explorer {
     // Tries a command in a state reached, keeps the state it leaves if it is new, and returns the problem it shows.
     def attempt(at: Reached, command: aggregate.AnyCommand, context: aggregate.Context, next: mutable.Growable[Reached]): Option[String] =
       aggregate.run(at.state, context, id)(aggregate.request(id, command).decide).toOption.flatMap { decided =>
-        val step = Step(at.state, command, decided.after, context)
+        val step = new Step(at.state, command, decided.events, decided.after, context, id)
         machine.foreach(m => taken += ((m.stateName(at.state), m.commandName(command), m.stateName(decided.after))))
         if (seen.add(decided.after)) next += Reached(decided.after, step :: at.steps)
-        aggregate.brokenInvariants(step.after, Some(step)).map(failureReport(_, (step :: at.steps).reverse))
+        aggregate.brokenInvariants(Right(step)).map(broken => failureReport(broken.rules, (step :: at.steps).reverse))
       }
 
     var frontier = List(Reached(initial, Nil))
     var depth    = 0
-    var failure  = aggregate.brokenInvariants(initial, None).map(failureReport(_, Nil))
+    var failure  = aggregate.brokenInvariants(Left(initial)).map(broken => failureReport(broken.rules, Nil))
     while (failure.isEmpty && frontier.nonEmpty && depth < upTo) {
       val next     = mutable.ListBuffer.empty[Reached]
       val attempts = for {

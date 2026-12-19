@@ -40,7 +40,7 @@ object Gift extends StateMachine[String, Unit] {
   }
 
   override val invariants = List(
-    invariant("a loaded card has a positive balance") { case Loaded(balance) => balance > 0 }
+    onState("a loaded card has a positive balance") { case Loaded(balance) => balance > 0 }
   )
 }
 

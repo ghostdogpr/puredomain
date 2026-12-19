@@ -77,11 +77,11 @@ object Order extends Aggregate[OrderId, Customer] {
   }
 
   override val invariants = List(
-    invariant("every quantity is positive")(_.items.values.forall(_ > 0)),
-    invariant("a checked-out order has items") { case state if state.isCheckedOut => state.items.nonEmpty },
-    stepInvariant("only its customer changes an order") { case Step(State(Some(customer), _, _), _, _, caller) => caller == customer },
-    stepInvariant("a checked-out order keeps its items") { case Step(before, _, after, _) if before.isCheckedOut => after.items == before.items },
-    stepInvariant("a paid order never changes") { case Step(before, _, after, _) if before.isPaid => after == before }
+    onState("every quantity is positive")(_.items.values.forall(_ > 0)),
+    onState("a checked-out order has items") { case state if state.isCheckedOut => state.items.nonEmpty },
+    onCommand("only its customer changes an order")(_ => before.customer.forall(_ == context)),
+    onCommand("a checked-out order keeps its items") { case _ if before.isCheckedOut => after.items == before.items },
+    onCommand("a paid order never changes") { case _ if before.isPaid => after == before }
   )
 
   def items(order: Id): Query[NotYourOrder, Map[Sku, Int]] = query(order) {

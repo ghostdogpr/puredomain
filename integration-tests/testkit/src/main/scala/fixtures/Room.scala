@@ -24,7 +24,7 @@ object Room extends Aggregate[Int, Guest] {
   }
 
   override val invariants = List(
-    stepInvariant("a booked room keeps its guest") { case Step(State(Some(guest)), _, after, _) => after.guest.contains(guest) }
+    onCommand("a booked room keeps its guest")(_ => before.guest.forall(after.guest.contains))
   )
 }
 

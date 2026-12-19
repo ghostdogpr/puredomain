@@ -51,8 +51,8 @@ object Delivery extends StateMachine[OrderId, Customer] {
   }
 
   override val invariants = List(
-    invariant("a packed delivery has parcels") { case Packed(parcels) => parcels > 0 },
-    stepInvariant("a received delivery records who received it") { case Step(_, Receive, Received(by), customer) => by == customer }
+    onState("a packed delivery has parcels") { case Packed(parcels) => parcels > 0 },
+    onCommand("a received delivery records who received it") { case Receive => after == Received(context) }
   )
 
   def hasArrived(order: Id): Query[Nothing, Boolean] = query(order) {

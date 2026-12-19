@@ -38,6 +38,17 @@ class ExplorationSpec extends munit.FunSuite {
     )
   }
 
+  test("exploring an aggregate fails with what a rule throws") {
+    assertEquals(
+      Seat.explore().failure,
+      Some(
+        """|Seat 0 breaks "only a held seat is released" (java.util.NoSuchElementException: None.get) after 1 command:
+           |     State(None)
+           |  1. Release → State(None)""".stripMargin
+      )
+    )
+  }
+
   test("each command is sent by each caller, two by default, and a trace shows who sent each command") {
     assertEquals(
       Room.explore().failure,

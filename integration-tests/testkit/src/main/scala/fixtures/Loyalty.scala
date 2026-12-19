@@ -43,12 +43,13 @@ object Points extends EventSourced[String, Unit] {
   }
 
   override val invariants = List(
-    invariant("the balance is never negative")(_.balance >= 0)
+    onState("the balance is never negative")(_.balance >= 0)
   )
 }
 
 /**
-  * The friends that a member referred, each once.
+  * The friends that a member referred, each once. It deliberately lets members refer themselves, and any number of friends
+  * at once, so that its rules break.
   */
 object Referral extends Aggregate[String, Unit] {
   final case class State(friends: List[String]) {
@@ -75,6 +76,11 @@ object Referral extends Aggregate[String, Unit] {
         update(_.refer(friend))
       }
   }
+
+  override val invariants = List(
+    onEvent("a member refers someone else") { case Event.Referred(friend) => friend != id },
+    onEvent("a member refers at most two friends at once") { case Event.Referred(_) => after.friends.size <= before.friends.size + 2 }
+  )
 }
 
 /**

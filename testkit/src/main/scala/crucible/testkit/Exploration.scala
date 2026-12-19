@@ -40,8 +40,8 @@ extension (aggregate: Decider) {
   /**
     * Explores one instance of `aggregate`, whose id is the first sample of its ids, from its initial state, breadth
     * first: each sample command, sent by each sample of its context, up to `upTo` commands. It checks the invariants on
-    * every state and the step invariants on every accepted command. It only reaches the states that the [[Sample]]s
-    * lead to, and a case class has at most 64 combinations of samples.
+    * every state, every accepted command and the events it emits. It only reaches the states that the [[Sample]]s lead to,
+    * and a case class has at most 64 combinations of samples.
     */
   inline def explore(upTo: Int = 8): Exploration =
     Explorer.explore(aggregate)(

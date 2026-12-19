@@ -35,7 +35,7 @@ object Task extends Aggregate[String, Unit] {
   }
 
   override val invariants = List(
-    invariant("a task never counts less than nothing")(_ >= 0)
+    onState("a task never counts less than nothing")(_ >= 0)
   )
 }
 

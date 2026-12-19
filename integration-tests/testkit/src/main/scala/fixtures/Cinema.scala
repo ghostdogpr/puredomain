@@ -20,7 +20,7 @@ trait Mail {
 object Mail extends Capability[Mail]
 
 /**
-  * A seat, which one booking holds at a time.
+  * A seat, which one booking holds at a time. Its rule deliberately throws when a seat that isn't held is released.
   */
 object Seat extends Aggregate[Int, Unit] {
   final case class State(booking: Option[String]) {
@@ -48,6 +48,10 @@ object Seat extends Aggregate[Int, Unit] {
       emit(Event.Held(booking))
     case Command.Release       => update(_.release)
   }
+
+  override val invariants = List(
+    onCommand("only a held seat is released") { case Command.Release => before.booking.get.nonEmpty }
+  )
 }
 
 /**

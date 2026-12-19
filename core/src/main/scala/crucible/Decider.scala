@@ -2,6 +2,7 @@ package crucible
 
 import scala.annotation.{implicitNotFound, unused}
 import scala.language.experimental.safe
+import scala.util.{Failure, Success, Try}
 
 import purelogic.{Abort, Reader, StateReader, Writer}
 
@@ -52,51 +53,71 @@ trait Decider extends caps.Pure {
   def initial: State
 
   /**
-    * The type of every command, as steps and runtimes see them.
+    * Any `Command` of this aggregate or state machine, whatever it can reject and reply.
     */
   type AnyCommand
 
+  private[crucible] type AnyStep = Step[State, AnyCommand, Event, Context, Id]
+
   /**
-    * The invariants, rules about every state, and the step invariants, rules about every accepted command. The test
-    * runtime checks them after each command, and exploration checks them on every state it reaches:
+    * The invariants: rules about every state, every accepted command or every event. A rule applies to what its cases
+    * match, and is broken where it returns false or throws. The test runtime checks them after each command, and
+    * exploration checks them on every state and command it reaches:
     * {{{
     * override val invariants = List(
-    *   invariant("the stock is never negative")(_.stock >= 0),
-    *   stepInvariant("a reservation never adds stock") { case Step(before, Reserve(_), after, _) => after.stock <= before.stock }
+    *   onState("the stock is never negative")(_.stock >= 0),
+    *   onCommand("a reservation never adds stock") { case Reserve(_) => after.stock <= before.stock },
+    *   onEvent("only an item in stock sells out") { case SoldOut => before.stock > 0 }
     * )
     * }}}
     */
-  def invariants: List[Invariant[State, AnyCommand, Context]] = Nil
+  def invariants: List[Invariant[State, AnyStep]] = Nil
 
   /**
-    * An invariant named `name`, which `holds` for every state that it matches.
+    * An invariant named `name` about every state, the initial one included.
     */
-  final protected def invariant(name: String)(holds: PartialFunction[State, Boolean]): Invariant[State, AnyCommand, Context] =
-    Invariant.OfState(name, holds)
+  final protected def onState(name: String)(holds: PartialFunction[State, Boolean]): Invariant[State, AnyStep] =
+    new Invariant(name, reached => holds.applyOrElse(reached.fold(identity, _.after), _ => true))
 
   /**
-    * A step invariant named `name`, which `holds` for every step that it matches.
+    * An invariant named `name` about every accepted command. It can read the states `before` and `after` the command, the
+    * `context` and the `id`.
     */
-  final protected def stepInvariant(name: String)(
-    holds: PartialFunction[Step[State, AnyCommand, Context], Boolean]
-  ): Invariant[State, AnyCommand, Context] =
-    Invariant.OfStep(name, holds)
+  final protected def onCommand(name: String)(
+    holds: (step: Reader[AnyStep]) ?-> PartialFunction[AnyCommand, Boolean]^{step}
+  ): Invariant[State, AnyStep] =
+    new Invariant(name, _.forall(step => Reader(step)(holds.applyOrElse(step.command, _ => true))))
 
   /**
-    * Matches a step in a step invariant, without an import.
+    * An invariant named `name` about every event that an accepted command emits. It can read what `onCommand` can: `before`
+    * and `after` are the states before and after the whole command, whatever other events it emits.
     */
-  final protected val Step = crucible.Step
+  final protected def onEvent(name: String)(
+    holds: (step: Reader[AnyStep]) ?-> PartialFunction[Event, Boolean]^{step}
+  ): Invariant[State, AnyStep] =
+    new Invariant(name, _.forall(step => Reader(step)(step.events.forall(holds.applyOrElse(_, _ => true)))))
 
   /**
-    * The names of the invariants that `state` breaks, and of the step invariants that `step`, which leaves it, breaks, quoted,
-    * if there are any.
+    * The state before the command, in `onCommand` and `onEvent`.
     */
-  final private[crucible] def brokenInvariants(state: State, step: Option[Step[State, AnyCommand, Context]]): Option[String] = {
-    val names = invariants.collect {
-      case Invariant.OfState(name, holds) if !holds.applyOrElse(state, _ => true)              => s"\"$name\""
-      case Invariant.OfStep(name, holds) if step.exists(s => !holds.applyOrElse(s, _ => true)) => s"\"$name\""
+  final protected def before(using @implicitNotFound(Decider.outsideStep) step: Reader[AnyStep]): State = step.read.before
+
+  /**
+    * The state after the command, in `onCommand` and `onEvent`.
+    */
+  final protected def after(using @implicitNotFound(Decider.outsideStep) step: Reader[AnyStep]): State = step.read.after
+
+  /**
+    * The names of the invariants that the initial state or a step breaks, quoted, each with what it threw, and the first
+    * exception as the cause, if there are any.
+    */
+  final private[crucible] def brokenInvariants(reached: Either[State, AnyStep]): Option[(rules: String, cause: Option[Throwable])] = {
+    val results = invariants.map(invariant => (s"\"${invariant.name}\"", Try(invariant.holds(reached))))
+    val broken  = results.collect {
+      case (name, Success(false)) => name
+      case (name, Failure(error)) => s"$name ($error)"
     }
-    Option.when(names.nonEmpty)(names.mkString(" and "))
+    Option.when(broken.nonEmpty)((broken.mkString(" and "), results.collectFirst { case (_, Failure(error)) => error }))
   }
 
   /**
@@ -166,7 +187,7 @@ trait Decider extends caps.Pure {
   /**
     * The state of the instance, as the command, query, transition or rule reads it.
     */
-  final protected def state(using @implicitNotFound(Decider.outsideCall) reader: StateReader[State]): State = reader.get
+  final protected def state(using @implicitNotFound(Decider.outsideRead) reader: StateReader[State]): State = reader.get
 
   /**
     * The context of the command or query being decided or answered.
@@ -201,9 +222,16 @@ object Decider {
       case Left(rejection)                              => Left(rejection)
     }
 
-  // The message when `state`, `context` or `id` is read outside a call, which annotations can only take as a constant.
+  // The message when `state` is read outside a call, which annotations can only take as a constant.
+  final private[crucible] val outsideRead =
+    "state can only be read inside a command, a query, a transition or a rule (a method returning Rule, Read or Decide)."
+
+  // The message when `context` or `id` is read outside a call and outside `onCommand` and `onEvent`.
   final private[crucible] val outsideCall =
-    "state, id and context can only be read inside a command, a query, a transition or a rule (a method returning Rule, Read or Decide)."
+    "id and context can only be read inside a command, a query, a transition, a rule (a method returning Rule, Read or Decide), onCommand or onEvent."
+
+  // The message when `before` or `after` is read outside `onCommand` and `onEvent`.
+  final private[crucible] val outsideStep = "before and after can only be read inside onCommand or onEvent."
 
   // The message when `emit` is called outside a command or a transition.
   final private[crucible] val outsideDecision = "emit can only be called inside a command or a transition."

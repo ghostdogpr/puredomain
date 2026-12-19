@@ -13,7 +13,7 @@ class InvariantsSpec extends munit.FunSuite {
        |  after:  -2
        |""".stripMargin
 
-  test("a command that breaks an invariant fails, naming it") {
+  test("a command that breaks an invariant on states fails, naming it") {
     val runtime = TestRuntime(Wallet)
     assertNoDiff(
       intercept[AssertionError](runtime.send(Stock("tea", Restock(-1)))).getMessage,
@@ -24,7 +24,7 @@ class InvariantsSpec extends munit.FunSuite {
     )
   }
 
-  test("a command that breaks a step invariant fails, naming it and its caller") {
+  test("a command that breaks an invariant on commands fails, naming it and its caller") {
     val runtime = TestRuntime(Hotel)
     runtime.send(Room(12, Room.Command.Book), Guest("ann"))
     assertNoDiff(
@@ -32,6 +32,17 @@ class InvariantsSpec extends munit.FunSuite {
       """|Room 12 broke "a booked room keeps its guest" with Book from Guest(bob):
          |  before: State(Some(ann))
          |  after:  State(Some(bob))
+         |""".stripMargin
+    )
+  }
+
+  test("a command whose events break invariants on events, which read the states around the whole command, fails, naming them") {
+    val runtime = TestRuntime(Loyalty)
+    assertNoDiff(
+      intercept[AssertionError](runtime.send(Referral("ann", Referral.Command.Refer(List("bob", "ann", "cy"))))).getMessage,
+      """|Referral ann broke "a member refers someone else" and "a member refers at most two friends at once" with Refer(List(bob, ann, cy)):
+         |  before: State(List())
+         |  after:  State(List(bob, ann, cy))
          |""".stripMargin
     )
   }
@@ -64,6 +75,28 @@ class InvariantsSpec extends munit.FunSuite {
       new Later { def keep(send: () => Unit)(using CallKey): Unit = runtime.send(Task("a", Task.Command.Remove(3))): Unit }
     )
     assertNoDiff(intercept[AssertionError](runtime.send(Task("a", Task.Command.Add))).getMessage, report)
+  }
+
+  test("a command whose rule throws fails the test with the exception, even when a policy sent it") {
+    lazy val runtime: TestRuntime[Cinema.type] = TestRuntime(
+      Cinema,
+      new Payments {
+        def charge(booking: String)(using CallKey): Answer = {
+          runtime.send(Seat(7, Seat.Command.Release)): Unit
+          Answer.Refused("no funds")
+        }
+      },
+      new Mail     { def write(to: String, text: String)(using CallKey): Unit = () }
+    )
+    val error                                  = intercept[AssertionError](runtime.send(Booking("ann", Booking.Command.Request(7))))
+    assertNoDiff(
+      error.getMessage,
+      """|Seat 7 broke "only a held seat is released" (java.util.NoSuchElementException: None.get) with Release:
+         |  before: State(None)
+         |  after:  State(None)
+         |""".stripMargin
+    )
+    assertEquals(error.getCause.toString, "java.util.NoSuchElementException: None.get")
   }
 
   test("a command that follows the rules keeps its state, and a rejected one isn't checked") {

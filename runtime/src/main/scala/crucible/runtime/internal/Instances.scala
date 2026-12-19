@@ -173,7 +173,7 @@ final private[crucible] class Instances[C, D <: Decider](val aggregate: D)(
       */
     private def decideOn(current: Current): (Either[E, A], Option[(Current, Batch)]) = {
       val decision = aggregate.run(current.state, context, id)(decide)
-      if (isTest) decision.foreach(decided => checkInvariants(Step(current.state, command, decided.after, context)))
+      if (isTest) decision.foreach(decided => checkInvariants(new Step(current.state, command, decided.events, decided.after, context, id)))
       val outcome  = decision.map(_.reply)
       val after    = decision.fold(_ => current.state, _.after)
       val events   = decision.fold(_ => Vector.empty, _.events)
@@ -209,10 +209,10 @@ final private[crucible] class Instances[C, D <: Decider](val aggregate: D)(
       (outcome, write)
     }
 
-    private def checkInvariants(step: Step[aggregate.State, aggregate.AnyCommand, aggregate.Context]): Unit =
-      aggregate.brokenInvariants(step.after, Some(step)).foreach { rules =>
+    private def checkInvariants(step: aggregate.AnyStep): Unit =
+      aggregate.brokenInvariants(Right(step)).foreach { (rules, cause) =>
         val caller = Some(context).filterNot(_ == ()).fold("")(c => s" from $c")
-        throw new AssertionError(s"$name $id broke $rules with $command$caller:\n  before: ${step.before}\n  after:  ${step.after}")
+        throw new AssertionError(s"$name $id broke $rules with $command$caller:\n  before: ${step.before}\n  after:  ${step.after}", cause.orNull)
       }
 
     private def receipt(as: String): Key = Key(List("receipt", as))
