@@ -2,7 +2,7 @@ package app
 
 import java.io.IOException
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
 
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
@@ -12,14 +12,16 @@ import crucible.runtime.*
 import crucible.runtime.Store.*
 
 /**
-  * One node's connection to a store that it shares with others, which `open` opens. A test counts its calls, shortens its
-  * leases and makes it fail or wait.
+  * One node's connection to a store that it shares with others, which `open` opens. A test counts its calls, and makes it fail
+  * or wait.
   */
 class WatchedStore(open: () => Store) extends Store {
   import WatchedStore.Call
 
   private val shared = open()
   private val made   = new ConcurrentLinkedQueue[Call]
+  // How many calls haven't ended.
+  private val active = new AtomicInteger
 
   /**
     * The connection of another node to the same store.
@@ -28,47 +30,62 @@ class WatchedStore(open: () => Store) extends Store {
 
   def calls(which: PartialFunction[Call, Any]): Int = made.asScala.count(which.isDefinedAt)
 
+  /**
+    * Whether each call that was made has ended.
+    */
+  def isIdle: Boolean = active.get == 0
+
   // What happens before an operation, or instead of it when it throws or doesn't return. What it throws is a failure of the
   // store, as a store reports it.
-  @volatile var lease: Option[FiniteDuration]       = None
   @volatile var before: PartialFunction[Call, Unit] = PartialFunction.empty
 
   /**
-    * Makes the next write fail, even one that finishes a job, as when its runtime crashes before it, and sets `crashed`.
+    * Makes the next write that finishes a job fail, as when its runtime crashes before it, and sets `crashed`.
     */
-  def crashBeforeNextWrite(crashed: AtomicBoolean): Unit =
-    before = { case Call.Write | Call.Finish(_) if crashed.compareAndSet(false, true) => throw new IOException("crash") }
+  def crashBeforeNextFinish(crashed: AtomicBoolean): Unit =
+    before = { case Call.Finish(_) if crashed.compareAndSet(false, true) => throw new IOException("crash") }
 
   private def reach[A](call: Call)(run: => A): A = {
+    active.incrementAndGet(): Unit
     made.add(call): Unit
-    try before.applyOrElse(call, _ => ())
-    catch { case NonFatal(error) => throw StoreFailure(error) }
-    run
+    try {
+      try before.applyOrElse(call, _ => ())
+      catch { case NonFatal(error) => throw StoreFailure(error) }
+      run
+    } finally active.decrementAndGet(): Unit
   }
 
-  def get(partition: Partition, keys: Set[Key]): Map[Key, Versioned]       = reach(Call.Get)(shared.get(partition, keys))
-  def read(partition: Partition, stream: Key, after: Long): Vector[String] = reach(Call.Read)(shared.read(partition, stream, after))
-  def list(key: Key): Map[Partition, Versioned]                            = reach(Call.List)(shared.list(key))
-  def write(partition: Partition, batch: Batch): Boolean                   =
-    reach(batch.finish match {
-      case Some(Finish.Remove(_, done)) if done > 0 => Call.Finish(done)
-      case Some(Finish.Replace(_, _, _))            => Call.Finish(0)
-      case _                                        => Call.Write
-    })(shared.write(partition, batch))
+  def get(partition: Partition, keys: Set[Key]): Map[Key, Value]                      = reach(Call.Get)(shared.get(partition, keys))
+  def read(partition: Partition, stream: Key, after: Long, limit: Int): Vector[Entry] = reach(Call.Read)(shared.read(partition, stream, after, limit))
+  def write(partition: Partition, batch: Batch): Boolean                              = reach(callOf(partition, batch))(shared.write(partition, batch))
+  def take(keys: Set[Key], lease: FiniteDuration): Option[Claim]                      = reach(Call.Take)(shared.take(keys, lease))
 
-  def take(queues: List[String], lease: FiniteDuration, limit: Int): Option[Claim] =
-    reach(Call.Take)(shared.take(queues, this.lease.getOrElse(lease), limit))
+  // What a runtime did sets the wake time of a key with its progress, and only what releases it does so at once without an entry less.
+  private def callOf(partition: Partition, batch: Batch): Call = {
+    val isFinish = batch.wake.exists {
+      case (key, Wake.Set(delay)) => batch.put.contains(key) && (batch.trim.nonEmpty || !delay.contains(Duration.Zero))
+      case _                      => false
+    }
+    if (batch.wake.nonEmpty && batch.put.isEmpty && batch.append.isEmpty) Call.Renew
+    else if (!isFinish) Call.Write
+    else Call.Finish(batch.trim.map((stream, position) => shared.read(partition, stream, 0, Int.MaxValue).count(_.position <= position)).sum)
+  }
 }
 
 object WatchedStore {
   enum Call {
-    case Get, Read, Take, List, Write
+    case Get, Read, Take, Write
 
     /**
-      * The write of what a runtime did in the background, and not the one that releases what it took. `done` is the number
-      * of entries that it removes, none when it replaces the first one.
+      * The write that moves the end of a lease.
       */
-    case Finish(done: Int)
+    case Renew
+
+    /**
+      * The write of what a runtime did in the background, and not the one that releases what it took. `count` is the number
+      * of entries that it removes, none when it tries the first one again later.
+      */
+    case Finish(count: Int)
   }
 
   /**

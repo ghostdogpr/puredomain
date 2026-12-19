@@ -2,7 +2,7 @@ package app
 
 import java.io.IOException
 import java.util.concurrent.{CopyOnWriteArrayList, CountDownLatch}
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
 
 import scala.concurrent.duration.DurationInt
 import scala.jdk.CollectionConverters.*
@@ -42,21 +42,12 @@ abstract class PoliciesSpec extends RuntimeSuite {
     }
   }
 
-  /**
-    * A store whose leases are short, so that what a crash leaves is taken again soon.
-    */
-  private def crashingStore(): WatchedStore = {
-    val store = newStore()
-    store.lease = Some(100.millis)
-    store
-  }
-
   test("a job rerun after a crash makes its calls again with the same keys, and its sends are applied once") {
-    val (store, transfers, notices) = (crashingStore(), FakeTransfers(), FakeNotices())
+    val (store, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
     val crashed                     = new AtomicBoolean(false)
     // The write after the first notice is the one that finishes the job.
-    notices.before = () => if (notices.told.size == 1) store.crashBeforeNextWrite(crashed)
-    val refunding                   = Runtime(Refunding, store, transfers, notices)
+    notices.before = () => if (notices.told.size == 1) store.crashBeforeNextFinish(crashed)
+    val refunding                   = Runtime.withLease(100.millis)(Refunding, store, transfers, notices)
     useRuntimes(refunding) {
       refunding.send(Refund("ann", Ask(10)))
       eventually(notices.told.size, 2)
@@ -82,19 +73,19 @@ abstract class PoliciesSpec extends RuntimeSuite {
 
   test("closing a runtime interrupts the policies that run, and returns once they have ended") {
     val (transfers, notices) = (FakeTransfers(), FakeNotices())
-    val ended                = new AtomicBoolean(false)
+    val ends                 = new AtomicInteger
     transfers.before = (_, _) =>
       try Thread.sleep(60000)
       finally {
         Thread.sleep(100)
-        ended.set(true)
+        ends.incrementAndGet(): Unit
       }
     val refunding            = Runtime(Refunding, newStore(), transfers, notices)
     useRuntimes(refunding) {
-      refunding.send(Refund("ann", Ask(10)))
-      eventually(transfers.calls.size, 1)
+      List("ann", "bob", "cy").foreach(member => refunding.send(Refund(member, Ask(10))))
+      eventually(transfers.calls.size, 3)
     }
-    assert(ended.get)
+    assertEquals(ends.get, 3)
   }
 
   test("closing a runtime stops a policy before its next call, even if the store swallowed the interruption") {
@@ -135,9 +126,8 @@ abstract class PoliciesSpec extends RuntimeSuite {
     val shared                      = newStore()
     val (first, transfers, notices) = (shared.node(), FakeTransfers(), FakeNotices())
     val crashed                     = new AtomicBoolean(false)
-    first.lease = Some(500.millis)
-    notices.before = () => if (notices.told.size == 1) first.crashBeforeNextWrite(crashed)
-    val before                      = Runtime(Refunding, first, transfers, notices)
+    notices.before = () => if (notices.told.size == 1) first.crashBeforeNextFinish(crashed)
+    val before                      = Runtime.withLease(500.millis)(Refunding, first, transfers, notices)
     before.send(Refund("ann", Ask(10)))
     eventually(crashed.get, true)
     before.close()
@@ -158,10 +148,9 @@ abstract class PoliciesSpec extends RuntimeSuite {
     val first                        = shared.node()
     val before                       = Runtime(Refunding, first, transfers, notices)
     before.send(Refund("ann", Ask(10)))
-    // The job waits for its retry once the write that keeps its first failure is done, which the next take shows.
+    // The job waits for its retry once the write that keeps its first failure is done.
     eventually(first.calls { case Call.Finish(_) => }, 1)
-    val takes                        = first.calls { case Call.Take => }
-    eventually(first.calls { case Call.Take => } > takes, true)
+    eventually(first.isIdle, true)
     before.close()
     val after                        = Runtime(Refunding, shared.node(), transfers, notices)
     useRuntimes(after) {
@@ -210,6 +199,24 @@ abstract class PoliciesSpec extends RuntimeSuite {
       Thread.sleep(500)
       assertEquals((dropped.get, transfers.calls.asScala.count(_.amount == 10)), (true, 3))
       assertEquals(refunding.deadLetters.map(_.event), List("Asked(10)"))
+    }
+  }
+
+  test("the only dead letter of an instance that is replayed twice at the same time is replayed once") {
+    val (store, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
+    transfers.before = (_, _) => throw new IOException("the bank is down")
+    val refunding                   = Runtime(Refunding, store, transfers, notices)
+    useRuntimes(refunding) {
+      refunding.send(Refund("ann", Ask(10)))
+      eventually(refunding.deadLetters.size, 1)
+      transfers.before = (_, _) => ()
+      val (letters, replayed) = (refunding.deadLetters, new AtomicBoolean(false))
+      // The other replay is done between what the first one reads and what it writes.
+      store.before = { case Call.Write if replayed.compareAndSet(false, true) => assertEquals(letters.map(refunding.replay), List(true)) }
+      assertEquals(letters.map(refunding.replay), List(false))
+      eventually(refunding.query(Refund.transfers("ann")), List("t-ann-10"))
+      Thread.sleep(500)
+      assertEquals((replayed.get, transfers.calls.size), (true, 4))
     }
   }
 

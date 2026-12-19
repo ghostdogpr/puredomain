@@ -18,10 +18,15 @@ import crucible.postgres.PostgresStore
 trait Postgres extends munit.FunSuite with Stores {
   private val pools = new ConcurrentLinkedQueue[HikariDataSource]
 
+  /**
+    * The isolation level of the pools, unless it is the one that Postgres has by default.
+    */
+  protected def isolation: Option[String] = None
+
   def open(): () => PostgresStore = {
     val schema = Postgres.schema()
     () => {
-      val pool = Postgres.pool(schema)
+      val pool = Postgres.pool(schema, isolation)
       pools.add(pool): Unit
       PostgresStore(pool)
     }
@@ -53,14 +58,17 @@ object Postgres {
     name
   }
 
-  private def pool(schema: String): HikariDataSource = {
+  private def pool(schema: String, isolation: Option[String]): HikariDataSource = {
     val config = new HikariConfig
     config.setJdbcUrl(container.getJdbcUrl)
     config.setUsername(container.getUsername)
     config.setPassword(container.getPassword)
-    config.setSchema(schema)
+    config.addDataSourceProperty("currentSchema", schema)
+    // As some applications do, so that a change that isn't in a transaction is lost.
+    config.setAutoCommit(false)
     config.setMaximumPoolSize(8)
     config.setMinimumIdle(0)
+    isolation.foreach(config.setTransactionIsolation)
     new HikariDataSource(config)
   }
 }

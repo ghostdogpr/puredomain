@@ -16,7 +16,9 @@ final private[crucible] class Engine[C] private (
   values: List[ViewValues[?, ?]],
   jobs: List[Jobs[C]],
   letters: DeadLetters,
-  background: Background
+  background: Background,
+  leases: Leases,
+  lease: FiniteDuration
 ) {
   import Engine.*
 
@@ -43,45 +45,63 @@ final private[crucible] class Engine[C] private (
     */
   def close(): Unit = background.close()
 
-  private val work: Map[String, Work] = (instances.flatMap(_.work) ++ jobs.map(_.work)).map(one => one.queue -> one).toMap
-  private val queues                  = work.keys.toList
+  private val tasks: Map[Store.Key, Task]     = (instances.flatMap(_.tasks) ++ jobs.map(_.task)).map(task => task.key -> task).toMap
+  // Those that a step does itself.
+  private val stepTasks: Map[Store.Key, Task] = tasks.filterNot(_._2.runsApart)
 
-  private def take(): Option[(Store.Claim, Work)] = store.take(queues, Lease, Most).flatMap(taken => work.get(taken.queue).map((taken, _)))
+  private def take(tasks: Map[Store.Key, Task]): Option[(Store.Claim, Task)] =
+    store.take(tasks.keySet, lease).flatMap(claim => tasks.get(claim.key).map((claim, _)))
 
   /**
-    * Does on this thread the work of one line that is ready, if there is any. What fails reaches the caller, except the
-    * failure of a policy that its retries handle.
+    * Does the background work of the model until `close`, and calls `prepare` on the thread of each policy's handling, before it.
     */
-  def runNext(): Unit = take() match {
-    case Some((taken, one)) => one.handle(taken)
-    case None               => ()
+  def start(prepare: () -> Unit = () => ()): this.type = {
+    background.start(() => step(prepare))
+    this
   }
 
   /**
-    * Does the work of one line, and returns how long to wait before the next step.
+    * Does on this thread what one task has to do now, if there is any. What fails reaches the caller, except the failure of a
+    * policy that its retries handle.
+    */
+  def runNext(): Unit = take(tasks) match {
+    case Some((claim, task)) => task.run(store, claim)
+    case None                => ()
+  }
+
+  /**
+    * Does what one task has to do now, or starts it if it runs apart, and returns how long to wait before the next step.
     */
   private def step(prepare: () -> Unit): FiniteDuration =
     attempt {
-      take() match {
-        // Work that fails waits for its lease to end, and must not delay the others.
-        case Some((taken, one)) =>
+      // First, so that this runtime doesn't take what it still runs.
+      take(if (leases.renew() && background.claims.size < MostApart) tasks else stepTasks) match {
+        case Some((claim, task)) =>
           // The store may have swallowed the interruption of `close`.
           background.proceed()
-          def handle(): Unit =
-            attempt(one.handle(taken))(background.log(s"${one.describe(taken.partition.id)} failed. It is tried again in $Lease.", _))
-          if (one.apart) background.apart { () => prepare(); handle() } else handle()
+          // A task that fails waits for its lease to end, and must not delay the others.
+          def run(): Unit =
+            attempt(task.run(store, claim))(
+              background.log(s"${task.describe(claim.partition.id)} failed. It is tried again in $lease.", _)
+            )
+          if (task.runsApart)
+            background.startApart(claim) { () =>
+              prepare()
+              run()
+            }
+          else run()
           Duration.Zero
-        case None               => Poll
+        case None                => Poll
       }
     } { error =>
-      background.log("The store can't be reached for views, deadlines and policies.", error)
+      background.log(s"Looking for the work of views, deadlines and policies failed. It is tried again in $Pause.", error)
       Pause
     }
 
   // Anything that `work` throws is a failure, even a fatal error, which would end the background work without a trace.
-  private def attempt[A](work: => A)(failed: Throwable => A): A =
+  private def attempt[A](work: => A)(recover: Throwable => A): A =
     try work
-    catch { case error: Throwable => failed(error) }
+    catch { case error: Throwable => recover(error) }
 }
 
 private[crucible] object Engine {
@@ -93,47 +113,50 @@ private[crucible] object Engine {
     case Model[c, g, w] => Engine[c]
   }
 
-  // How long a runtime holds the work it takes. Work that fails, or whose runtime stops, is taken again after it.
-  private val Lease = 30.seconds
-  // Of how many commands a runtime folds the events at once, within the time of a lease.
-  private val Most  = 100
+  // How long a runtime has a task that it takes, unless it renews its lease. A task that fails, or whose runtime stops, is taken
+  // again after it.
+  private val Lease     = 30.seconds
+  // How many tasks run apart at once. The others wait, but not those of the steps.
+  private val MostApart = 16
   // How long a runtime waits when it takes nothing, and when it can't reach the store.
-  private val Poll  = 100.millis
-  private val Pause = 1.second
+  private val Poll      = 100.millis
+  private val Pause     = 1.second
 
   /**
-    * Opens the engine of `model`, which calls `prepare` on the thread of each policy's handling, before it. The engine of a
-    * test has no background, checks the invariants after each command that is accepted, and lets an `AssertionError` in the
-    * handling of a policy reach the caller of `runNext`. It fails, naming each problem, when the model can't run.
+    * Opens the engine of `model`, whose deadlines follow `clock`, in milliseconds. The engine of a test checks the invariants after
+    * each command that is accepted, and lets an `AssertionError` in the handling of a policy reach the caller of `runNext`. It
+    * fails, naming each problem, when the model can't run.
     */
   def open[C, G <: Model.Member[C], W <: Subscriber](
     model: Model[C, G, W],
     store: Store,
     formats: Formats[C, G, W],
     capabilities: Seq[Any],
-    prepare: () -> Unit = () => (),
+    clock: () -> Long = () => System.currentTimeMillis(),
+    lease: FiniteDuration = Lease,
     isTest: Boolean = false
   ): Engine[C] = {
     val policies   = Members.bind(model, capabilities).fold(problems => throw new IllegalArgumentException(problems.mkString("\n")), identity)
     val background = new Background
-    val values     = model.subscribers.collect { case view: View[?, ?] => new ViewValues(entryOf(formats.views)(_.view, view), store, background) }
+    val leases     = new Leases(store, background, lease)
+    val values     = model.subscribers.collect {
+      case view: View[?, ?] => new ViewValues(entryOf(formats.views)(_.view, view), store, background, leases)
+    }
     val reads      = policies.flatMap(bound => Model.distinctMembers(bound.policy.on.all.map(_.aggregate)).map((bound, _)))
 
     // Its type parameters name the types of the member.
     def openInstances[X, I, S, Ev, Cmd](one: Formats.Aggregate[C, X, I, S, Ev, Cmd]): Instances[C, ?] = {
-      val folding = values.filter(_.view.on.all.exists(_.aggregate eq one.aggregate))
-      val queues  = reads.collect { case (bound, aggregate) if aggregate eq one.aggregate => Jobs.queue(Members.name(bound.policy), one.name) }
-      new Instances[C, one.aggregate.type](one.aggregate)(store, one, folding, queues, isTest)
+      val views    = values.filter(_.view.on.all.exists(_.aggregate eq one.aggregate))
+      val handling = reads.collect { case (bound, aggregate) if aggregate eq one.aggregate => Jobs.taskName(Members.name(bound.policy), one.name) }
+      new Instances[C, one.aggregate.type](one.aggregate)(store, one, views, handling, clock, isTest)
     }
 
     val instances = model.aggregates.map(aggregate => openInstances(entryOf(formats.aggregates)(_.aggregate, aggregate)))
     val letters   = new DeadLetters(store, policies.map(bound => Members.name(bound.policy)))
     val jobs      = reads.map { (bound, aggregate) =>
-      new Jobs[C](bound, entryOf(formats.aggregates)(_.aggregate, aggregate), store, instances, letters, background, isTest)
+      new Jobs[C](bound, entryOf(formats.aggregates)(_.aggregate, aggregate), instances, letters, background, isTest)
     }
-    val engine    = new Engine[C](store, instances, values, jobs, letters, background)
-    if (!isTest) background.start(() => engine.step(prepare))
-    engine
+    new Engine[C](store, instances, values, jobs, letters, background, leases, lease)
   }
 
   // The instances are those of the aggregate found, but the compiler can't tell.

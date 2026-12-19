@@ -81,7 +81,6 @@ abstract class BackgroundSpec extends RuntimeSuite {
     val crashing = shared.node()
     def writes   = crashing.calls { case Call.Write => }
     def finishes = crashing.calls { case Call.Finish(_) => }
-    crashing.lease = Some(100.millis)
     crashing.before = {
       case Call.Write if writes == 2       => throw new IOException("crash")
       case Call.Finish(_) if finishes == 1 => throw new IOException("crash")
@@ -89,7 +88,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
     val sender   = Runtime(Loyalty, shared)
     sender.close()
     Abort(sender.send(Referral("ann", Referral.Command.Refer(List("bob", "cy"))))): Unit
-    useRuntimes(Runtime(Loyalty, crashing)) {
+    useRuntimes(Runtime.withLease(100.millis)(Loyalty, crashing)) {
       eventually(finishes, 2)
       Abort(sender.send(Referral("ann", Referral.Command.Refer(List("dan"))))): Unit
       eventually(sender.read(Activity("dan")), List("referred by ann"))
@@ -110,7 +109,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
       eventually(nodes.map(_.read(Reminded("ann")).size).distinct, List(20))
       eventually(nodes.map(_.read(Reminded("bob")).size).distinct, List(20))
       val (forAnn, forBob) = topics.zipWithIndex.partitionMap((topic, n) => if (n % 2 == 0) Left(topic) else Right(topic))
-      // By the clock of the store.
+      // By the clock of the nodes.
       val sent             = System.currentTimeMillis()
       start("later", second, "cat"): Unit
       eventually(nodes.head.read(Reminded("cat")), List("later"))
@@ -152,10 +151,8 @@ abstract class BackgroundSpec extends RuntimeSuite {
   }
 
   test("views that always fail, even with an error that isn't an exception, don't hold back other instances or other views") {
-    val store  = newStore()
     // What failed can be claimed again at once.
-    store.lease = Some(1.milli)
-    val faulty = Runtime(Faulty, store)
+    val faulty = Runtime.withLease(1.milli)(Faulty, newStore())
     useRuntimes(faulty) {
       ("broken" +: (1 to 10).map(n => s"bad $n")).foreach(id => faulty.send(Fault(id, Fault.Command.Divide(1))): Unit)
       faulty.send(Fault("good", Fault.Command.Divide(2))): Unit
@@ -185,26 +182,24 @@ abstract class BackgroundSpec extends RuntimeSuite {
       val shared = newStore()
       val slow   = shared.node()
       val gate   = new Gate
-      slow.lease = Some(100.millis)
       slow.before = { case call if call == at => gate.pass() }
       body(slow, shared, gate)
     }
 
   for ((what, at) <- List(("before it reads the values to fold events into", Call.Get), ("between reading a value and writing it", Call.Write)))
     testLate(what, at) { (slow, shared, gate) =>
-      // A runtime can close between writing a value and finishing its claim, which holds the next events for a lease.
-      shared.lease = Some(100.millis)
       // With one view, so that the late one holds the events of the view that is read.
       val model  = crucible.Model[Unit](Points, Referral, Card)(Activity)
       val other  = Runtime(model, shared.node())
       other.close()
       def values = other.read(Activity("ann"))
-      useRuntimes(Runtime(model, slow)) {
+      useRuntimes(Runtime.withLease(100.millis)(model, slow)) {
         other.send(Points("ann", Earn(1))): Unit
         gate.waitUntilReached()
         // An event that the late one didn't take, so that it would lose it by writing what it read.
         other.send(Points("ann", Earn(2))): Unit
-        useRuntimes(Runtime(model, shared))(eventually(values, List("earned 1", "earned 2")))
+        // It can close between writing a value and finishing its claim, which holds the next events for a lease.
+        useRuntimes(Runtime.withLease(100.millis)(model, shared))(eventually(values, List("earned 1", "earned 2")))
         // The late one is the only one left to fold this one.
         other.send(Points("ann", Earn(3))): Unit
         gate.open.countDown()
@@ -213,7 +208,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
     }
 
   testLate("before it reads the state to fire a deadline on") { (slow, shared, gate) =>
-    val (a, b) = (Runtime(Alarms, slow), Runtime(Alarms, shared))
+    val (a, b) = (Runtime.withLease(100.millis)(Alarms, slow), Runtime(Alarms, shared))
     b.close()
     useRuntimes(a) {
       b.send(Alarm("a", Alarm.Command.Set(early = false)), "ann")
@@ -237,7 +232,6 @@ abstract class BackgroundSpec extends RuntimeSuite {
       val shared          = newStore()
       val (slow, holding) = (shared.node(), shared.node())
       val (late, held)    = (new Gate, new Gate)
-      slow.lease = Some(100.millis)
       slow.before = { case Call.Finish(_) => late.pass() }
       holding.before = { case Call.Get => held.pass() }
       val other           = Runtime(Alarms, shared)
@@ -249,7 +243,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
         eventually(slow.calls { case Call.Take => } >= takes + 4, true)
       }
       val before          = if (changed) List("bob") else Nil
-      useRuntimes(Runtime(Alarms, slow)) {
+      useRuntimes(Runtime.withLease(100.millis)(Alarms, slow)) {
         late.waitUntilReached()
         useRuntimes(Runtime(Alarms, holding)) {
           held.waitUntilReached()
@@ -280,9 +274,8 @@ abstract class BackgroundSpec extends RuntimeSuite {
   test("closing a runtime stops its work at once, even when the store doesn't answer, and another runtime does it") {
     val shared = newStore()
     val stuck  = shared.node()
-    stuck.lease = Some(100.millis)
     stuck.before = { case Call.Finish(_) => Thread.sleep(60000) }
-    val a      = Runtime(Loyalty, stuck)
+    val a      = Runtime.withLease(100.millis)(Loyalty, stuck)
     a.send(Points("ann", Earn(1))): Unit
     eventually(stuck.calls { case Call.Finish(_) => }, 1)
     a.close()

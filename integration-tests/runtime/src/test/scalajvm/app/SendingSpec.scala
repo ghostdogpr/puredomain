@@ -149,10 +149,13 @@ abstract class SendingSpec extends RuntimeSuite {
     def set(state: Cell.State) = Cell("a", Cell.Command.Set(state))
     useRuntimes(cells) {
       intercept[CodecFailure](cells.send(set(WriteFailure))): Unit
+      // An id that was cut in the middle of a character.
+      intercept[CodecFailure](cells.send(set(Text("one")), id = "\ud83d")): Unit
       assertEquals(cells.query(Cell.content("a")), Text("empty"))
-      cells.send(set(Text("one")), id = "1")
+      // A character that Postgres can't keep as it is.
+      cells.send(set(Text("one")), id = "\u0000")
       // The id was used, whatever is sent with it now.
-      intercept[IdReuse](cells.send(set(WriteFailure), id = "1")): Unit
+      intercept[IdReuse](cells.send(set(WriteFailure), id = "\u0000")): Unit
     }
   }
 

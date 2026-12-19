@@ -8,42 +8,40 @@ import scala.util.control.NonFatal
 
 import crucible.{CallKey, Policy, Request}
 import crucible.internal.Members
-import crucible.runtime.{DeadLetter, Formats, IdReuse, Store, StoreFailure}
-import crucible.runtime.Store.*
-import crucible.runtime.internal.Records.{Job, Letter}
+import crucible.runtime.{DeadLetter, Formats, IdReuse, StoreFailure}
+import crucible.runtime.internal.Records.{Job, Letter, LetterId}
 
 /**
   * Runs the jobs of `bound`'s policy for the events of `source`, each from the start after a failure or a crash, with the
-  * same keys. A failed job keeps its place in the queue, before the later events of its instance, with the number of its
-  * failures, until its retry.
+  * same keys. The later events of its instance wait until a failed job is retried.
   */
 final private[runtime] class Jobs[C](
   bound: Policy.Bound[?],
   source: Formats.Aggregate[C, ?, ?, ?, ?, ?],
-  store: Store,
   targets: List[Instances[C, ?]],
   letters: DeadLetters,
   background: Background,
   isTest: Boolean
 ) {
-  import Jobs.*
-
   private val name    = Members.name(bound.policy)
   private val retries = bound.policy.retries
 
-  val work: Work = new Work(queue(name, source.name), apart = true)(id => s"$name's handling of an event of ${source.name} $id")(handle)
+  val task: Task =
+    new Task(Jobs.taskName(name, source.name), runsApart = true)(id => s"$name's handling of an event of ${source.name} $id")(handle)
 
   /**
-    * Runs the first job of the instance of `taken`.
+    * Runs the first job that is left.
     */
-  private def handle(taken: Claim): Unit =
-    taken.entries.headOption.foreach { entry =>
-      val job = Records.job.decode(entry)
-      new Run(taken, job, source.id.decode(taken.partition.id), source.event.decode(job.event)).run()
+  private def handle(turn: Task.Turn): Unit =
+    turn.entries.headOption match {
+      case Some(entry) =>
+        val job = Records.job.decode(entry.text)
+        new Run(turn, job, source.id.decode(turn.partition.id), source.event.decode(job.event)).run()
+      case None        => turn.finish()
     }
 
-  final private class Run(taken: Claim, job: Job, id: Any, event: Any) extends Policy.Job {
-    private val attempt  = job.failures + 1
+  final private class Run(turn: Task.Turn, job: Job, id: Any, event: Any) extends Policy.Job {
+    private val attempt  = turn.progress.failures + 1
     private var position = 0
     // Whether the policy can still call and send: not once the run is over, by a function that a case kept.
     private var open     = true
@@ -68,15 +66,15 @@ final private[runtime] class Jobs[C](
       case (_, Some(error: AssertionError)) if isTest        => throw error
       case (Some(error: (AssertionError | StoreFailure)), _) => throw error
       case (Some(error: IdReuse), _)                         => fail(error, isLast = true)
-      case (None, None)                                      => Work.finish(store, Finish.Remove(taken, 1))
+      case (None, None)                                      => turn.finish()
       case (None, Some(error)) if NonFatal(error)            => fail(error, isLast = attempt >= retries.attempts)
       case (None, Some(error))                               => throw error
     }
 
     private def fail(error: Throwable, isLast: Boolean): Unit = {
-      background.log(s"${work.describe(id.toString)} failed on attempt $attempt of ${retries.attempts}.", error)
+      background.log(s"${task.describe(id.toString)} failed on attempt $attempt of ${retries.attempts}.", error)
       if (isLast) bury(error.toString)
-      else Work.finish(store, Finish.Replace(taken, Records.job.encode(job.copy(failures = attempt)), delay))
+      else turn.retry(delay)
     }
 
     private def handleEvent[Caps](bound: Policy.Bound[Caps]): Boolean =
@@ -109,8 +107,9 @@ final private[runtime] class Jobs[C](
     }
 
     private def bury(error: String): Unit = {
-      val letter = DeadLetter(UUID.randomUUID().toString, name, source.name, repair(id.toString), repair(event.toString), repair(error), attempt)
-      letters.add(Letter(letter, job.copy(failures = 0)), taken)
+      val letterId = Records.letterId.encode(LetterId(turn.partition, UUID.randomUUID().toString))
+      val letter   = DeadLetter(letterId, name, source.name, repair(id.toString), repair(event.toString), repair(error), attempt)
+      letters.add(Letter(letter, job), turn)
     }
 
     // A text that was cut in the middle of a character can't be encoded, and the job would run again for ever.
@@ -126,5 +125,5 @@ final private[runtime] class Jobs[C](
 
 private[runtime] object Jobs {
 
-  def queue(policy: String, aggregate: String): String = s"policy/$policy/$aggregate"
+  def taskName(policy: String, aggregate: String): String = s"policy/$policy/$aggregate"
 }

@@ -76,7 +76,7 @@ final class TestRuntime[M <: Model[?, ?, ?]] private (
 
   @tailrec private def runToEnd(): Unit = {
     engine.runNext()
-    val next = store.nextReadyAt.filter(_ <= end)
+    val next = store.nextWake.filter(_ <= end)
     // What is ready now may be due since earlier, and the time doesn't go back.
     clock.set(next.fold(end)(_.max(clock.get)))
     if (next.nonEmpty) runToEnd()
@@ -95,7 +95,7 @@ object TestRuntime extends SendOnce {
   ): TestRuntime[model.type] = {
     val clock = new AtomicLong
     val store = new InMemoryStore(() => clock.get)
-    new TestRuntime[model.type](Engine.open(model, store, formats, capabilities, isTest = true), store, clock)
+    new TestRuntime[model.type](Engine.open(model, store, formats, capabilities, clock = () => clock.get, isTest = true), store, clock)
   }
 
   extension [C, G <: Model.Member[C], W <: Subscriber](runtime: TestRuntime[? <: Model[C, G, W]]) {

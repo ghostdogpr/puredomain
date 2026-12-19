@@ -1,7 +1,10 @@
 package crucible.runtime.internal
 
+import scala.annotation.unused
 import scala.concurrent.duration.{Duration, FiniteDuration}
 import scala.scalajs.js.timers.{clearTimeout, setTimeout, SetTimeoutHandle}
+
+import crucible.runtime.Store.Claim
 
 /**
   * Where a runtime works until it is closed: its steps in timers of the event loop, and each policy's handling in the step
@@ -19,7 +22,12 @@ final private[runtime] class Background {
   private def next(delay: FiniteDuration, step: () => FiniteDuration): Unit =
     if (running) timer = Some(setTimeout(delay)(next(step(), step)))
 
-  def apart(handling: () => Unit): Unit = handling()
+  def startApart(@unused claim: Claim)(handling: () => Unit): Unit = handling()
+
+  /**
+    * The claims of the handlings that run apart, which is none since each one runs in its step.
+    */
+  def claims: List[Claim] = Nil
 
   /**
     * Stops the steps. It returns at once, since a step can only be running when it is the one that closes the runtime.

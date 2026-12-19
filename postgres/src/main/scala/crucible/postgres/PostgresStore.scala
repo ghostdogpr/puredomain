@@ -3,8 +3,9 @@ package crucible.postgres
 import java.sql.SQLException
 import javax.sql.DataSource
 
-import scala.concurrent.duration.FiniteDuration
-import scala.util.boundary
+import scala.annotation.tailrec
+import scala.concurrent.duration.{Duration, FiniteDuration}
+import scala.util.{boundary, Failure, Random, Success, Try}
 import scala.util.boundary.break
 import scala.util.control.NonFatal
 
@@ -25,120 +26,79 @@ import crucible.runtime.Store.*
 final class PostgresStore private (transactor: Transactor) extends Store {
   import PostgresStore.{*, given}
 
-  def get(partition: Partition, keys: Set[Key]): Map[Key, Versioned] = attempt {
-    val byText = keys.map(key => text(key) -> key).toMap
-    val found  = transactor.connect {
+  def get(partition: Partition, keys: Set[Key]): Map[Key, Value] = attempt {
+    // An array, so that Postgres looks up each key in the index instead of reading all those of the partition.
+    transactor.connect {
       sql"""SELECT key, version, value FROM crucible_keys
-            WHERE key IN (SELECT json_array_elements_text(${Texts.encode(byText.keys.toList)}::json)) AND ${in(partition)} AND value IS NOT NULL"""
-        .query[(String, Versioned)]
-        .run()
-    }
-    found.flatMap((key, value) => byText.get(key).map(_ -> value)).toMap
-  }
-
-  def read(partition: Partition, stream: Key, after: Long): Vector[String] = attempt {
-    transactor.connect {
-      sql"""SELECT entry FROM crucible_stream_entries
-            WHERE key = ${text(stream)} AND ${in(partition)} AND position > $after ORDER BY position""".query[String].run()
-    }
-  }
-
-  def list(key: Key): Map[Partition, Versioned] = attempt {
-    transactor.connect {
-      sql"SELECT name, id, version, value FROM crucible_keys WHERE key = ${text(key)} AND value IS NOT NULL"
-        .query[(Partition, Versioned)]
+            WHERE ${in(partition)} AND key = ANY (ARRAY(SELECT json_array_elements_text(${Texts.encode(keys.toList)}::json))) AND value IS NOT NULL"""
+        .query[(Key, Value)]
         .run()
         .toMap
     }
   }
 
-  def write(partition: Partition, batch: Batch): Boolean = attempt {
-    orIfConcurrent(false)(boundary(transactor.transact(writeBatch(partition, batch))))
+  def read(partition: Partition, stream: Key, after: Long, limit: Int): Vector[Entry] = attempt {
+    transactor.connect {
+      sql"""SELECT position, entry FROM crucible_stream_entries
+            WHERE ${at(partition, stream)} AND position > $after ORDER BY position LIMIT $limit""".query[Entry].run()
+    }
   }
 
-  // It locks every row that it checks or changes, in the same order as other writes so that they don't deadlock, and changes
-  // them once every check passed. A check that fails rolls back the rows that the locks inserted.
-  private def writeBatch(partition: Partition, batch: Batch)(using DbCon, boundary.Label[Boolean]): Boolean = {
-    def line(queue: String) = sql"queue = $queue AND ${in(partition)}"
-    val versions            = lockKeys(partition, batch.expect.keySet ++ batch.put.keys ++ batch.append.keys)
-    val tokens              = lockLines(partition, batch.finish.map(_.claim.queue).toSet ++ batch.add.map(_.queue))
-    val isStale             = batch.finish.exists(f => !tokens.get(f.claim.queue).flatten.contains(f.claim.token))
-    if (isStale || batch.expect.exists((key, expected) => !versions.get(key).contains(expected))) break(false)
+  def write(partition: Partition, batch: Batch): Boolean = attempt {
+    boundary(transactor.transact(writeBatch(partition, batch)))
+  }
 
-    batch.put.foreach { (key, value) =>
-      sql"UPDATE crucible_keys SET version = version + 1, value = $value WHERE key = ${text(key)} AND ${in(partition)}".update.run(): Unit
-    }
-    batch.append.foreach { (key, entries) =>
-      val from = versions.getOrElse(key, 0L)
-      batchUpdate(entries.zipWithIndex) { (entry, i) =>
-        sql"""INSERT INTO crucible_stream_entries (key, name, id, position, entry)
-              VALUES (${text(key)}, ${partition.name}, ${partition.id}, ${from + i + 1}, $entry)""".update
-      }: Unit
-      sql"UPDATE crucible_keys SET version = ${from + entries.size} WHERE key = ${text(key)} AND ${in(partition)}".update.run(): Unit
-    }
-    batch.finish.foreach { f =>
-      val claim = line(f.claim.queue)
-      val order = sql"SELECT seq FROM crucible_queue_entries WHERE $claim ORDER BY due, seq"
-      val after = f match {
-        case Finish.Remove(_, done)          =>
-          sql"DELETE FROM crucible_queue_entries WHERE $claim AND seq IN ($order LIMIT $done)".update.run(): Unit
-          0L
-        case Finish.Replace(_, entry, after) =>
-          sql"UPDATE crucible_queue_entries SET value = $entry WHERE $claim AND seq IN ($order LIMIT 1)".update.run(): Unit
-          after.toMillis
+  // Each key has one statement, which also locks its row, or the one that it inserts, so that what it checks holds until the commit.
+  // Every write goes through the keys in the same order, so that they don't deadlock.
+  private def writeBatch(partition: Partition, batch: Batch)(using DbCon, boundary.Label[Boolean]): Boolean = {
+    val keys = batch.expect.keySet ++ batch.put.keySet ++ batch.append.keySet ++ batch.trim.keySet ++ batch.wake.keySet
+    keys.toList.sorted[String].foreach { key =>
+      val texts = batch.append.getOrElse(key, Vector.empty)
+      val count = batch.put.get(key).size + texts.size
+      // The delay of the next wake time, and how this time joins the one that the key has.
+      val wake  = batch.wake.get(key) match {
+        case None                      => (delay = None, time = sql"crucible_keys.wake")
+        case Some(Wake.Start)          => (delay = Some(Duration.Zero), time = sql"coalesce(crucible_keys.wake, EXCLUDED.wake)")
+        // `least` ignores NULL.
+        case Some(Wake.Advance(delay)) => (delay = Some(delay), time = sql"least(crucible_keys.wake, EXCLUDED.wake)")
+        case Some(Wake.Set(delay))     => (delay = delay, time = sql"EXCLUDED.wake")
       }
-      sql"UPDATE crucible_lines SET token = NULL, free = clock + $after WHERE $claim".update.run(): Unit
-    }
-    // The clock of the line is the time of this write, and never goes back.
-    batch.add.foreach { a =>
-      batchUpdate(a.values) { value =>
-        sql"""INSERT INTO crucible_queue_entries (queue, name, id, due, value)
-              SELECT queue, name, id, clock + ${a.after.toMillis}, $value FROM crucible_lines WHERE ${line(a.queue)}""".update
-      }: Unit
-    }
-    tokens.keys.foreach { queue =>
-      sql"UPDATE crucible_lines SET head = (SELECT min(due) FROM crucible_queue_entries WHERE ${line(queue)}) WHERE ${line(queue)}".update.run(): Unit
-      sql"DELETE FROM crucible_lines WHERE ${line(queue)} AND head IS NULL".update.run(): Unit
+      sql"""INSERT INTO crucible_keys (name, id, key, version, value, wake)
+            VALUES (${partition.name}, ${partition.id}, $key, $count, ${batch.put.get(key)}, $Now + ${wake.delay.map(_.toMillis)})
+            ON CONFLICT (name, id, key) DO UPDATE SET
+              version = crucible_keys.version + EXCLUDED.version,
+              value = coalesce(EXCLUDED.value, crucible_keys.value),
+              wake = ${wake.time}
+            RETURNING version""".query[Long].run().foreach { version =>
+        if (batch.expect.get(key).exists(_ + count != version)) break(false)
+        batchUpdate(texts.zipWithIndex) { (text, i) =>
+          sql"""INSERT INTO crucible_stream_entries (name, id, key, position, entry)
+                VALUES (${partition.name}, ${partition.id}, $key, ${version - texts.size + i + 1}, $text)""".update
+        }: Unit
+      }
+      batch.trim.get(key).foreach { position =>
+        sql"DELETE FROM crucible_stream_entries WHERE ${at(partition, key)} AND position <= $position".update.run(): Unit
+      }
     }
     true
   }
 
-  // Each lock inserts the row that it locks if there is none, so that a check that it is missing holds until the commit.
-  private def lockKeys(partition: Partition, keys: Set[Key])(using DbCon): Map[Key, Long] =
-    keys.toList
-      .sortBy(text)
-      .flatMap { key =>
-        sql"""INSERT INTO crucible_keys (key, name, id, version) VALUES (${text(key)}, ${partition.name}, ${partition.id}, 0)
-              ON CONFLICT (key, name, id) DO UPDATE SET version = crucible_keys.version
-              RETURNING version""".query[Long].run().map(key -> _)
-      }
-      .toMap
-
-  // It also moves the clock of each line to now, unless the clock of the database went back.
-  private def lockLines(partition: Partition, queues: Set[String])(using DbCon): Map[String, Option[Long]] =
-    queues.toList.sorted.flatMap { queue =>
-      sql"""INSERT INTO crucible_lines (queue, name, id, free, clock) VALUES ($queue, ${partition.name}, ${partition.id}, 0, $Now)
-            ON CONFLICT (queue, name, id) DO UPDATE SET clock = greatest(crucible_lines.clock, EXCLUDED.clock)
-            RETURNING token""".query[Option[Long]].run().map(queue -> _)
-    }.toMap
-
-  def take(queues: List[String], lease: FiniteDuration, limit: Int): Option[Claim] = attempt {
-    orIfConcurrent(None)(transactor.transact {
-      val taken = sql"""UPDATE crucible_lines AS l SET token = nextval('crucible_tokens'), clock = t.now, free = t.now + ${lease.toMillis}
-                        FROM (
-                          SELECT queue, name, id, greatest(clock, $Now) AS now FROM crucible_lines
-                          WHERE queue IN (SELECT json_array_elements_text(${Texts.encode(queues)}::json))
-                            AND head IS NOT NULL AND greatest(head, free) <= $Now
-                          ORDER BY greatest(head, free) LIMIT 1 FOR UPDATE SKIP LOCKED
-                        ) AS t
-                        WHERE l.queue = t.queue AND l.name = t.name AND l.id = t.id
-                        RETURNING l.queue, l.name, l.id, l.token, l.clock""".query[(String, Partition, Long, Long)].run()
-      taken.headOption.map { (queue, partition, token, now) =>
-        val entries = sql"""SELECT value FROM crucible_queue_entries WHERE queue = $queue AND ${in(partition)} AND due <= $now
-                            ORDER BY due, seq LIMIT $limit""".query[String].run()
-        Claim(token, partition, queue, entries)
-      }
-    })
+  // It looks for the keys in another order each time and stops at the first one that it can take, so that each is found in the
+  // end. The index finds what one key has to give without reading what the others have, even if nothing takes those.
+  def take(keys: Set[Key], lease: FiniteDuration): Option[Claim] = attempt {
+    // In a transaction, since the connections of a pool may not commit by themselves.
+    transactor.transact {
+      sql"""UPDATE crucible_keys SET wake = $Now + ${lease.toMillis}, version = version + 1
+            WHERE (name, id, key) = (
+              SELECT name, id, key FROM json_array_elements_text(${Texts.encode(Random.shuffle(keys.toList))}::json) AS keys (candidate)
+              CROSS JOIN LATERAL (
+                SELECT name, id, key FROM crucible_keys
+                WHERE key = candidate AND wake <= $Now ORDER BY wake LIMIT 1 FOR UPDATE SKIP LOCKED
+              ) AS first
+              LIMIT 1
+            )
+            RETURNING name, id, key, version, value""".query[(Partition, Key, Long, Option[String])].run().headOption.map(Claim(_, _, _, _))
+    }
   }
 }
 
@@ -150,7 +110,10 @@ object PostgresStore {
     */
   def apply(dataSource: DataSource): PostgresStore = {
     val transactor = Transactor(dataSource)
-    transactor.transact(Tables.create())
+    def create()   = transactor.transact(Tables.create())
+    // When several nodes create the tables at the same time, all but one fail once they exist.
+    try create()
+    catch { case NonFatal(_) => create() }
     new PostgresStore(transactor)
   }
 
@@ -161,29 +124,32 @@ object PostgresStore {
   // Several texts as one, a JSON array, as Postgres takes them in a query.
   private val Texts: Json[List[String]] = Json.derived
 
-  private def text(key: Key): String = Texts.encode(key.names)
+  private given DbCodec[Key] = DbCodec[String].biMap(Key(_), identity)
 
-  private given DbCodec[Versioned] = DbCodec[(Long, String)].biMap(Versioned(_, _), value => (value.version, value.value))
+  private given DbCodec[Value] = DbCodec[(Long, String)].biMap(Value(_, _), value => (value.version, value.text))
 
   private given DbCodec[Partition] = DbCodec[(String, String)].biMap(Partition(_, _), partition => (partition.name, partition.id))
 
+  private given DbCodec[Entry] = DbCodec[(Long, String)].biMap(Entry(_, _), entry => (entry.position, entry.text))
+
   private def in(partition: Partition): Frag = sql"name = ${partition.name} AND id = ${partition.id}"
 
-  // Errors that Postgres stops a transaction with because of another one at the same time. The sorted locks prevent them at READ
-  // COMMITTED, but a database or a pool can default to a stricter isolation level.
-  private val Concurrent = Set("40001", "40P01")
+  private def at(partition: Partition, key: Key): Frag = sql"${in(partition)} AND key = $key"
 
-  private def attempt[A](operation: => A): A =
-    try operation
-    catch { case NonFatal(error) => throw StoreFailure(error) }
+  // Errors that Postgres stops a transaction with because of another one at the same time, which leaves nothing written. The order
+  // of the writes prevents them at READ COMMITTED, but a database or a pool can default to a stricter isolation level.
+  private val StopCodes = Set("40001", "40P01")
 
-  // `other` if Postgres stops `transaction` because of another one, which leaves nothing written.
-  private def orIfConcurrent[A](other: A)(transaction: => A): A =
-    try transaction
-    catch { case error: Exception if isConcurrent(error) => other }
+  // Does `operation`, again each time that Postgres stops it because of another one.
+  @tailrec private def attempt[A](operation: => A): A =
+    Try(operation) match {
+      case Success(a)                            => a
+      case Failure(error) if isConcurrent(error) => attempt(operation)
+      case Failure(error)                        => throw StoreFailure(error)
+    }
 
   private def isConcurrent(error: Throwable): Boolean = error match {
-    case failed: SQLException if Concurrent.contains(failed.getSQLState) => true
-    case _                                                               => Option(error.getCause).exists(isConcurrent)
+    case cause: SQLException if StopCodes.contains(cause.getSQLState) => true
+    case _                                                            => Option(error.getCause).exists(isConcurrent)
   }
 }

@@ -4,57 +4,63 @@ import scala.annotation.tailrec
 
 import crucible.runtime.{DeadLetter, Store}
 import crucible.runtime.Store.*
-import crucible.runtime.internal.Cache.Snapshot
 import crucible.runtime.internal.Records.Letter
 
 /**
-  * The dead letters of `policies`. Those of one instance for one policy are one value in the partition of the instance.
+  * The dead letters of `policies`. Those of one instance for one policy are a stream in the partition of the instance, and each
+  * policy has a partition that lists the instances which have had some.
   */
 final private[runtime] class DeadLetters(store: Store, policies: List[String]) {
-  def all: List[DeadLetter] = policies.flatMap(policy => lettersOf(policy).flatMap((_, kept) => kept.state.map(_.shown)))
+  private val instances: Key = Records.key("instances")
+
+  def all: List[DeadLetter] =
+    for {
+      policy    <- policies
+      partition <- store.read(directory(policy), instances, 0L, Int.MaxValue).map(entry => Records.partition.decode(entry.text)).distinct
+      entry     <- store.read(partition, stream(policy), 0L, Int.MaxValue)
+      letter    <- Records.letters.decode(entry.text)
+    } yield letter.deadLetter
 
   /**
-    * Adds `letter` in the batch that removes its job, the first entry of `claim`, again if the letters that it is added to
-    * changed meanwhile. Any other conflict releases `claim`.
+    * Adds `letter` in the batch that completes `turn`, whose entry failed.
     */
-  def add(letter: Letter, claim: Claim): Unit = {
-    val (policy, partition) = (letter.shown.policy, claim.partition)
-    def read()              = store.get(partition, Set(key(policy))).get(key(policy)).fold(Snapshot(0L, Vector.empty))(decodeLetters)
-
-    @tailrec def addTo(kept: Snapshot[Vector[Letter]]): Unit =
-      if (!store.write(partition, replacement(policy, kept.version, kept.state :+ letter).copy(finish = Some(Finish.Remove(claim, 1))))) {
-        val current = read()
-        if (current.version != kept.version) addTo(current) else Work.release(store, claim)
-      }
-    addTo(read())
+  def add(letter: Letter, turn: Task.Turn): Unit = {
+    val (policy, partition) = (letter.deadLetter.policy, turn.partition)
+    val letters             = stream(policy)
+    // Only before the first letter, and before it is added, since a crash between the two must not leave a letter that isn't listed.
+    if (store.write(partition, Batch(expect = Map(letters -> 0L))))
+      store.write(directory(policy), Batch(append = Map(instances -> Vector(Records.partition.encode(partition))))): Unit
+    turn.finish(Task.merge(turn.completion(), Batch(append = Map(letters -> Vector(Records.letters.encode(Vector(letter)))))))
   }
 
   /**
-    * Removes `letter` and queues its event again for its policy, with a new budget of retries. It returns whether `letter`
-    * was there.
+    * Removes `letter` and gives its event to its policy again, with a new budget of retries. It returns whether `letter` was there.
     */
   def replay(letter: DeadLetter): Boolean =
-    remove(letter)(found => Vector(Entries(Jobs.queue(letter.policy, found.shown.aggregate), Vector(Records.job.encode(found.job)))))
+    remove(letter)(target => Task.delivery(Jobs.taskName(letter.policy, target.deadLetter.aggregate), Vector(Records.job.encode(target.job))))
 
-  def drop(letter: DeadLetter): Boolean = remove(letter)(_ => Vector.empty)
+  def drop(letter: DeadLetter): Boolean = remove(letter)(_ => Batch())
 
-  @tailrec private def remove(letter: DeadLetter)(jobs: Letter => Vector[Entries]): Boolean =
-    lettersOf(letter.policy).iterator
-      .flatMap((partition, kept) => kept.state.find(_.shown.id == letter.id).map((partition, kept, _)))
-      .nextOption() match {
-      case None                           => false
-      case Some((partition, kept, found)) =>
-        val batch = replacement(letter.policy, kept.version, kept.state.filterNot(_ eq found)).copy(add = jobs(found))
-        store.write(partition, batch) || remove(letter)(jobs)
+  // It replaces the letters with the others, in one entry even if there are none, so that another removal at the same time conflicts.
+  @tailrec private def remove(letter: DeadLetter)(delivery: Letter => Batch): Boolean = {
+    val partition         = Records.letterId.decode(letter.id).partition
+    val letters           = stream(letter.policy)
+    val entries           = store.read(partition, letters, 0L, Int.MaxValue)
+    val (targets, others) = entries.flatMap(entry => Records.letters.decode(entry.text)).partition(_.deadLetter.id == letter.id)
+    targets.headOption match {
+      case Some(target) =>
+        val last = entries.lastOption.fold(0L)(_.position)
+        val rest = Batch(
+          expect = Map(letters -> last),
+          append = Map(letters -> Vector(Records.letters.encode(others))),
+          trim = Map(letters -> last)
+        )
+        store.write(partition, Task.merge(rest, delivery(target))) || remove(letter)(delivery)
+      case None         => false
     }
+  }
 
-  private def key(policy: String): Key = Key(List("dead letters", policy))
+  private def directory(policy: String): Partition = Partition("dead letters", Records.policy.encode(policy))
 
-  private def lettersOf(policy: String): List[(Partition, Snapshot[Vector[Letter]])] =
-    store.list(key(policy)).toList.map((partition, kept) => (partition, decodeLetters(kept)))
-
-  private def decodeLetters(kept: Versioned): Snapshot[Vector[Letter]] = Snapshot(kept.version, Records.letters.decode(kept.value))
-
-  private def replacement(policy: String, version: Long, letters: Vector[Letter]): Batch =
-    Batch(expect = Map(key(policy) -> version), put = Map(key(policy) -> Records.letters.encode(letters)))
+  private def stream(policy: String): Key = Records.key("dead letters", policy)
 }

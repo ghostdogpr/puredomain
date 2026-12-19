@@ -47,7 +47,7 @@ object ZioRuntime extends ZioSendOnce {
     ZLayer.scoped {
       ZIO.runtime[Any].flatMap { runtime =>
         ZIO
-          .acquireRelease(attempt(Engine.open(model, store, formats, capabilities, () => Awaiting.runtime.set(runtime))))(engine =>
+          .acquireRelease(attempt(Engine.open(model, store, formats, capabilities).start(() => Awaiting.runtime.set(runtime))))(engine =>
             ZIO.attemptBlocking(engine.close()).orDie
           )
           .map(new ZioRuntime[model.type](_))

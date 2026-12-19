@@ -22,7 +22,7 @@ import crucible.runtime.internal.Engine
   * Its methods block the calling thread until the store answers, so call them from virtual threads on the JVM. They throw a
   * [[RuntimeFailure]] when the store fails. Those that take the types of the model are extensions, which find these types from `M`.
   */
-final class Runtime[M <: Model[?, ?, ?]] private (private val engine: Engine.ForModel[M]) extends AutoCloseable {
+final class Runtime[M <: Model[?, ?, ?]] private[crucible] (private val engine: Engine.ForModel[M]) extends AutoCloseable {
 
   /**
     * Stops folding events, firing deadlines and running policies. Other runtimes that share the store, or the next one, take
@@ -62,7 +62,7 @@ object Runtime extends SendOnce {
     */
   def apply[C, G <: Model.Member[C], W <: Subscriber](model: Model[C, G, W], store: Store, capabilities: Any*)(
     using formats: Formats[C, G, W]
-  ): Runtime[model.type] = new Runtime[model.type](Engine.open(model, store, formats, capabilities))
+  ): Runtime[model.type] = new Runtime[model.type](Engine.open(model, store, formats, capabilities).start())
 
   extension [C, G <: Model.Member[C], W <: Subscriber](runtime: Runtime[? <: Model[C, G, W]]) {
 

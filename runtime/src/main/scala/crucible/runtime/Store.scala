@@ -1,17 +1,25 @@
 package crucible.runtime
 
-import scala.concurrent.duration.{Duration, FiniteDuration}
+import scala.concurrent.duration.FiniteDuration
 
 /**
-  * Where runtimes keep their models, and how those that share a store coordinate. An application creates one, such as
+  * Where runtimes keep their data, and how those that share it coordinate. An application creates one, such as
   * `Store.inMemory()`, and gives it to its runtimes. What a store uses, such as a pool of connections, belongs to the
   * application, which closes it after its runtimes.
   *
-  * A store knows nothing of models. It keeps partitions, each with values and streams of entries by key, and with queues, whose
-  * entries are taken for a while, in order, and then removed. The values, the entries and the ids are JSON texts, which it gives
-  * back as it was given them. Each operation blocks until it is done, sees every write that was done before it, and throws a
-  * [[StoreFailure]] if it fails, which the runtime gives to its caller. Those on one partition are atomic, and only `take` and
-  * `list` look in all of them, so a store may keep each in a different place.
+  * A store keeps partitions, and a partition has keys. A key has a value or a stream of entries. One that has no stream can have a
+  * wake time, even before it has a value, and `take` finds it from that time. The keys, the values, the entries and the ids of
+  * partitions are JSON texts, which the store gives back as it was given them.
+  *
+  * A key also has a version, which is 0 at first. Each value that is put and each entry that is appended adds 1 to it, and so does
+  * each take, so the version of a stream is the position of its last entry. Nothing else changes it.
+  *
+  * Each operation blocks until it is done, sees every write that was done before it, and throws a [[StoreFailure]] if it fails. One
+  * that fails may have been done even so, such as when the connection is lost before the answer. Operations on one partition are
+  * atomic, and only `take` looks in all of them, so a store may keep each in a different place.
+  *
+  * Many threads use a store at once, and a runtime that closes interrupts those that wait for an operation, which should then end
+  * soon, done or not. Times are in milliseconds, so a store can ignore the rest of a duration.
   */
 trait Store {
   import Store.*
@@ -19,35 +27,26 @@ trait Store {
   /**
     * The values of `keys` in `partition`, without the keys that have none.
     */
-  def get(partition: Partition, keys: Set[Key]): Map[Key, Versioned]
+  def get(partition: Partition, keys: Set[Key]): Map[Key, Value]
 
   /**
-    * The entries of `stream` in `partition` without its first `after` ones, in order.
+    * The first `limit` entries of `stream` in `partition` whose position is after `after`, in order.
     */
-  def read(partition: Partition, stream: Key, after: Long): Vector[String]
+  def read(partition: Partition, stream: Key, after: Long, limit: Int): Vector[Entry]
 
   /**
     * Writes all of `batch` to `partition` and returns `true`, or writes nothing and returns `false`, which is a conflict: a key
-    * doesn't have the version that is expected, or the claim to finish was finished or taken again since.
+    * doesn't have the version that is expected.
     *
-    * A write that another one at the same time prevents, such as in a deadlock, can be a conflict too.
+    * Nothing else is a conflict, so a store tries again a write that another one at the same time prevents, such as in a deadlock.
     */
   def write(partition: Partition, batch: Batch): Boolean
 
   /**
-    * Takes the first entries of one line, those of one of `queues` in one partition: `limit` of those whose delay is over, or
-    * all of them if there are fewer, but at least one. It can pick any line, and return `None` for a while even when there are
-    * entries to take, as long as each line is taken in the end.
-    *
-    * Nothing else of the same line can be taken until these entries are finished, or for the time of `lease`. After it, they
-    * can still be finished as long as they haven't been taken again.
+    * Finds one of `keys`, in any partition, whose wake time has come, and moves this time to the end of `lease`, which starts now.
+    * It can choose any of them, and find one some time after its wake time, as long as it finds each in the end.
     */
-  def take(queues: List[String], lease: FiniteDuration, limit: Int): Option[Claim]
-
-  /**
-    * The value of `key` in each partition that has one. It isn't atomic with the writes at the same time.
-    */
-  def list(key: Key): Map[Partition, Versioned]
+  def take(keys: Set[Key], lease: FiniteDuration): Option[Claim]
 }
 
 object Store {
@@ -59,64 +58,65 @@ object Store {
   def inMemory(): Store = new InMemoryStore(() => System.currentTimeMillis())
 
   /**
-    * What is written together: an instance of an aggregate, or a key of a view, with its encoded id.
+    * A part of a store, whose keys are written together.
     */
   final case class Partition(name: String, id: String)
 
   /**
-    * The key of either a value or a stream in a partition. A name can be any text, such as the id that a caller gives a command.
+    * A key of a partition.
     */
-  final case class Key(names: List[String])
+  opaque type Key <: String = String
+
+  object Key {
+    def apply(text: String): Key = text
+  }
 
   /**
-    * A value with its version, which is the number of times it was written.
+    * The value of a key, with the version of the key.
     */
-  final case class Versioned(version: Long, value: String)
+  final case class Value(version: Long, text: String)
 
   /**
-    * What to write at once to a partition, as long as its keys have the versions that `expect` gives. The version of a
-    * stream is the number of its entries, and a key without a value or entries has the version 0. The entries to `add` join
-    * their queues after `finish` is applied.
+    * An entry of a stream. The first one that is ever appended to it has the position 1, and each of the others the next one.
+    */
+  final case class Entry(position: Long, text: String)
+
+  /**
+    * What `take` found: a key, with its new version, and its value if it has one.
+    */
+  final case class Claim(partition: Partition, key: Key, version: Long, value: Option[String])
+
+  /**
+    * What to write at once to a partition, as long as its keys have the versions that `expect` gives: the values to `put`, the
+    * entries to `append` to streams, the position of the last entry to `trim` from a stream, which removes it and those before it,
+    * and changes neither its version nor the positions of the others, and how to change the wake times of keys.
     */
   final case class Batch(
     expect: Map[Key, Long] = Map.empty,
     put: Map[Key, String] = Map.empty,
     append: Map[Key, Vector[String]] = Map.empty,
-    add: Vector[Entries] = Vector.empty,
-    finish: Option[Finish] = None
+    trim: Map[Key, Long] = Map.empty,
+    wake: Map[Key, Wake] = Map.empty
   )
 
   /**
-    * How a batch finishes `claim`, so that its line can be taken again.
+    * How a wake time changes. A delay starts now, by the clock of the store, and is never negative.
     */
-  enum Finish {
+  enum Wake {
 
     /**
-      * The first `done` entries of `claim`, which has at least as many, are removed, and the others can be taken again at
-      * once, so that removing none releases them.
+      * It is now, unless the key has one, which stays.
       */
-    case Remove(claim: Claim, done: Int)
+    case Start
 
     /**
-      * The first entry of `claim` becomes `first`, in the same place in its line, so that the entries after it stay after
-      * it, and the line can be taken again once the delay `after`, which is never negative, is over.
+      * It is after `delay`, unless the key has an earlier one, which stays.
       */
-    case Replace(claim: Claim, first: String, after: FiniteDuration)
+    case Advance(delay: FiniteDuration)
 
-    def claim: Claim
+    /**
+      * It is after `delay`, or the key has none any more, whatever it was.
+      */
+    case Set(delay: Option[FiniteDuration])
   }
-
-  /**
-    * `values` to add to the line of `queue`, which can be taken once the delay `after`, which is never negative, is over, by the
-    * clock of the store. A line is in the order in which the delays end, then in which the entries were added, even if
-    * the clock goes back. Entries that are added while others of their line are claimed come after those, so that finishing
-    * the claim never removes them.
-    */
-  final case class Entries(queue: String, values: Vector[String], after: FiniteDuration = Duration.Zero)
-
-  /**
-    * The first `entries` of `queue` in `partition`, taken for a while. `token` identifies this claim among all those of the
-    * store, so taking the same entries again gives another one.
-    */
-  final case class Claim(token: Long, partition: Partition, queue: String, entries: Vector[String])
 }
