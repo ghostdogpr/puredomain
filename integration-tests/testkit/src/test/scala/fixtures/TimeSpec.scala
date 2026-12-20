@@ -46,6 +46,19 @@ class TimeSpec extends munit.FunSuite {
     assertEquals(runtime.state(Loan, "emma").remindedAt, Some(start + 15.days))
   }
 
+  test("a view and its guards read the time of the command that emitted the event, whether its aggregate keeps a history or not") {
+    val runtime = TestRuntime(Timelines)
+    runtime.advance(1.hour)
+    runtime.send(Points("ann", Points.Command.Earn(1)))
+    runtime.send(Referral("ann", Referral.Command.Refer(List("bob"))))
+    runtime.advance(1.day)
+    runtime.send(Points("ann", Points.Command.Earn(1)))
+    assertEquals(
+      runtime.read(Timeline("ann")),
+      List(("early points", start + 1.hour), ("referral", start + 1.hour), ("points", start + 1.day + 1.hour))
+    )
+  }
+
   test("exploration gives every command the same time, so it doesn't reach what needs time to pass") {
     assertEquals(
       Trial.explore().summary,

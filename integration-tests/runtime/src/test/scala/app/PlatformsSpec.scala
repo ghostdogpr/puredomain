@@ -1,11 +1,13 @@
 package app
 
 import scala.concurrent.Promise
+import scala.concurrent.duration.FiniteDuration
+import scala.util.Try
 
 import fixtures.*
 import fixtures.Refund.Command.Ask
 
-import crucible.CallKey
+import crucible.{CallKey, Model}
 import crucible.runtime.*
 
 /**
@@ -43,6 +45,29 @@ class PlatformsSpec extends munit.FunSuite {
       a.close()
       b.close()
     }
+  }
+
+  test("a view that is added to a model is filled from the history") {
+    val model  = Model(Points)(Earnings)
+    val shared = Store.inMemory()
+    val before = Runtime(Model(Points), shared)
+    (1 to 3).foreach(n => before.send(Points("ann", Points.Command.Earn(n))): Unit)
+    before.close()
+    val filled = Promise[Int]()
+    // A runtime takes its work again and again, so the test reads the view there, since it can't wait on JS.
+    object store extends Store {
+      export shared.{get, read, write}
+      def take(keys: Set[Store.Key], lease: FiniteDuration): Option[Store.Claim] = {
+        Try(after.read(Earnings("ann"))).foreach(filled.trySuccess)
+        shared.take(keys, lease)
+      }
+    }
+    lazy val after: Runtime[model.type] = Runtime(model, store)
+    after: Unit
+    filled.future.map { points =>
+      try assertEquals(points, 6)
+      finally after.close()
+    }(using munitExecutionContext)
   }
 
   test("a case without fields can get its first one in a newer version of a model, and an older version still reads it") {

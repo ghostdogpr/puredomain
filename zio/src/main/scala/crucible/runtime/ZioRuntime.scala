@@ -115,7 +115,8 @@ object ZioRuntime {
 
     /**
       * The value of a key of a view, as in `read(Sales(tea))`. The events are folded in the background, so it may not show the
-      * last commands yet.
+      * last commands yet. It fails with a [[RebuildInProgress]] until a view that was added to the model, or whose version was raised, is
+      * filled.
       */
     def read[V <: View[?, ?]](entry: View.Entry[V])(using @unused listed: Model.Lists[W, V]): IO[RuntimeFailure, entry.view.Value] =
       attempt(runtime.engine.read(entry))

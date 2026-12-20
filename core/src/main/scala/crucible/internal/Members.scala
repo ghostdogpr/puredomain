@@ -2,7 +2,7 @@ package crucible.internal
 
 import scala.quoted.*
 
-import crucible.{Decider, Model, Policy, Subscriber}
+import crucible.{Decider, EventSourced, Model, Policy, Subscriber, View}
 
 /**
   * The members of a model, as runtimes and macros find and name them.
@@ -47,7 +47,16 @@ private[crucible] object Members {
       ).flatten
       Option.when(reasons.nonEmpty)(s"${name(policy)}'s retries are invalid: ${reasons.mkString(", ")}.")
     }
-    val problems         = (unlisted ++ missing.flatten ++ invalid).distinct
+    val versions         = model.subscribers.collect { case view: View[?, ?] if view.version != 1 => view }.flatMap { view =>
+      val prefix = s"${name(view)} can't have version ${view.version}:"
+      if (view.version < 1) List(s"$prefix the first version is 1.")
+      else
+        view.on.all.map(_.aggregate).collect {
+          case aggregate if !aggregate.isInstanceOf[EventSourced[?, ?]] =>
+            s"$prefix it reads ${name(aggregate)}, which keeps no history. Only views of EventSourced aggregates can be rebuilt."
+        }
+    }
+    val problems         = (unlisted ++ missing.flatten ++ invalid ++ versions).distinct
     if (problems.nonEmpty) Left(problems) else Right(bound)
   }
 

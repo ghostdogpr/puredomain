@@ -55,10 +55,26 @@ class WatchedStore(open: () => Store) extends Store {
     } finally active.decrementAndGet(): Unit
   }
 
-  def get(partition: Partition, keys: Set[Key]): Map[Key, Value]                      = reach(Call.Get)(shared.get(partition, keys))
-  def read(partition: Partition, stream: Key, after: Long, limit: Int): Vector[Entry] = reach(Call.Read)(shared.read(partition, stream, after, limit))
-  def write(partition: Partition, changes: Map[Key, Change]): Boolean                 = reach(callOf(partition, changes))(shared.write(partition, changes))
+  // The keys that were given a delay of an hour.
+  private val waits = new ConcurrentLinkedQueue[(Partition, Key)]
+
+  /**
+    * Ends each delay of an hour that was given here, so that a test doesn't wait for it.
+    */
+  def endHour(): Unit =
+    waits.asScala.foreach((partition, key) => shared.write(partition, Map(key -> Change(wake = Some(Wake.Set(Some(Duration.Zero)))))): Unit)
+
+  def get(partition: Partition, keys: Set[Key]): Map[Key, Value]                      = reach(callOn(partition, Call.Get))(shared.get(partition, keys))
+  def read(partition: Partition, stream: Key, after: Long, limit: Int): Vector[Entry] =
+    reach(callOn(partition, Call.Read))(shared.read(partition, stream, after, limit))
+  def write(partition: Partition, changes: Map[Key, Change]): Boolean                 = {
+    val isDone = reach(callOn(partition, callOf(partition, changes)))(shared.write(partition, changes))
+    if (isDone) changes.foreach((key, change) => if (change.wake.contains(Wake.Set(Some(1.hour)))) waits.add((partition, key)): Unit)
+    isDone
+  }
   def take(keys: Set[Key], lease: FiniteDuration): Option[Claim]                      = reach(Call.Take)(shared.take(keys, lease))
+
+  private def callOn(partition: Partition, call: Call): Call = if (partition.name == "instances") Call.Directory else call
 
   // What a runtime did sets the wake time of a key with its progress, and only what releases it does so at once without an entry less.
   private def callOf(partition: Partition, changes: Map[Key, Change]): Call = {
@@ -79,13 +95,18 @@ object WatchedStore {
     case Get, Read, Take, Write
 
     /**
+      * An operation on the directory of an event-sourced aggregate, which lists its instances and has the rebuilds of its views.
+      */
+    case Directory
+
+    /**
       * The write that moves the end of a lease.
       */
     case Renew
 
     /**
       * The write of what a runtime did in the background, and not the one that releases what it took. `count` is the number
-      * of entries that it removes, none when it tries the first one again later.
+      * of entries that it removes, none when it tries the first one again later, or when it folds a history.
       */
     case Finish(count: Int)
   }

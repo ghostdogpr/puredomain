@@ -40,12 +40,12 @@ final private[crucible] class Engine[G <: Decider, W <: Subscriber](
   // Its type parameters name the types of the member.
   private def openInstances[C, I, S, Ev, Cmd](one: Formats.Aggregate[C, I, S, Ev, Cmd]): Instances[?] = {
     def reads(subscriber: Subscriber) = subscriber.on.all.exists(_.aggregate eq one.aggregate)
-    val folds                         = values.filter(value => reads(value.view)).map(_.task(one))
+    val folds                         = values.filter(value => reads(value.view)).map(value => new value.Reader(one))
     val jobs                          = policies.filter(bound => reads(bound.policy)).map(new Jobs(_, one, this, letters, background, isTest).task)
     new Instances[one.aggregate.type](one.aggregate)(store, one, folds, jobs, clock, isTest)
   }
 
-  private val tasks: Map[Store.Key, Task]     = instances.flatMap(_.tasks).map(task => task.key -> task).toMap
+  private val tasks: Map[Store.Key, Task]     = (instances.flatMap(_.tasks) ++ values.flatMap(_.passes)).map(task => task.key -> task).toMap
   // Those that a step does itself.
   private val stepTasks: Map[Store.Key, Task] = tasks.filterNot(_._2.runsApart)
 
@@ -87,7 +87,7 @@ final private[crucible] class Engine[G <: Decider, W <: Subscriber](
     store.take(tasks.keySet, lease).flatMap(claim => tasks.get(claim.key).map((claim, _)))
 
   /**
-    * Does the background work of the model until `close`, and calls `prepare` on the thread of each policy's handling, before it.
+    * Does the background work of the model until `close`, and calls `prepare` on the thread of each policy's handling and each rebuild, before it.
     */
   def start(prepare: () -> Unit = () => ()): this.type = {
     background.start(() => step(prepare))

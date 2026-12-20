@@ -12,7 +12,7 @@ import crucible.{Call, Decider, Request, Step}
 import crucible.runtime.{Formats, IdReuse, Store}
 import crucible.runtime.Store.*
 import crucible.runtime.internal.Cache.Snapshot
-import crucible.runtime.internal.Records.{Deadline, Job, Receipt}
+import crucible.runtime.internal.Records.{Batch, Deadline, Job, Receipt}
 
 /**
   * Decides the commands and answers the queries of the instances of `aggregate`, on the states that it caches or loads.
@@ -22,7 +22,7 @@ import crucible.runtime.internal.Records.{Deadline, Job, Receipt}
 final private[crucible] class Instances[D <: Decider](val aggregate: D)(
   store: Store,
   formats: Formats.Aggregate[aggregate.Context, aggregate.Id, aggregate.State, aggregate.Event, aggregate.AnyCommand],
-  folds: List[(task: Task, matches: ((aggregate.Id, aggregate.Event)) -> Boolean)],
+  folds: List[ViewValues[?, ?]#Reader[aggregate.Id, aggregate.Event]],
   jobs: List[Task],
   clock: () -> Long,
   isTest: Boolean
@@ -34,7 +34,7 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
 
   // The history of an event-sourced instance is kept, and the state of any other one. Both come before a receipt in the order of the keys,
   // so that a store that writes them in this order has nothing to undo when a receipt that comes with no other change conflicts.
-  private val content: Key = Records.key(if (formats.state.isLeft) "history" else "latest-state")
+  private val content: Key = if (formats.state.isLeft) Records.history else Records.key("latest-state")
 
   private def name: String = formats.name
 
@@ -89,7 +89,7 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
 
   def state(id: aggregate.Id): aggregate.State = readLatest(instanceOf(id)).state
 
-  private def instanceOf(id: aggregate.Id): Partition = Partition(s"aggregate/$name", formats.id.encode(id))
+  private def instanceOf(id: aggregate.Id): Partition = Records.instance(name, formats.id.encode(id))
 
   /**
     * The stored state of `instance`, which is only decoded if it isn't the cached one.
@@ -98,8 +98,9 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
     val base    = cache.get(instance).getOrElse(Snapshot(0L, aggregate.initial))
     val current = formats.state match {
       case Left(evolve)  =>
-        val events = store.read(instance, content, base.version, Int.MaxValue).map(entry => formats.event.decode(entry.text))
-        Snapshot(base.version + events.size, events.foldLeft(base.state)(evolve))
+        val entries = store.read(instance, content, base.version, Int.MaxValue)
+        val events  = entries.flatMap(entry => Records.batch.decode(entry.text).events.map(formats.event.decode))
+        Snapshot(base.version + entries.size, events.foldLeft(base.state)(evolve))
       case Right(format) =>
         val state = store.get(instance, Set(content)).get(content)
         state.fold(base)(s => if (s.version == base.version) base else Snapshot(s.version, format.decode(s.text)))
@@ -136,7 +137,7 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
     def attempt(cached: Option[Current], latest: => Current = readLatest(instance)): Option[Either[E, A]] =
       Decider.attempt(decideOn(cached.getOrElse(latest))) match {
         case Success((outcome, Some((after, changes)))) =>
-          Try(store.write(instance, changes)) match {
+          Try(write(changes)) match {
             case Success(true)  =>
               cache.put(instance, after): Unit
               Some(outcome)
@@ -155,6 +156,15 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
         case Failure(error)                             => Option.when(cached.isEmpty)(firstOutcomeOrFail(error))
       }
 
+    private def write(changes: Map[Key, Change]): Boolean = {
+      // First, since a crash between the two must not leave an instance that isn't listed.
+      if (changes.get(content).exists(kept => kept.expect.contains(0L) && kept.append.nonEmpty)) {
+        val listing = Map(Records.ids -> Change(append = Vector(instance.id)), Records.lastId -> Change(put = Some(instance.id)))
+        store.write(Records.directory(name), listing): Unit
+      }
+      store.write(instance, changes)
+    }
+
     /**
       * The outcome of the command on `current`, with what it leaves and what to write, if anything.
       */
@@ -168,14 +178,14 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
       val changed                         = events.nonEmpty || (after.asInstanceOf[AnyRef] ne current.state.asInstanceOf[AnyRef])
       val write                           = Option.when(changed || schedule.nonEmpty || as.nonEmpty) {
         val eventTexts   = events.map(formats.event.encode)
+        // Encoded once for the history and all the views, and only if one needs it.
+        lazy val batch   = Vector(Records.batch.encode(Batch(call.now.toEpochMilli, eventTexts)))
         val receipts     = as.map(as => receipt(as.text) -> Change(expect = Some(0L), put = Some(encodeReceipt(outcome, from))))
         val kept         = formats.state match {
-          case Left(_)       => Change(append = eventTexts)
+          case Left(_)       => Change(append = if (events.isEmpty) Vector.empty else batch)
           case Right(format) => Change(put = Option.when(changed)(format.encode(after)))
         }
         val version      = current.version + kept.put.size + kept.append.size
-        // Encoded once for all the views, and only if one folds them.
-        lazy val batch   = Vector(Records.events.encode(eventTexts))
         // As the background reads them, since a codec can read a value back as another one. A view that fails on them gets them, so that it
         // fails there, where it is logged and tried again.
         lazy val decoded = {
@@ -185,7 +195,7 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
         val deliveries   =
           if (events.isEmpty) Nil
           else
-            folds.filter(view => Decider.attempt(decoded.exists(view.matches)).getOrElse(true)).map(_.task.delivery(batch)) ++
+            folds.filter(view => Decider.attempt(decoded.exists(view.matches(_, call.now))).getOrElse(true)).map(_.task.delivery(batch)) ++
               jobs.map(_.delivery(eventTexts.map(event => Records.job.encode(Job(UUID.randomUUID().toString, event)))))
         // The tasks are in the order in which a test runs them.
         val changes      = VectorMap(content -> kept.copy(expect = Some(current.version))) ++ receipts ++ (schedule ++ deliveries).flatten

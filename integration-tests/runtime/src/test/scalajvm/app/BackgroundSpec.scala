@@ -67,7 +67,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
     val sender = Runtime(model, store.node())
     sender.close()
     sender.send(Points("ann", Earn(1))): Unit
-    closeDuring(Call.Finish(1), store, meanwhile = sender.send(Points("ann", Earn(2))): Unit)(Runtime(model, store)): Unit
+    closeDuring(Call.Finish(0), store, meanwhile = sender.send(Points("ann", Earn(2))): Unit)(Runtime(model, store)): Unit
     assertEquals(store.calls { case Call.Finish(_) => }, 1)
   }
 
@@ -77,6 +77,15 @@ abstract class BackgroundSpec extends RuntimeSuite {
     sender.close()
     Abort(sender.send(Referral("ann", Referral.Command.Refer(List("bob", "cy"))))): Unit
     assertEquals(closeDuring(Call.Write, store)(Runtime(Loyalty, store)), 2)
+  }
+
+  test("closing a runtime stops a rebuild between two pages of a history, even if its view matches none of the events") {
+    val store  = newStore()
+    val sender = Runtime(RebuildSpec.NoView, store.node())
+    sender.close()
+    (1 to 250).foreach(n => sender.send(Points("ann", Earn(n))): Unit)
+    closeDuring(Call.Read, store)(Runtime(crucible.Model(Points)(Silent), store)): Unit
+    assertEquals(store.calls { case Call.Read => }, 1)
   }
 
   test("a key that the events of many instances change keeps every change") {
@@ -278,12 +287,28 @@ abstract class BackgroundSpec extends RuntimeSuite {
     val store = newStore()
     val a     = Runtime(Loyalty, store.node())
     a.close()
-    (1 to 250).foreach(n => a.send(Points("ann", Earn(n))): Unit)
+    (1 to 250).foreach { n =>
+      a.send(Points("ann", Earn(n))): Unit
+      Abort(a.send(Referral("bob", Referral.Command.Refer(List(s"friend $n"))))): Unit
+    }
     useRuntimes(Runtime(Loyalty, store)) {
       eventually(a.read(Activity("ann")), (1 to 250).map(n => s"earned $n").toList)
       eventually(a.read(Earnings("ann")), (1 to 250).sum)
+      eventually(a.read(Activity("bob")), (1 to 250).map(n => s"referred friend $n").toList)
     }
-    assert(store.calls { case Call.Finish(100) => } >= 4)
+    // Only the events of an aggregate that keeps no history are removed.
+    assertEquals(store.calls { case Call.Finish(100) => }, 2)
+  }
+
+  test("an event that is emitted while those before it are folded is folded after them") {
+    val store  = newStore()
+    val sender = Runtime(RebuildSpec.First, store.node())
+    sender.close()
+    store.before = { case Call.Finish(_) if store.calls { case Call.Finish(_) => } == 1 => sender.send(Points("ann", Earn(2))): Unit }
+    useRuntimes(Runtime(RebuildSpec.First, store)) {
+      sender.send(Points("ann", Earn(1))): Unit
+      eventually(sender.read(Earnings("ann")), 3)
+    }
   }
 
   test("closing a runtime stops its work at once, even when the store doesn't answer, and another runtime does it") {
@@ -332,6 +357,14 @@ final private class Gate {
     reached.countDown()
     open.await()
   }
+}
+
+/**
+  * A view that matches no event of the tests.
+  */
+object Silent extends crucible.View[String, Int] {
+  def initial = 0
+  val on      = from(Points) { case ("nobody", _) => at("nobody")(_ + 1) }
 }
 
 /**

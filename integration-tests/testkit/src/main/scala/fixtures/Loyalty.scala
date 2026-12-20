@@ -1,5 +1,7 @@
 package fixtures
 
+import java.time.Instant
+
 import crucible.*
 
 /**
@@ -154,6 +156,22 @@ object LastChange extends View[String, String] {
     case (member, _) => at(member)(_ => "changed")
   }
 }
+
+/**
+  * When each member earned points or referred someone, and whether they earned them on the first day.
+  */
+object Timeline extends View[String, List[(String, Instant)]] {
+  def initial = Nil
+
+  val on = from(Points) {
+    case (member, Points.Event.Earned(_)) if time.isBefore(Instant.EPOCH + 1.day) => at(member)(_ :+ ("early points", time))
+    case (member, Points.Event.Earned(_))                                         => at(member)(_ :+ ("points", time))
+  } orElse from(Referral) {
+    case (member, Referral.Event.Referred(_)) => at(member)(_ :+ ("referral", time))
+  }
+}
+
+val Timelines = Model(Points, Referral)(Timeline)
 
 val Loyalty = Model(Points, Referral, Card)(Activity, Earnings, LastChange)
 

@@ -264,7 +264,7 @@ case Received(payment, _, at)      => {
 }
 ```
 
-`now` can be read wherever the context and the id can, and it is the same during a whole decision. A deadline counts from it too. Views and policies have no `now`, so an event carries the time when they need it.
+`now` can be read wherever the context and the id can, and it is the same during a whole decision. A deadline counts from it too. A view reads the [time of an event](#view) instead. A policy has neither, so an event carries the time when a policy needs it.
 
 The time comes from the clock of the node that handles the command. The clocks of several nodes can differ a little, so don't rely on `now` to order what different nodes do.
 
@@ -292,6 +292,33 @@ val on = from(Inventory) {
 ```
 
 A runtime updates the views in the background, so a view can be a moment late.
+
+A case can read `time`, which is the `now` of the command that emitted the event. This view counts what is sold each month:
+
+```scala
+object MonthlySales extends View[(Sku, YearMonth), Int] {
+  def initial = 0
+
+  val on = from(Inventory) {
+    case (sku, Inventory.Event.Sold(_, quantity)) => at((sku, monthOf(time)))(_ + quantity)
+  }
+
+  private def monthOf(time: Instant): YearMonth = YearMonth.from(time.atZone(ZoneOffset.UTC))
+}
+```
+
+When you add a view to a model, the runtime fills it from the history of the event-sourced aggregates that it reads. When you change what a view computes, raise its version, and the runtime computes it again from the history:
+
+```scala
+override val version = 2
+```
+
+Until the view is filled, `read` throws `RebuildInProgress`. The commands, the queries and the other views work meanwhile. Before you deploy such a change, know that:
+
+- Only event-sourced aggregates have a history. A view gets the events of the others only from the deploy on, so a view that reads one of them can't have a version above 1, and creating the runtime fails if it has.
+- Versions only go up, because a node only updates the version that it runs. Raise the version again to go back to the old code, or to deploy a version that nodes have run without.
+- Stop the old nodes within an hour. The new version can miss what they write until the runtime reads the history again, an hour after it started to fill the view. After that, it no longer looks for what they write.
+- The events of different instances have no order between them, also when a view is filled from the history.
 
 ### Policy
 

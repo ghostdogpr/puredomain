@@ -59,8 +59,9 @@ object Runtime {
     * Several runtimes, on one node or on many, can run the same model on the same store. The [[Json]] codec of each type of the
     * model is derived with jsoniter-scala, unless a `JsonValueCodec` is given here, and a type that has neither is a compile
     * error.
-    * It fails, naming each problem, when the model can't run with them. During a rolling deploy, a change to what a view
-    * reads only counts for the commands handled after every older node has stopped.
+    * It fails, naming each problem, when the model can't run with them, and with a [[StoreFailure]] when the store fails. A view
+    * that is new, or whose version was raised, is filled from the history of the event-sourced aggregates that it reads. During a
+    * rolling deploy, what the older nodes save can reach it an hour later, and never if it comes from the other aggregates.
     */
   def apply[G <: Decider, W <: Subscriber](model: Model[G, W], store: Store, capabilities: Any*)(
     using formats: Formats[G, W]
@@ -132,7 +133,7 @@ object Runtime {
 
     /**
       * The value of a key of a view, as in `read(Sales(tea))`. The events are folded in the background, so it may not show the
-      * last commands yet.
+      * last commands yet. It throws a [[RebuildInProgress]] until a view that was added to the model, or whose version was raised, is filled.
       */
     def read[V <: View[?, ?]](entry: View.Entry[V])(using @unused listed: Model.Lists[W, V]): entry.view.Value = runtime.engine.read(entry)
   }

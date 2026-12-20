@@ -7,8 +7,8 @@ import scala.scalajs.js.timers.{clearTimeout, setTimeout, SetTimeoutHandle}
 import crucible.runtime.Store.Claim
 
 /**
-  * Where a runtime works until it is closed: its steps in timers of the event loop, and each policy's handling in the step
-  * that takes it. The JVM and Native share another one, and none of its methods makes its caller wait.
+  * Where a runtime works until it is closed: its steps in timers of the event loop, and each policy's handling and each rebuild
+  * in the step that takes it. The JVM and Native share another one, and none of its methods makes its caller wait.
   */
 final private[runtime] class Background {
   private var running = true

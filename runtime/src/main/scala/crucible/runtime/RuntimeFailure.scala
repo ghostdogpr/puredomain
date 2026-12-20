@@ -15,3 +15,10 @@ final case class StoreFailure(cause: Throwable) extends RuntimeFailure(s"The sto
   * A value couldn't be encoded for the store, or a stored one couldn't be decoded.
   */
 final case class CodecFailure(cause: Throwable) extends RuntimeFailure(s"A value couldn't be stored or read: $cause", cause)
+
+/**
+  * The view named `view` was read before a runtime had filled it from the history of the aggregates that it reads, after the view was
+  * added to the model or its version was raised. It can be read once this is done.
+  */
+final case class RebuildInProgress(view: String)
+  extends RuntimeFailure(s"$view is being filled from the history of the aggregates that it reads, and can't be read yet.", null)

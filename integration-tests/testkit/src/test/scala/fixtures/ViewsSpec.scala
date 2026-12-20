@@ -1,5 +1,6 @@
 package fixtures
 
+import crucible.{Model, View}
 import crucible.testkit.*
 
 class ViewsSpec extends munit.FunSuite {
@@ -31,7 +32,7 @@ class ViewsSpec extends munit.FunSuite {
   }
 
   test("a view that throws fails the test that sends the command") {
-    val runtime = TestRuntime(crucible.Model(Task)(Tally))
+    val runtime = TestRuntime(Model(Task)(Tally))
     assertEquals(intercept[IllegalStateException](runtime.send(Task("a", Task.Command.Add))).getMessage, "a broken tally")
   }
 
@@ -44,7 +45,7 @@ class ViewsSpec extends munit.FunSuite {
 
   test("a runtime fails when a view reads the events of an aggregate that its model doesn't list, naming each") {
     assertNoDiff(
-      intercept[IllegalArgumentException](TestRuntime(crucible.Model(Referral)(Earnings, Activity))).getMessage,
+      intercept[IllegalArgumentException](TestRuntime(Model(Referral)(Earnings, Activity))).getMessage,
       """|Earnings reads events from Points. Add Points to this model.
          |Activity reads events from Points. Add Points to this model.
          |Activity reads events from Card. Add Card to this model.
@@ -52,9 +53,31 @@ class ViewsSpec extends munit.FunSuite {
     )
   }
 
+  test("a runtime fails when a view has a version but reads an aggregate without a history, or when its version is below 1") {
+    assertNoDiff(
+      intercept[IllegalArgumentException](TestRuntime(Model(Points, Referral, Card)(Raised, Zero))).getMessage,
+      """|Raised can't have version 2: it reads Referral, which keeps no history. Only views of EventSourced aggregates can be rebuilt.
+         |Raised can't have version 2: it reads Card, which keeps no history. Only views of EventSourced aggregates can be rebuilt.
+         |Zero can't have version 0: the first version is 1.
+         |""".stripMargin
+    )
+  }
+
   test("a view that the model's type allows but the runtime doesn't hold is reported when it is read") {
-    def loyalty(full: Boolean) = crucible.Model(Points, Referral, Card)(if (full) Activity else Earnings)
+    def loyalty(full: Boolean) = Model(Points, Referral, Card)(if (full) Activity else Earnings)
     val runtime                = TestRuntime(loyalty(full = false))
     assertEquals(intercept[IllegalArgumentException](runtime.read(Activity("ann"))).getMessage, "Activity isn't listed by the model.")
   }
+}
+
+object Raised extends View[String, List[String]] {
+  override val version = 2
+  def initial          = Nil
+  val on               = Activity.on
+}
+
+object Zero extends View[String, Int] {
+  override val version = 0
+  def initial          = 0
+  val on               = Earnings.on
 }

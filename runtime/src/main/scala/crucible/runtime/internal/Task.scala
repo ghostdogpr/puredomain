@@ -9,23 +9,28 @@ import crucible.runtime.internal.Records.{Deadline, Progress}
 /**
   * The background work of one view, of one policy or of the deadlines, for the instances of an aggregate. Each instance keeps it in
   * its partition: a stream of what there is to do, and, under `key`, the progress in it, whose wake time is when to go on.
-  * `describe` says what it does for an id. `runsApart` is true for a task that calls what the application gives, such as a policy's
-  * capabilities, which mustn't hold back the background's steps. It does one entry at once.
+  * `describe` says what it does for an id. `runsApart` is true for a task that can take long, such as one that calls what the application
+  * gives, which mustn't hold back the background's steps. It does one entry at once. A task can read a stream that others share instead
+  * of its own, such as the history of the instance.
   */
-final private[runtime] class Task(name: List[String], val runsApart: Boolean)(val describe: String -> String)(body: Task.Turn -> Unit) {
+final private[runtime] class Task(name: List[String], val runsApart: Boolean, shared: Option[Key] = None)(val describe: String -> String)(
+  body: Task.Turn -> Unit
+) {
   val key: Key            = Records.key("task", name*)
   // It comes after the state or the history of the instance in the order of the keys, so that a store that writes them in this order
   // finds first that the instance has changed.
-  private val stream: Key = Records.key("stream", name*)
+  private val stream: Key = shared.getOrElse(Records.key("stream", name*))
+
+  private val ownsStream = shared.isEmpty
 
   private val limit = if (runsApart) 1 else Task.Most
 
   /**
-    * The changes that give `entries` to this task, which goes on at once unless it waits or runs already. A turn that runs sees them when
-    * it ends.
+    * The changes that give `entries` to this task, unless they are in the stream that it shares, and that make it go on at once unless it
+    * waits or runs already. A turn that runs sees them when it ends.
     */
   def delivery(entries: Vector[String], wake: Wake = Wake.Start): Map[Key, Change] =
-    Map(stream -> Change(append = entries), key -> Change(wake = Some(wake)))
+    Map(key -> Change(wake = Some(wake))) ++ Option.when(ownsStream)(stream -> Change(append = entries))
 
   /**
     * Does what there is to do for `claim`, which took this task in one partition.
@@ -44,7 +49,7 @@ final private[runtime] class Task(name: List[String], val runsApart: Boolean)(va
 
 private[runtime] object Task {
   // How many entries a view or the deadlines do at once, within the time of a lease.
-  private val Most = 100
+  val Most = 100
 
   /**
     * The change that moves the end of the lease of `claim` to `lease` from now. Every write that ends a turn changes the version of its
@@ -76,10 +81,9 @@ private[runtime] object Task {
       */
     def completion(deadlines: Vector[Deadline], delay: Option[FiniteDuration], isLast: Boolean = this.isLast): Map[Key, Change] = {
       val position = entries.lastOption.fold(progress.position)(_.position)
-      Map(
-        stream -> Change(expect = Option.when(isLast)(position), trim = Option.when(entries.nonEmpty)(position)),
-        save(Progress(position, 0, deadlines), if (isLast) delay else Some(Duration.Zero))
-      )
+      val end      = Change(expect = Option.when(isLast)(position), trim = Option.when(task.ownsStream && entries.nonEmpty)(position))
+      // A change of nothing would still lock the stream in some stores.
+      Option.when(end != Change())(stream -> end).toMap + save(Progress(position, 0, deadlines), if (isLast) delay else Some(Duration.Zero))
     }
 
     /**

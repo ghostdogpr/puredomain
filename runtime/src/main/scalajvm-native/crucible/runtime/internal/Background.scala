@@ -8,8 +8,8 @@ import scala.concurrent.duration.FiniteDuration
 import crucible.runtime.Store.Claim
 
 /**
-  * Where a runtime works until it is closed, on the JVM and Native: its steps on a thread, and each policy's handling on its
-  * own, which `Platform` starts. None of its methods but `close` makes its caller wait.
+  * Where a runtime works until it is closed, on the JVM and Native: its steps on a thread, and each policy's handling and
+  * each rebuild on its own, which `Platform` starts. None of its methods but `close` makes its caller wait.
   */
 final private[runtime] class Background {
   @volatile private var running = true
@@ -38,7 +38,7 @@ final private[runtime] class Background {
     * Starts `handling`, whose task `claim` took, on its own thread, so that the steps go on, and what it does to its thread, such
     * as keeping an interruption, stays there.
     */
-  def startApart(claim: Claim)(handling: () => Unit): Unit = run("crucible-policy", Some(claim))(handling)
+  def startApart(claim: Claim)(handling: () => Unit): Unit = run("crucible-task", Some(claim))(handling)
 
   private def run(name: String, claim: Option[Claim])(work: () => Unit): Unit = synchronized {
     if (running) {
