@@ -1,0 +1,55 @@
+package fixtures
+
+import java.time.Instant
+
+import Loan.Command.Lend
+import Trial.Command.{Pay, Start}
+
+import crucible.*
+import crucible.testkit.*
+
+class TimeSpec extends munit.FunSuite {
+  private val start = Instant.parse("1970-01-01T00:00:00Z")
+
+  test("a command, an inspection, a query and a rule read the time, which starts in 1970 and only moves with advance") {
+    val runtime = TestRuntime(Library)
+    assertEquals(runtime.now, start)
+    runtime.advance(1.day)
+    val dueAt   = Instant.parse("1970-01-16T00:00:00Z")
+    assertEquals(runtime.inspect(Loan("emma", Lend)).result, Right(dueAt))
+    assertEquals(runtime.send(Loan("emma", Lend)), Right(dueAt))
+    assertEquals(runtime.now + 14.days, dueAt)
+    runtime.advance(14.days)
+    assertEquals(runtime.query(Loan.isLate("emma")), Right(false))
+    runtime.advance(1.second)
+    assertEquals(runtime.query(Loan.isLate("emma")), Right(true))
+    assertEquals(runtime.send(Loan("emma", Lend)), Left(Loan.TooLate(dueAt)))
+  }
+
+  test("a guard and a transition read the time") {
+    val runtime = TestRuntime(Library)
+    runtime.send(Trial("ann", Start))
+    runtime.send(Trial("bob", Start))
+    runtime.advance(13.days)
+    runtime.send(Trial("ann", Pay))
+    assertEquals(runtime.state(Trial, "ann"), Trial.State.Paid(start + 13.days))
+    runtime.advance(1.day)
+    runtime.send(Trial("bob", Pay))
+    assertEquals(runtime.state(Trial, "bob"), Trial.State.Closed)
+  }
+
+  test("a scheduled command reads the time at which it runs, which is exactly the one that it was scheduled for") {
+    val runtime = TestRuntime(Library)
+    runtime.advance(1.day)
+    runtime.send(Loan("emma", Lend))
+    runtime.advance(100.days)
+    assertEquals(runtime.state(Loan, "emma").remindedAt, Some(start + 15.days))
+  }
+
+  test("exploration gives every command the same time, so it doesn't reach what needs time to pass") {
+    assertEquals(
+      Trial.explore().summary,
+      "Trial a: reached 3 states with the supplied samples. No new states after 2 commands. Never reached: state Closed, Running --Pay--> Closed."
+    )
+  }
+}

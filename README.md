@@ -206,7 +206,7 @@ The context is what a command or a query knows about who sent it. Each aggregate
 
 ### Rule
 
-A `Rule` is a check that several commands and queries share. It reads the state, the context and the id, and refuses with its own rejections:
+A `Rule` is a check that several commands and queries share. It reads the state, the context, the id and the time, and refuses with its own rejections:
 
 ```scala
 private def mustBeCustomer: Rule[NotYourOrder] =
@@ -247,6 +247,38 @@ schedule(30.minutes)(Command.Cancel("unpaid"))
 
 A deadline can't be called off, so the command checks that it still applies. Here, `Cancel` is refused when the order is already paid.
 
+### Time
+
+`now` is the time at which a command or a query is handled, as a `java.time.Instant`. `Delivery` keeps the time at which it is received, and it can be returned for 14 days:
+
+```scala
+case Shipped(payment, _, tracking) => {
+  case Receive => Received(payment, context, now)
+  // ...
+}
+case Received(payment, _, at)      => {
+  case Return =>
+    ensure(now.isBefore(at + 14.days), TooLate)
+    emit(Event.Returned(payment))
+    Returned
+}
+```
+
+`now` can be read wherever the context and the id can, and it is the same during a whole decision. A deadline counts from it too. Views and policies have no `now`, so an event carries the time when they need it.
+
+The time comes from the clock of the node that handles the command. The clocks of several nodes can differ a little, so don't rely on `now` to order what different nodes do.
+
+In a test, the time starts at 1970-01-01T00:00:00Z. Only `advance` moves it, and `shop.now` returns it:
+
+```scala
+shop.send(Delivery(order, Receive), ann)
+assertEquals(shop.query(Delivery.status(order), ann), Right(Received("pay-42", ann, shop.now)))
+shop.advance(14.days)
+assertEquals(shop.send(Delivery(order, Return), ann), Left(TooLate))
+```
+
+`Shop.check()` gives every command the same time, so test the rules that depend on time passing with `advance`.
+
 ### View
 
 A view is a read model: it folds events into a value for each key, for the questions that a single instance can't answer. `Sales` counts how many of each item are reserved and sold:
@@ -282,7 +314,7 @@ case (order, Order.Event.Placed(customer, items, total)) =>
 
 When the handling of an event fails, the runtime runs it again from the start. It doesn't apply twice the commands that an earlier run sent: each `send` gets its first outcome back. For this, the handling of an event must make the same calls and send the same commands in the same order each time.
 
-A policy or a view can read the events of several aggregates, combined with `orElse`. `Fulfillment` also refunds the customer when a delivery is cancelled or lost:
+A policy or a view can read the events of several aggregates, combined with `orElse`. `Fulfillment` also refunds the customer when a delivery is cancelled, lost or returned:
 
 ```scala
 val on = from(Order) {
@@ -290,6 +322,7 @@ val on = from(Order) {
 } orElse from(Delivery) {
   case (_, Delivery.Event.Cancelled(payment)) => Payments.refund(payment)
   case (_, Delivery.Event.Lost(payment))      => Payments.refund(payment)
+  case (_, Delivery.Event.Returned(payment))  => Payments.refund(payment)
 }
 ```
 
@@ -479,7 +512,8 @@ stateDiagram-v2
   Packed --> Cancelled : Cancel
   Shipped --> Received : Receive
   Shipped --> Lost : ReportLost
-  Received --> [*]
+  Received --> Returned : Return / ✗ TooLate
+  Returned --> [*]
   Cancelled --> [*]
   Lost --> [*]
 ```
@@ -551,6 +585,16 @@ $ curl -X PATCH localhost:8080/orders/42/delivery -H 'Customer: warehouse' -d '{
 $ curl -X PATCH localhost:8080/orders/42/delivery -H 'Customer: ann' -d '{"status":"received"}'
 $ curl localhost:8080/orders/42 -H 'Customer: ann'
 {"order":"42","status":"paid","payment":"pay-42","items":[{"sku":"tea","quantity":2,"price":4.50},{"sku":"mug","quantity":1,"price":12.00}],"total":21.00,"delivery":"received"}
+```
+
+Ann changes her mind and returns the order within 14 days. A moment later, the terminal of the server shows `The bank refunds pay-42.` The shop doesn't put the returned items back in stock:
+
+```console
+$ curl -X PATCH localhost:8080/orders/42/delivery -H 'Customer: ann' -d '{"status":"returned"}'
+$ curl localhost:8080/orders/42 -H 'Customer: ann'
+{"order":"42","status":"paid","payment":"pay-42","items":[{"sku":"tea","quantity":2,"price":4.50},{"sku":"mug","quantity":1,"price":12.00}],"total":21.00,"delivery":"returned"}
+$ curl localhost:8080/items/mug -H 'Customer: ann'
+{"sku":"mug","price":12.00,"stock":4}
 ```
 
 Bob orders six mugs, but only four are left. A moment after he checks out, his order is cancelled, and he isn't charged:

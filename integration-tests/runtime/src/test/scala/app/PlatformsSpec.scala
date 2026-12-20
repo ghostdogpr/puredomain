@@ -30,6 +30,21 @@ class PlatformsSpec extends munit.FunSuite {
     }(using munitExecutionContext)
   }
 
+  test("a decision reads the clock once, and another runtime reads back the time that it keeps") {
+    val store  = Store.inMemory()
+    val (a, b) = (Runtime(Stopwatches, store), Runtime(Stopwatches, store))
+    try {
+      val before   = System.currentTimeMillis()
+      val measured = a.send(Stopwatch("a", Stopwatch.Command.Measure))
+      assertEquals(measured.end, measured.start)
+      assert(before <= measured.start.toEpochMilli && measured.start.toEpochMilli <= System.currentTimeMillis(), measured)
+      assertEquals(b.query(Stopwatch.last("a")), measured)
+    } finally {
+      a.close()
+      b.close()
+    }
+  }
+
   test("a case without fields can get its first one in a newer version of a model, and an older version still reads it") {
     val (older, newer) = (summon[Json[Older.Event]], summon[Json[Newer.Event]])
     assertEquals(newer.decode(older.encode(Older.Event.Closed)), Newer.Event.Closed(None))

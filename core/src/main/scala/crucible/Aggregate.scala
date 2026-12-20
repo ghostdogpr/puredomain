@@ -61,8 +61,8 @@ private[crucible] trait StateKeeper extends Decider {
     */
   type Decide[+E, +A] = (purelogic.State[State], Abort[E], Reader[Call[Context, Id]], Writer[Event], Writer[Deadline[AnyCommand]]) ?-> A
 
-  final private[crucible] def run[E, A](state: State, context: Context, id: Id)(body: Decide[E, A]) =
-    Decider.runStored(state, new Call(context, id))(body)
+  final private[crucible] def run[E, A](state: State, call: Call[Context, Id])(body: Decide[E, A]) =
+    Decider.runStored(state, call)(body)
 
   /**
     * Emits `event`, one of its own events, in a command or a transition.

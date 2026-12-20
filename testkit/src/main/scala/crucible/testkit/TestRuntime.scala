@@ -1,5 +1,7 @@
 package crucible.testkit
 
+import java.time.Instant
+
 import scala.annotation.{tailrec, unused}
 
 import crucible.{Decider, Duration, Model, Query, Request, Subscriber, View}
@@ -24,12 +26,17 @@ import crucible.runtime.internal.Engine
   * seconds.
   */
 final class TestRuntime[M <: Model[?, ?]] private (open: (Store, () -> Long) -> Engine.ForModel[M]) {
-  // The time, and the one that the runtime goes to, in milliseconds since it was created.
+  // The time, and the one that the runtime goes to, in milliseconds since 1970.
   private var time      = 0L
   private var end       = 0L
   private var isRunning = false
   private val store     = new InMemoryStore(() => time)
   private val engine    = open(store, () => time)
+
+  /**
+    * The current time, which commands and queries read as `now`. It starts at 1970-01-01T00:00:00Z, and only `advance` moves it.
+    */
+  def now: Instant = Instant.ofEpochMilli(time)
 
   /**
     * Moves the time by `duration`, from one scheduled command or retry to the next, so that each runs at its own time, and
@@ -166,7 +173,7 @@ object TestRuntime {
     ): Inspection[request.aggregate.State, E, A, request.aggregate.Event] = {
       val target   = runtime.engine.instancesOf(request.aggregate)
       val before   = target.state(request.id)
-      val decision = request.aggregate.run(before, reads.context(context), request.id)(request.decide)
+      val decision = request.aggregate.run(before, target.callOf(reads.context(context), request.id))(request.decide)
       Inspection(before, decision.outcome, decision.after, decision.events)
     }
 

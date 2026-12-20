@@ -34,8 +34,8 @@ class QueriesSpec extends CompileSuite {
     assertFails(code, "method query in trait Decider cannot be accessed as a member of snippet.Counter.type from object Reader.")
   }
 
-  test("only the aggregate reads its state, its context and its id") {
-    List("state", "context", "id").foreach { member =>
+  test("only the aggregate reads its state, its context, its id and the time") {
+    List("state", "context", "id", "now").foreach { member =>
       val code = aggregate() + s"\nobject Reader {\n  def peek = Counter.$member\n}\n"
       assertFails(code, s"method $member in trait Decider cannot be accessed as a member of snippet.Counter.type from object Reader.")
     }

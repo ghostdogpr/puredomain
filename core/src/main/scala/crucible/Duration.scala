@@ -1,5 +1,7 @@
 package crucible
 
+import java.time.Instant
+
 import scala.language.experimental.safe
 
 /**
@@ -17,4 +19,8 @@ extension (n: Int) {
   def minute: Duration = n.minutes
   def hour: Duration   = n.hours
   def day: Duration    = n.days
+}
+
+extension (instant: Instant) {
+  def +(duration: Duration): Instant = instant.plusMillis(duration.millis)
 }

@@ -215,9 +215,10 @@ class ShopStories extends munit.FunSuite {
     assertEquals(shop.send(Delivery(order, Pack(1)), ann), Right(()))
   }
 
-  test("ann's order is packed, shipped and received, and can't be cancelled once it is shipped") {
+  test("ann's order is packed, shipped and received, can't be cancelled once it is shipped, and can't be returned once 14 days have passed") {
     import Delivery.Command.*, Delivery.State.*
-    val shop = openShop()
+    val payments = FakePayments()
+    val shop     = openShop(payments)
     shop.send(Order(order, AddItem(tea, 2, teaPrice)), ann)
     shop.send(Order(order, CheckOut), ann)
 
@@ -228,16 +229,20 @@ class ShopStories extends munit.FunSuite {
     assertEquals(shop.send(Delivery(order, Cancel("too late")), ann), Left(Delivery.NotAllowed(Shipped("pay-42", 1, "XY123"), Cancel("too late"))))
 
     assertEquals(shop.send(Delivery(order, Receive), ann), Right(()))
-    assertEquals(shop.query(Delivery.status(order), ann), Right(Received(ann)))
+    assertEquals(shop.query(Delivery.status(order), ann), Right(Received("pay-42", ann, shop.now)))
+    shop.advance(14.days)
+    assertEquals(shop.send(Delivery(order, Return), ann), Left(Delivery.Error.TooLate))
+    assertEquals(payments.refunds, Nil)
   }
 
-  test("ann is refunded when the shop cancels her delivery, packed or not, and when the carrier loses it, and her orders stay paid") {
+  test("ann is refunded when the shop cancels her delivery, the carrier loses it or she returns it within 14 days, and her orders stay paid") {
     import Delivery.Command.*
     val payments = FakePayments()
     val shop     = openShop(payments)
     val second   = OrderId("43")
     val third    = OrderId("44")
-    val orders   = List(order, second, third)
+    val fourth   = OrderId("45")
+    val orders   = List(order, second, third, fourth)
     orders.foreach { order =>
       shop.send(Order(order, AddItem(tea, 2, teaPrice)), ann)
       shop.send(Order(order, CheckOut), ann)
@@ -256,7 +261,16 @@ class ShopStories extends munit.FunSuite {
     assertEquals(shop.send(Delivery(third, ReportLost), ann), Right(()))
     assertEquals(payments.refunds, List("pay-42", "pay-43", "pay-44"))
 
+    shop.send(Delivery(fourth, Pack(1)), ann)
+    shop.send(Delivery(fourth, Ship("XY124")), ann)
+    shop.advance(1.day)
+    shop.send(Delivery(fourth, Receive), ann)
+    shop.advance(13.days)
+    shop.advance(23.hours)
+    assertEquals(shop.send(Delivery(fourth, Return), ann), Right(()))
+    assertEquals(payments.refunds, List("pay-42", "pay-43", "pay-44", "pay-45"))
+
     orders.foreach(order => assertEquals(shop.query(Order.status(order), ann), Right(Order.Status.Paid(s"pay-${order.value}"))))
-    assertEquals(shop.query(Inventory.stock(tea)), Right(14))
+    assertEquals(shop.query(Inventory.stock(tea)), Right(12))
   }
 }

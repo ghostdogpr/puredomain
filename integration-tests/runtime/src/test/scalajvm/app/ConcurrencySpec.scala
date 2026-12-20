@@ -99,6 +99,20 @@ abstract class ConcurrencySpec extends RuntimeSuite {
     }
   }
 
+  test("a command that is decided again, since another runtime changed its instance, reads the time again") {
+    val store   = newStore()
+    val (a, b)  = (Runtime(Stopwatches, store), Runtime(Stopwatches, store.node()))
+    val measure = Stopwatch("a", Stopwatch.Command.Measure)
+    val isFirst = new AtomicBoolean(true)
+    useRuntimes(a, b) {
+      // The other runtime decides later than the first decision of this one, since each decision lasts until the clock moves.
+      lazy val other = b.send(measure)
+      store.before = { case Call.Write if isFirst.getAndSet(false) => other: Unit }
+      val measured   = a.send(measure)
+      assert(measured.start.isAfter(other.start), (other, measured))
+    }
+  }
+
   test("a state that is equal to the one before it, but not the same, is saved") {
     val store               = newStore()
     val (a, b)              = (Runtime(Baskets, store.node()), Runtime(Baskets, store.node()))

@@ -43,7 +43,8 @@ extension (aggregate: Decider) {
     * Explores one instance of `aggregate`, whose id is the first sample of its ids, from its initial state, breadth
     * first: each sample command, sent by each sample of its context, up to `upTo` commands. It checks the invariants on
     * every state, every accepted command and the events it emits. It only reaches the states that the [[Sample]]s lead to,
-    * and a case class has at most 64 combinations of samples.
+    * and a case class has at most 64 combinations of samples. Each command reads the same time as `now`,
+    * 1970-01-01T00:00:00Z, so test the rules that depend on time passing with the `advance` of a [[TestRuntime]].
     *
     * It stops once it has reached 1,000,000 states, and the summary then says after how many commands. A state that keeps a
     * list of what it was sent, such as the lines of an order, can reach that many within 8 commands, and fewer samples let

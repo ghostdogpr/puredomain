@@ -31,6 +31,7 @@ object Body {
     case Packed(parcels: Int)      extends Delivery(Command.Pack(parcels))
     case Shipped(tracking: String) extends Delivery(Command.Ship(tracking))
     case Received                  extends Delivery(Command.Receive)
+    case Returned                  extends Delivery(Command.Return)
     case Cancelled(reason: String) extends Delivery(Command.Cancel(reason))
     case Lost                      extends Delivery(Command.ReportLost)
   }

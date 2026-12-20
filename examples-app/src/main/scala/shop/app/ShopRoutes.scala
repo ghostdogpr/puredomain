@@ -89,6 +89,7 @@ object ShopRoutes {
     case Order.NotYourOrder(order)              => (StatusCode.Forbidden, s"Order ${order.value} belongs to another customer.")
     case Order.CheckedOut(order)                => (StatusCode.Conflict, s"Order ${order.value} is already checked out.")
     case Order.EmptyOrder(order)                => (StatusCode.Conflict, s"Order ${order.value} has no items.")
+    case Delivery.Error.TooLate                 => (StatusCode.Conflict, "The delivery was received too long ago, so it can't be returned.")
     case Delivery.NotAllowed(state, _)          =>
       (StatusCode.Conflict, s"The delivery is ${nameOf(state)}, so this change isn't possible.")
   }

@@ -48,5 +48,6 @@ object Fulfillment extends Policy[Payments] {
   } orElse from(Delivery) {
     case (_, Delivery.Event.Cancelled(payment)) => Payments.refund(payment)
     case (_, Delivery.Event.Lost(payment))      => Payments.refund(payment)
+    case (_, Delivery.Event.Returned(payment))  => Payments.refund(payment)
   }
 }

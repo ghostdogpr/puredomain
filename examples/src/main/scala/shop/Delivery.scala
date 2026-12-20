@@ -1,5 +1,7 @@
 package shop
 
+import java.time.Instant
+
 import crucible.*
 
 /**
@@ -11,7 +13,8 @@ object Delivery extends StateMachine[OrderId, Customer] {
     case Ready(payment: String)
     case Packed(payment: String, parcels: Int)
     case Shipped(payment: String, parcels: Int, tracking: String)
-    case Received(by: Customer)
+    case Received(payment: String, by: Customer, at: Instant)
+    case Returned
     case Cancelled(reason: String)
     case Lost(tracking: String)
   }
@@ -19,10 +22,12 @@ object Delivery extends StateMachine[OrderId, Customer] {
   enum Event {
     case Cancelled(payment: String)
     case Lost(payment: String)
+    case Returned(payment: String)
   }
 
   enum Error {
     case NoParcels
+    case TooLate
   }
 
   enum Command {
@@ -30,6 +35,7 @@ object Delivery extends StateMachine[OrderId, Customer] {
     case Pack(parcels: Int)
     case Ship(tracking: String)
     case Receive
+    case Return
     case ReportLost
     case Cancel(reason: String)
   }
@@ -57,16 +63,28 @@ object Delivery extends StateMachine[OrderId, Customer] {
         Cancelled(reason)
     }
     case Shipped(payment, _, tracking) => {
-      case Receive    => Received(context)
+      case Receive    => Received(payment, context, now)
       case ReportLost =>
         emit(Event.Lost(payment))
         Lost(tracking)
+    }
+    case Received(payment, _, at)      => {
+      case Return =>
+        ensure(now.isBefore(at + 14.days), TooLate)
+        emit(Event.Returned(payment))
+        Returned
     }
   }
 
   override val invariants = List(
     onState("a packed delivery has parcels") { case Packed(_, parcels) => parcels > 0 },
-    onCommand("a received delivery records who received it") { case Receive => after == Received(context) }
+    onCommand("a received delivery records who received it and when") {
+      case Receive =>
+        after match {
+          case Received(_, by, at) => by == context && at == now
+          case _                   => false
+        }
+    }
   )
 
   def status(order: Id): Query[Nothing, State] = query(order)(state)

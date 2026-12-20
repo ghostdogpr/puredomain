@@ -42,7 +42,7 @@ class ShopAppSpec extends munit.FunSuite {
     } else assertEquals(response, expected)
   }
 
-  test("ann orders two teas and a mug, is charged for them and receives them") {
+  test("ann orders two teas and a mug, is charged for them, receives them and returns them") {
     withShop { shop =>
       assertEquals(shop.post("/items/tea/restock", """{"quantity":20}""", customer = "warehouse"), (200, """{"sku":"tea","price":4.50,"stock":20}"""))
       assertEquals(shop.post("/items/mug/restock", """{"quantity":5}""", customer = "warehouse"), (200, """{"sku":"mug","price":12.00,"stock":5}"""))
@@ -91,6 +91,9 @@ class ShopAppSpec extends munit.FunSuite {
       )
       assertEquals(shop.patch("/orders/42/delivery", """{"status":"received"}"""), (204, ""))
       assertEquals(shop.get("/orders/42"), (200, s"""{"order":"42","status":"paid","payment":"pay-42",$items,"delivery":"received"}"""))
+      assertEquals(shop.patch("/orders/42/delivery", """{"status":"returned"}"""), (204, ""))
+      assertEquals(shop.get("/orders/42"), (200, s"""{"order":"42","status":"paid","payment":"pay-42",$items,"delivery":"returned"}"""))
+      assertEquals(shop.get("/items/mug"), (200, """{"sku":"mug","price":12.00,"stock":4}"""))
     }
   }
 

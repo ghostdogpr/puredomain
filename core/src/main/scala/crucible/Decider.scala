@@ -1,5 +1,7 @@
 package crucible
 
+import java.time.Instant
+
 import scala.annotation.implicitNotFound
 import scala.language.experimental.safe
 import scala.util.{Failure, Success, Try}
@@ -81,7 +83,7 @@ trait Decider extends caps.Pure {
 
   /**
     * An invariant named `name` about every accepted command. It can read the states `before` and `after` the command, the
-    * `context` and the `id`.
+    * `context`, the `id` and the time that the command read with `now`.
     */
   final protected def onCommand(name: String)(
     holds: (step: Reader[AnyStep]) ?-> PartialFunction[AnyCommand, Boolean]^{step}
@@ -128,11 +130,11 @@ trait Decider extends caps.Pure {
   private[crucible] def request(id: Id, command: AnyCommand): Request[this.type, Any, Any]
 
   /**
-    * Decides `body` on the instance whose id is `id` and whose state is `state`, with `context`: its outcome, the
-    * state it leaves, the events it emits and the deadlines it schedules. One that is rejected leaves the same state and nothing
-    * else. Runtimes, inspections and explorations all decide commands with it, and only a runtime keeps the state.
+    * Decides `body` for `call` on the instance that it targets, whose state is `state`: its outcome, the state it leaves,
+    * the events it emits and the deadlines it schedules. One that is rejected leaves the same state and nothing else.
+    * Runtimes, inspections and explorations all decide commands with it, and only a runtime keeps the state.
     */
-  private[crucible] def run[E, A](state: State, context: Context, id: Id)(
+  private[crucible] def run[E, A](state: State, call: Call[Context, Id])(
     body: Decide[E, A]
   ): (outcome: Either[E, A], after: State, events: Vector[Event], deadlines: Vector[Deadline[AnyCommand]])
 
@@ -157,14 +159,14 @@ trait Decider extends caps.Pure {
     new crucible.Query[this.type, E, A](this)(id) { def read: aggregate.Read[E, A] = body }
 
   /**
-    * Answers `body` on the instance whose id is `id` and whose state is `state`, with `context`.
+    * Answers `body` for `call` on the instance that it targets, whose state is `state`.
     */
-  final private[crucible] def answer[E, A](state: State, context: Context, id: Id)(body: Read[E, A]): Either[E, A] =
-    Abort[E, A](purelogic.State[State, A](state)(Reader[Call[Context, Id], A](new Call(context, id))(body))._2)
+  final private[crucible] def answer[E, A](state: State, call: Call[Context, Id])(body: Read[E, A]): Either[E, A] =
+    Abort[E, A](purelogic.State[State, A](state)(Reader[Call[Context, Id], A](call)(body))._2)
 
   /**
-    * Sends `command` to this instance once `after` has passed, with the context of the command that schedules it. A
-    * deadline can't be cancelled, so the scheduled command checks that it still applies:
+    * Sends `command` to this instance once `after` has passed since `now`, with the context of the command that schedules
+    * it. A deadline can't be cancelled, so the scheduled command checks that it still applies:
     * {{{
     * case Command.Cancel(reason) =>
     *   ensureNot(state.isPaid, AlreadyPaid(id))
@@ -189,6 +191,12 @@ trait Decider extends caps.Pure {
     * The id of the instance that decides the command or answers the query.
     */
   final protected def id(using @implicitNotFound(Decider.outsideCall) call: Reader[Call[Context, Id]]): Id = call.read.id
+
+  /**
+    * The time at which the command is decided or the query answered, to the millisecond. It is the same each time that one
+    * decision reads it. It comes from the clock of the node that decides, and the clocks of different nodes can differ.
+    */
+  final protected def now(using @implicitNotFound(Decider.outsideCall) call: Reader[Call[Context, Id]]): Instant = call.read.now
 
   /**
     * The operations that reject a command or a query, from PureLogic, so that user code needs no import of its own. The
@@ -222,9 +230,9 @@ object Decider {
   final private[crucible] val outsideRead =
     "state can only be read inside a command, a query, a transition or a rule (a method returning Rule, Read or Decide)."
 
-  // The message when `context` or `id` is read outside a call and outside `onCommand` and `onEvent`.
+  // The message when `context`, `id` or `now` is read outside a call and outside `onCommand` and `onEvent`.
   final private[crucible] val outsideCall =
-    "id and context can only be read inside a command, a query, a transition, a rule (a method returning Rule, Read or Decide), onCommand or onEvent."
+    "id, context and now can only be read inside a command, a query, a transition, a rule (a method returning Rule, Read or Decide), onCommand or onEvent."
 
   // The message when `before` or `after` is read outside `onCommand` and `onEvent`.
   final private[crucible] val outsideStep = "before and after can only be read inside onCommand or onEvent."

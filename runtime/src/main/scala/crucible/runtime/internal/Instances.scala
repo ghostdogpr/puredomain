@@ -1,5 +1,6 @@
 package crucible.runtime.internal
 
+import java.time.Instant
 import java.util.UUID
 
 import scala.annotation.tailrec
@@ -7,7 +8,7 @@ import scala.collection.immutable.VectorMap
 import scala.concurrent.duration.*
 import scala.util.{Failure, Success, Try}
 
-import crucible.{Decider, Request, Step}
+import crucible.{Call, Decider, Request, Step}
 import crucible.runtime.{Formats, IdReuse, Store}
 import crucible.runtime.Store.*
 import crucible.runtime.internal.Cache.Snapshot
@@ -15,7 +16,7 @@ import crucible.runtime.internal.Records.{Deadline, Job, Receipt}
 
 /**
   * Decides the commands and answers the queries of the instances of `aggregate`, on the states that it caches or loads.
-  * Their events go to the tasks of the views that match them, `folds`, and to those of policies, `jobs`. The time of their deadlines is
+  * Their events go to the tasks of the views that match them, `folds`, and to those of policies, `jobs`. The time is
   * that of `clock`, in milliseconds. The invariants are only checked in a test.
   */
 final private[crucible] class Instances[D <: Decider](val aggregate: D)(
@@ -82,6 +83,9 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
   // The time until the first of `deadlines` is due, if there is any.
   private def delayTo(deadlines: Vector[Deadline]): Option[FiniteDuration] =
     deadlines.minByOption(_.due).map(first => Task.delay(first.due - clock()))
+
+  def callOf(context: aggregate.Context, id: aggregate.Id): Call[aggregate.Context, aggregate.Id] =
+    new Call(context, id, Instant.ofEpochMilli(clock()))
 
   def state(id: aggregate.Id): aggregate.State = readLatest(instanceOf(id)).state
 
@@ -155,11 +159,11 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
       * The outcome of the command on `current`, with what it leaves and what to write, if anything.
       */
     private def decideOn(current: Current): (Either[E, A], Option[(Current, Map[Key, Change])]) = {
-      val (outcome, after, events, plans) = aggregate.run(current.state, context, id)(request.decide)
-      if (isTest && outcome.isRight) checkInvariants(new Step(current.state, command, events, after, context, id))
+      val call                            = callOf(context, id)
+      val (outcome, after, events, plans) = aggregate.run(current.state, call)(request.decide)
+      if (isTest && outcome.isRight) checkInvariants(new Step(current.state, command, events, after, call))
       lazy val from                       = formats.context.encode(context)
-      val now                             = clock()
-      val schedule                        = keep(plans.map(d => Deadline(now + d.after.millis.max(0L), formats.command.encode(d.command), from)))
+      val schedule                        = keep(plans.map(d => Deadline(call.now.toEpochMilli + d.after.millis.max(0L), formats.command.encode(d.command), from)))
       // By reference, since equal states can still differ, such as maps in another order.
       val changed                         = events.nonEmpty || (after.asInstanceOf[AnyRef] ne current.state.asInstanceOf[AnyRef])
       val write                           = Option.when(changed || schedule.nonEmpty || as.nonEmpty) {

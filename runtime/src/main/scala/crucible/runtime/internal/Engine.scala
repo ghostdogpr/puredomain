@@ -10,7 +10,7 @@ import crucible.runtime.{DeadLetter, Formats, IdReuse, Store}
   * Runs a model on a store: it decides commands, answers queries and reads views for callers. It folds events, fires
   * deadlines and runs the jobs of policies in the background, until it is closed, or only when `runNext` is called in a test.
   *
-  * The deadlines follow `clock`, in milliseconds. The engine of a test checks the invariants after each command that is accepted, and
+  * The time is that of `clock`, in milliseconds. The engine of a test checks the invariants after each command that is accepted, and
   * lets an `AssertionError` in the handling of a policy reach the caller of `runNext`. Creating one fails, naming each problem, when
   * the model can't run.
   */
@@ -57,8 +57,10 @@ final private[crucible] class Engine[G <: Decider, W <: Subscriber](
   private def send[E, A](request: Request[?, E, A], context: request.aggregate.Context, as: Option[CommandId[E]]): Either[E, A] =
     instancesOf(request.aggregate).send(request, context, as)
 
-  def query[E, A](query: Query[?, E, A], context: query.aggregate.Context): Either[E, A] =
-    query.aggregate.answer(instancesOf(query.aggregate).state(query.id), context, query.id)(query.read)
+  def query[E, A](query: Query[?, E, A], context: query.aggregate.Context): Either[E, A] = {
+    val instances = instancesOf(query.aggregate)
+    query.aggregate.answer(instances.state(query.id), instances.callOf(context, query.id))(query.read)
+  }
 
   // The instances are those of the aggregate found, but the compiler can't tell.
   def instancesOf(aggregate: Decider): Instances[aggregate.type] =

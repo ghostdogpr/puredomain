@@ -3,6 +3,7 @@ val scala3Version    = "3.9.0"
 val scalaNextVersion = "3.10.1"
 
 val hikariVersion         = "7.1.0"
+val javaTimeVersion       = "2.7.0"
 val jsoniterVersion       = "2.45.0"
 val magnumVersion         = "2.0.0"
 val munitVersion          = "1.3.7"
@@ -34,8 +35,11 @@ lazy val root = project
   .settings(publish / skip := true)
   .autoAggregate
 
-lazy val core = library(projectMatrix in file("core"), "crucible-core", jvmSettings, Nil, Nil)
+lazy val core = library(projectMatrix in file("core"), "crucible-core", jvmSettings, javaTime, javaTime)
   .settings(libraryDependencies += "com.github.ghostdogpr" %% "purelogic" % purelogicVersion)
+
+// Scala.js and Scala Native have no `java.time`, whose `Instant` is the time that commands and queries read.
+lazy val javaTime = Seq(libraryDependencies += "io.github.cquiroz" %% "scala-java-time" % javaTimeVersion)
 
 lazy val testkit = library(projectMatrix in file("testkit"), "crucible-testkit", runtimeSettings, Nil, Nil).dependsOn(runtime)
 

@@ -1,10 +1,12 @@
 package crucible.testkit.internal
 
+import java.time.Instant
+
 import scala.collection.mutable
 import scala.quoted.*
 import scala.util.{boundary, Failure, Success}
 
-import crucible.{Decider, Step}
+import crucible.{Call, Decider, Step}
 import crucible.internal.Members
 import crucible.testkit.{explore, Exploration}
 
@@ -31,6 +33,7 @@ object Explorer {
     // they have nothing that a report doesn't show.
     type Path = List[(command: aggregate.AnyCommand, context: aggregate.Context, after: aggregate.State)]
     val initial = aggregate.initial
+    val calls   = contexts.map(new Call(_, id, Instant.EPOCH))
     val title   = s"${Members.name(aggregate)} $id"
     val machine = aggregate.machineOf
     val seen    = mutable.HashSet(initial)
@@ -70,16 +73,16 @@ object Explorer {
         val before = path.headOption.fold(initial)(_.after)
         for {
           command <- commands
-          context <- contexts
-        } Decider.attempt(aggregate.run(before, context, id)(aggregate.request(id, command).decide)) match {
-          case Failure(error)                               => fail(s"fails with $error", Some(error), path, Some(show(command, context)))
+          call    <- calls
+        } Decider.attempt(aggregate.run(before, call)(aggregate.request(id, command).decide)) match {
+          case Failure(error)                               => fail(s"fails with $error", Some(error), path, Some(show(command, call.context)))
           case Success(decision) if decision.outcome.isLeft => ()
           case Success(decided)                             =>
-            def longer: Path = (command = command, context = context, after = decided.after) :: path
+            def longer: Path = (command = command, context = call.context, after = decided.after) :: path
             if (missed.nonEmpty) machine.foreach(m => missed -= ((m.stateName(before), m.commandName(command), m.stateName(decided.after))))
             // Nothing follows the last command, so the paths to the states that it reaches, often most of them, aren't kept.
             if (seen.add(decided.after) && depth < upTo) next += longer
-            checkInvariants(Right(new Step(before, command, decided.events, decided.after, context, id)), longer)
+            checkInvariants(Right(new Step(before, command, decided.events, decided.after, call)), longer)
             if (seen.size == limit) finish(s", and stopped there after ${plural(depth, "command")}")
         }
       }
