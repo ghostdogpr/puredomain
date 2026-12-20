@@ -1,7 +1,7 @@
 package crucible.runtime.internal
 
 import crucible.runtime.{DeadLetter, Json}
-import crucible.runtime.Store.{Key, Partition}
+import crucible.runtime.Store.Key
 
 /**
   * What the runtime keeps besides the values of a model, which are in it as JSON texts.
@@ -26,12 +26,10 @@ private[runtime] object Records {
     */
   final case class Progress(position: Long, failures: Int, deadlines: Vector[Deadline])
 
-  final case class Letter(deadLetter: DeadLetter, job: Job)
-
   /**
-    * The id of a dead letter, which tells the partition of its instance so that it is found at once, and the task that failed.
+    * A dead letter, with its job and the key of the task that failed to do it.
     */
-  final case class LetterId(partition: Partition, task: Key, id: String)
+  final case class Letter(deadLetter: DeadLetter, job: Job, task: Key)
 
   /**
     * The events that one command emitted at the time `time`, in milliseconds.
@@ -45,27 +43,24 @@ private[runtime] object Records {
   val progress: Json[Progress]     = Json.derived
   // None once it was removed.
   val letter: Json[Option[Letter]] = Json.derived
-  val letterId: Json[LetterId]     = Json.derived
   val position: Json[Long]         = Json.derived
 
   private val names: Json[List[String]] = Json.derived
 
   /**
-    * The key with these names, as a JSON text, so that `a` and `b` aren't confused with `a,b`.
+    * These names as one JSON text, so that `a` and `b` aren't confused with `a,b`.
     */
-  def key(first: String, others: String*): Key = Key(names.encode(first :: others.toList))
-
-  // The stream of the events of an event-sourced instance, in its partition.
-  val history: Key = key("history")
-  // The stream of a directory.
-  val ids: Key     = key("ids")
-  // It is put with each entry of `ids`, so its version is their number, which a store doesn't give for a stream.
-  val lastId: Key  = key("last-id")
-
-  def instance(aggregate: String, id: String): Partition = Partition(s"aggregate/$aggregate", id)
+  def name(first: String, others: String*): String = names.encode(first :: others.toList)
 
   /**
-    * The partition that lists the instances of an event-sourced `aggregate`.
+    * The name of the streams of the events of `aggregate`, if it is event-sourced.
     */
-  def directory(aggregate: String): Partition = Partition("instances", key(aggregate))
+  def history(aggregate: String): String = name("history", aggregate)
+
+  /**
+    * The stream of the ids of the instances of an event-sourced `aggregate`.
+    */
+  def directory(aggregate: String): Key = Key(Instances, name(aggregate))
+
+  val Instances: String = name("instances")
 }

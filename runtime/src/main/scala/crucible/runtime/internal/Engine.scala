@@ -33,7 +33,7 @@ final private[crucible] class Engine[G <: Decider, W <: Subscriber](
   private val leases     = new Leases(store, background, lease)
   private val letters    = new DeadLetters(store, policies.map(_.name))
   private val values     = model.subscribers.collect {
-    case view: View[?, ?] => new ViewValues(entryOf(formats.views)(_.view, view), store, leases)
+    case view: View[?, ?] => new ViewValues(entryOf(formats.views)(_.view, view), store, background)
   }
   private val instances  = model.aggregates.map(aggregate => openInstances(entryOf(formats.aggregates)(_.aggregate, aggregate)))
 
@@ -45,9 +45,9 @@ final private[crucible] class Engine[G <: Decider, W <: Subscriber](
     new Instances[one.aggregate.type](one.aggregate)(store, one, folds, jobs, clock, isTest)
   }
 
-  private val tasks: Map[Store.Key, Task]     = (instances.flatMap(_.tasks) ++ values.flatMap(_.passes)).map(task => task.key -> task).toMap
+  private val tasks: Map[String, Task]     = (instances.flatMap(_.tasks) ++ values.flatMap(_.passes)).map(task => task.name -> task).toMap
   // Those that a step does itself.
-  private val stepTasks: Map[Store.Key, Task] = tasks.filterNot(_._2.runsApart)
+  private val stepTasks: Map[String, Task] = tasks.filterNot(_._2.runsApart)
 
   def send[E, A](request: Request[?, E, A], context: request.aggregate.Context): Either[E, A] = send(request, context, None)
 
@@ -75,16 +75,15 @@ final private[crucible] class Engine[G <: Decider, W <: Subscriber](
   /**
     * Gives the event of `letter` to its policy again, and returns whether the letter was there and the policy still reads its aggregate.
     */
-  def replay(letter: DeadLetter): Boolean =
-    tasks.get(Records.letterId.decode(letter.id).task).exists(letters.replay(letter, _))
+  def replay(letter: DeadLetter): Boolean = letters.replay(letter, tasks)
 
   /**
     * Stops the background work. What it was doing is left in the store, where any runtime can take it.
     */
   def close(): Unit = background.close()
 
-  private def take(tasks: Map[Store.Key, Task]): Option[(Store.Claim, Task)] =
-    store.take(tasks.keySet, lease).flatMap(claim => tasks.get(claim.key).map((claim, _)))
+  private def take(tasks: Map[String, Task]): Option[(Store.Claim, Task)] =
+    store.take(tasks.keySet, lease).flatMap(claim => tasks.get(claim.key.name).map((claim, _)))
 
   /**
     * Does the background work of the model until `close`, and calls `prepare` on the thread of each policy's handling and each rebuild, before it.
@@ -115,7 +114,7 @@ final private[crucible] class Engine[G <: Decider, W <: Subscriber](
             def run(): Unit =
               Decider
                 .attempt(task.run(store, claim, background))
-                .fold(background.log(s"${task.describe(claim.partition.id)} failed. It is tried again in $lease.", _), identity)
+                .fold(background.log(s"${task.describe(claim.key.id)} failed. It is tried again in $lease.", _), identity)
             if (task.runsApart)
               background.startApart(claim) { () =>
                 prepare()

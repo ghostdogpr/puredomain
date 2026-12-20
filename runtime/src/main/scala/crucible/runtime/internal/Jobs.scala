@@ -8,7 +8,7 @@ import scala.util.{Failure, Success}
 
 import crucible.{CallKey, Decider, Policy, Request}
 import crucible.runtime.{DeadLetter, Formats, IdReuse, StoreFailure}
-import crucible.runtime.internal.Records.{Job, Letter, LetterId}
+import crucible.runtime.internal.Records.{Job, Letter}
 
 /**
   * Runs the jobs of `bound`'s policy for the events of `source`, each from the start after a failure or a crash, with the same keys.
@@ -36,7 +36,7 @@ final private[runtime] class Jobs[Caps, I, Ev](
     // Without one, another runtime has run the last job since.
     turn.entries.headOption.foreach { entry =>
       val job = Records.job.decode(entry.text)
-      new Run(turn, job, source.id.decode(turn.partition.id), source.event.decode(job.event)).run()
+      new Run(turn, job, source.id.decode(turn.id), source.event.decode(job.event)).run()
     }
 
   final private class Run(turn: Task.Turn, job: Job, id: I, event: Ev) extends Policy.Job {
@@ -58,7 +58,7 @@ final private[runtime] class Jobs[Caps, I, Ev](
         case (_, Failure(error: AssertionError)) if isTest     => throw error
         case (Some(error: (AssertionError | StoreFailure)), _) => throw error
         case (Some(error: IllegalStateException), _)           => fail(error, isLast = true)
-        case (None, Success(_))                                => turn.finish()
+        case (None, Success(_))                                => turn.finish(): Unit
         case (None, Failure(error))                            => fail(error, isLast = attempt >= retries.attempts)
       }
     }
@@ -103,9 +103,9 @@ final private[runtime] class Jobs[Caps, I, Ev](
     }
 
     private def bury(error: String): Unit = {
-      val letterId = Records.letterId.encode(LetterId(turn.partition, task.key, UUID.randomUUID().toString))
-      val letter   = DeadLetter(letterId, name, source.name, repair(id.toString), repair(event.toString), repair(error), attempt)
-      letters.add(Letter(letter, job), turn)
+      val letter =
+        DeadLetter(UUID.randomUUID().toString, name, source.name, repair(id.toString), repair(event.toString), repair(error), attempt)
+      letters.add(Letter(letter, job, turn.claim.key), turn)
     }
 
     // A text that was cut in the middle of a character can't be encoded, and the job would run again for ever.

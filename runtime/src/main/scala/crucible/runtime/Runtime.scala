@@ -19,7 +19,7 @@ import crucible.runtime.internal.Engine
   *   }
   * }
   * }}}
-  * Its methods block the calling thread until the store answers, so call them from virtual threads on the JVM. They throw a
+  * Its methods block the calling thread until the store answers, so call them from virtual threads. They throw a
   * [[RuntimeFailure]] when the store fails. Those that take the types of the model are extensions, which find these types from `M`.
   */
 final class Runtime[M <: Model[?, ?]] private[crucible] (private val engine: Engine.ForModel[M]) extends AutoCloseable {

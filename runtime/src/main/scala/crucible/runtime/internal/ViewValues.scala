@@ -7,23 +7,22 @@ import scala.annotation.tailrec
 import crucible.View
 import crucible.runtime.{Formats, RebuildInProgress, Store}
 import crucible.runtime.Store.*
-import crucible.runtime.internal.Records.Progress
 
 /**
-  * Reads and folds the values of `view`. Each key has its own partition, with its value and, for each instance, the position of the
-  * last entry that it has folded, so that events that are folded again are skipped. Each version of the view has its own values and tasks.
+  * Reads and folds the values of `view`. The events of an instance are folded in the same write as the progress of the task that folds
+  * them, so each is folded once. Each version of the view has its own values and tasks.
   */
-final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store: Store, leases: Leases) {
+final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store: Store, background: Background) {
   val view: View[K, A] = formats.view
 
   private val name: String = s"${formats.name}/${view.version}"
-  private val value: Key   = Records.key("value")
   // Each reader of an event-sourced aggregate adds one, before the first read.
   private var rebuilds     = List.empty[Rebuild]
 
   def read(key: K): A = {
     if (!rebuilds.forall(_.isOver)) throw RebuildInProgress(formats.name)
-    valueIn(store.get(partitionOf(key), Set(value)))
+    val at = keyOf(key)
+    valueIn(store.get(Set(at)).get(at))
   }
 
   /**
@@ -37,72 +36,59 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
     */
   final class Reader[I, Ev](source: Formats.Aggregate[?, I, ?, Ev, ?]) {
     private val folds   = source.handlers(view.on)
-    private val history = Option.when(source.state.isLeft)(Records.history)
+    private val history = Option.when(source.state.isLeft)(Records.history(source.name))
 
     val task: Task =
       new Task(List("events", name, source.name), runsApart = false, history)(id => s"Folding the events of ${source.name} $id into ${formats.name}")(
-        turn => if (fold(turn.claim, turn.partition, turn.entries)) turn.finish() else turn.release()
+        turn => finish(turn): Unit
       )
 
-    rebuilds ++= history.map(_ => new Rebuild(store, source.name, name)(foldHistory))
+    if (history.nonEmpty) rebuilds ::= new Rebuild(store, source.name, name)(foldHistory)
 
     def matches(event: (I, Ev), time: Instant): Boolean = folds.exists(_(event)(time).isDefined)
 
     /**
-      * Folds the history of `instance` from what `task` has folded, which can go on at the same time.
+      * Folds what `task` hasn't folded yet in the history of the instance `id`, without taking it, so that a runtime that has the task can go
+      * on at the same time. One of the two then conflicts.
       */
-    private def foldHistory(claim: Claim, instance: Partition): Unit = {
-      val progress = store.get(instance, Set(task.key)).get(task.key).map(value => Records.progress.decode(value.text))
-
-      @tailrec def foldAfter(position: Long): Long = {
-        // The view may match none of these entries.
-        leases.renewDuring(claim)
-        val entries = store.read(instance, Records.history, position, Task.Most)
-        val last    = entries.lastOption.fold(position)(_.position)
-        if (!fold(claim, instance, entries)) foldAfter(position)
-        else if (entries.size == Task.Most) foldAfter(last)
-        else last
+    @tailrec private def foldHistory(id: String): Unit = {
+      val key     = Key(task.name, id)
+      val current = store.get(Set(key)).getOrElse(key, Value(0L, None))
+      task.turn(store, Claim(key, current), background) match {
+        case Some(turn) if turn.entries.nonEmpty => if (!finish(turn) || !turn.isLast) foldHistory(id)
+        case _                                   => ()
       }
+    }
 
-      val position = foldAfter(progress.fold(0L)(_.position))
-      // So that the next event doesn't make the task read the whole history again. It can't change the progress of one that was taken.
-      if (progress.isEmpty)
-        store.write(instance, Map(task.key -> Change(Some(0L), Some(Records.progress.encode(Progress(position, 0, Vector.empty)))))): Unit
+    // It goes on at once when a value has changed meanwhile.
+    private def finish(turn: Task.Turn): Boolean = turn.finish(others = fold(turn.id, turn.entries)) || {
+      turn.release()
+      false
     }
 
     /**
-      * Folds the events in `entries`, those of `instance`, each with the first of `folds` that matches it. It stops at the first key that
-      * is changed meanwhile, and returns whether there was none.
+      * The changes that fold the events in `entries`, those of the instance `id`, each with the first of `folds` that matches it.
       */
-    private def fold(claim: Claim, instance: Partition, entries: Vector[Entry]): Boolean = {
-      val id       = source.id.decode(instance.id)
+    private def fold(id: String, entries: Vector[Entry]): Map[Key, Change] = {
+      val instance = source.id.decode(id)
       val events   = entries.flatMap { entry =>
         val batch = Records.batch.decode(entry.text)
-        batch.events.map(event => (entry.position, Instant.ofEpochMilli(batch.time), source.event.decode(event)))
+        batch.events.map(event => (Instant.ofEpochMilli(batch.time), source.event.decode(event)))
       }
-      val changes  = events.flatMap { (position, time, event) =>
-        val matches = folds.iterator.flatMap(_((id, event))(time))
-        matches.take(1).flatMap(_.map((key, change) => (position = position, key = key, change = change)))
+      val changes  = events.flatMap { (time, event) =>
+        val matches = folds.iterator.flatMap(_((instance, event))(time))
+        matches.take(1).flatMap(_.map((key, change) => (key = keyOf(key), change = change)))
       }
-      // It comes after the value in the order of the keys, so that a store that writes them in this order finds first that the value has changed.
-      val position = Records.key("value-position", instance.name, instance.id)
-      changes.groupBy(c => partitionOf(c.key)).forall { (partition, changes) =>
-        // A fold can change many keys, and the steps renew no lease meanwhile.
-        leases.renewDuring(claim)
-        val current = store.get(partition, Set(value, position))
-        val last    = current.get(position).fold(0L)(v => Records.position.decode(v.text))
-        val next    = changes.filter(_.position > last)
-        next.lastOption.forall { latest =>
-          val result = next.foldLeft(valueIn(current))((value, c) => c.change(value))
-          // Each fold writes the value, so its version also tells whether another runtime folded the same events.
-          val change = Change(expect = Some(current.get(value).fold(0L)(_.version)), put = Some(formats.value.encode(result)))
-          store.write(partition, Map(value -> change, position -> Change(put = Some(Records.position.encode(latest.position)))))
-        }
+      val current  = store.get(changes.map(_.key).toSet)
+      changes.groupBy(_.key).map { (key, changes) =>
+        val before = current.get(key)
+        val after  = changes.foldLeft(valueIn(before))((value, c) => c.change(value))
+        key -> Change(expect = Some(before.fold(0L)(_.version)), put = Some(formats.value.encode(after)))
       }
     }
   }
 
-  private def partitionOf(key: K): Partition = Partition(s"view/$name", formats.key.encode(key))
+  private def keyOf(key: K): Key = Key(Records.name("view", name), formats.key.encode(key))
 
-  private def valueIn(current: Map[Key, Value]): A = current.get(value).fold(view.initial)(v => formats.value.decode(v.text))
+  private def valueIn(current: Option[Value]): A = current.flatMap(_.text).fold(view.initial)(formats.value.decode)
 }

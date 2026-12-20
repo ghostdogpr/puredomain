@@ -7,16 +7,15 @@ import scala.concurrent.duration.FiniteDuration
   * `Store.inMemory()`, and gives it to its runtimes. What a store uses, such as a pool of connections, belongs to the
   * application, which closes it after its runtimes.
   *
-  * A store keeps partitions, and a partition has keys. A key has a value or a stream of entries. One that has no stream can have a
-  * wake time, even before it has a value, and `take` finds it from that time. The keys, the values, the entries and the ids of
-  * partitions are JSON texts, which the store gives back as it was given them.
+  * A store keeps keys. A key has a value or a stream of entries. One that has no stream can have a wake time, even before it has a
+  * value, and `take` finds it from that time. The names and the ids of the keys, the values and the entries are JSON texts, which the
+  * store gives back as it was given them.
   *
   * A key also has a version, which is 0 at first. Each value that is put and each entry that is appended adds 1 to it, and so does
   * each take, so the version of a stream is the position of its last entry. Nothing else changes it.
   *
-  * Each operation blocks until it is done, sees every write that was done before it, and throws a [[StoreFailure]] if it fails. One
-  * that fails may have been done even so, such as when the connection is lost before the answer. Operations on one partition are
-  * atomic, and only `take` looks in all of them, so a store may keep each in a different place.
+  * Each operation is atomic, blocks until it is done, sees every write that was done before it, and throws a [[StoreFailure]] if it
+  * fails. One that fails may have been done even so, such as when the connection is lost before the answer.
   *
   * Many threads use a store at once, and a runtime that closes interrupts those that wait for an operation, which should then end
   * soon, done or not. Times are in milliseconds, so a store can ignore the rest of a duration.
@@ -25,28 +24,28 @@ trait Store {
   import Store.*
 
   /**
-    * The values of `keys` in `partition`, without the keys that have none.
+    * The versions of `keys`, with their values, without the keys whose version is 0.
     */
-  def get(partition: Partition, keys: Set[Key]): Map[Key, Value]
+  def get(keys: Set[Key]): Map[Key, Value]
 
   /**
-    * The first `limit` entries of `stream` in `partition` whose position is after `after`, in order.
+    * The first `limit` entries of `stream` whose position is after `after`, in order.
     */
-  def read(partition: Partition, stream: Key, after: Long, limit: Int): Vector[Entry]
+  def read(stream: Key, after: Long, limit: Int): Vector[Entry]
 
   /**
-    * Makes all of `changes` to the keys of `partition` and returns `true`, or none of them and returns `false`, which is a conflict:
-    * a key doesn't have the version that is expected.
+    * Makes all of `changes` and returns `true`, or none of them and returns `false`, which is a conflict: a key doesn't have the
+    * version that is expected.
     *
     * Nothing else is a conflict, so a store tries again a write that another one at the same time prevents, such as in a deadlock.
     */
-  def write(partition: Partition, changes: Map[Key, Change]): Boolean
+  def write(changes: Map[Key, Change]): Boolean
 
   /**
-    * Finds one of `keys`, in any partition, whose wake time has come, and moves this time to the end of `lease`, which starts now.
+    * Finds a key that has one of `names` and whose wake time has come, and moves this time to the end of `lease`, which starts now.
     * It can choose any of them, and find one some time after its wake time, as long as it finds each in the end.
     */
-  def take(keys: Set[Key], lease: FiniteDuration): Option[Claim]
+  def take(names: Set[String], lease: FiniteDuration): Option[Claim]
 }
 
 object Store {
@@ -58,23 +57,14 @@ object Store {
   def inMemory(): Store = new InMemoryStore(() => System.currentTimeMillis())
 
   /**
-    * A part of a store, whose keys are written together.
+    * A key, whose name says what it keeps, such as the state of the orders, and whose id says for which one.
     */
-  final case class Partition(name: String, id: String)
+  final case class Key(name: String, id: String)
 
   /**
-    * A key of a partition.
+    * The version of a key, and its value if it has one.
     */
-  opaque type Key <: String = String
-
-  object Key {
-    def apply(text: String): Key = text
-  }
-
-  /**
-    * The value of a key, with the version of the key.
-    */
-  final case class Value(version: Long, text: String)
+  final case class Value(version: Long, text: Option[String])
 
   /**
     * An entry of a stream. The first one that is ever appended to it has the position 1, and each of the others the next one.
@@ -82,9 +72,9 @@ object Store {
   final case class Entry(position: Long, text: String)
 
   /**
-    * What `take` found: a key, with its new version, and its value if it has one.
+    * What `take` found, with its new version.
     */
-  final case class Claim(partition: Partition, key: Key, version: Long, value: Option[String])
+  final case class Claim(key: Key, value: Value)
 
   /**
     * What to write to a key, as long as it has the version `expect`, if there is one: the value to `put`, the entries to `append` to

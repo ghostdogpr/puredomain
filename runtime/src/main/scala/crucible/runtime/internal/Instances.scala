@@ -30,21 +30,24 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
   private type Current    = Snapshot[aggregate.State]
   private type Sent[E, A] = Request[?, E, A] { val aggregate: Instances.this.aggregate.type }
 
-  private val cache = new Cache[Partition, aggregate.State]
+  private val cache = new Cache[String, aggregate.State]
 
-  // The history of an event-sourced instance is kept, and the state of any other one. Both come before a receipt in the order of the keys,
-  // so that a store that writes them in this order has nothing to undo when a receipt that comes with no other change conflicts.
-  private val content: Key = if (formats.state.isLeft) Records.history else Records.key("latest-state")
+  // The history of an event-sourced instance is kept, and the state of any other one. Both come before the directory and a receipt in the
+  // order of the keys, so that a store that writes them in this order finds first that the instance has changed, and has nothing to undo
+  // when a receipt that comes with no other change conflicts.
+  private val content: String = if (formats.state.isLeft) Records.history(formats.name) else Records.name("latest state", formats.name)
 
   private def name: String = formats.name
+
+  private val directory = Records.directory(name)
 
   // Sends the commands that the instances schedule.
   private val firing: Task =
     new Task(List("scheduled", name), runsApart = false)(id => s"A command scheduled by $name $id")(fire)
 
-  // What a send writes for the commands that it schedules, if there are any.
-  private val deliver: Vector[Deadline] -> Option[Map[Key, Change]] = deadlines =>
-    delayTo(deadlines).map(delay => firing.delivery(deadlines.map(Records.deadline.encode), Wake.Advance(delay)))
+  // What a send to the instance `id` writes for the commands that it schedules, if there are any.
+  private def deliver(id: String)(deadlines: Vector[Deadline]): Option[Map[Key, Change]] =
+    delayTo(deadlines).map(delay => firing.delivery(id, deadlines.map(Records.deadline.encode), Wake.Advance(delay)))
 
   /**
     * The background work of these instances.
@@ -55,8 +58,8 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
     * Decides the command of `request`, again as long as its instance changed before its outcome was saved.
     */
   def send[E, A](request: Sent[E, A], context: aggregate.Context, as: Option[CommandId[E]]): Either[E, A] = {
-    val instance = instanceOf(request.id)
-    new Sending(instance, request, context, as, deliver).settle(cache.get(instance))
+    val instance = formats.id.encode(request.id)
+    new Sending(instance, request, context, as, deliver(instance)).settle(cache.get(instance))
   }
 
   /**
@@ -67,12 +70,12 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
     (turn.progress.deadlines ++ turn.entries.map(entry => Records.deadline.decode(entry.text))).sortBy(_.due) match {
       // An entry that isn't read yet may be due before these.
       case first +: others if turn.isLast && first.due <= clock() =>
-        val id      = formats.id.decode(turn.partition.id)
+        val id      = formats.id.decode(turn.id)
         val command = formats.command.decode(first.command)
         val context = formats.context.decode(first.context)
-        val sending = new Sending(turn.partition, aggregate.request(id, command), context, None, added => Some(waitFor(turn, others ++ added)))
-        if (sending.attempt(None).isEmpty) turn.release()
-      case deadlines                                              => turn.finish(deadlines, delayTo(deadlines))
+        val sending = new Sending(turn.id, aggregate.request(id, command), context, None, added => Some(waitFor(turn, others ++ added)))
+        if (sending.attempt(None).isEmpty) turn.release(): Unit
+      case deadlines                                              => turn.finish(deadlines, delayTo(deadlines)): Unit
     }
 
   /**
@@ -87,23 +90,23 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
   def callOf(context: aggregate.Context, id: aggregate.Id): Call[aggregate.Context, aggregate.Id] =
     new Call(context, id, Instant.ofEpochMilli(clock()))
 
-  def state(id: aggregate.Id): aggregate.State = readLatest(instanceOf(id)).state
-
-  private def instanceOf(id: aggregate.Id): Partition = Records.instance(name, formats.id.encode(id))
+  def state(id: aggregate.Id): aggregate.State = readLatest(formats.id.encode(id)).state
 
   /**
     * The stored state of `instance`, which is only decoded if it isn't the cached one.
     */
-  private def readLatest(instance: Partition): Current = {
+  private def readLatest(instance: String): Current = {
+    val key     = Key(content, instance)
     val base    = cache.get(instance).getOrElse(Snapshot(0L, aggregate.initial))
     val current = formats.state match {
       case Left(evolve)  =>
-        val entries = store.read(instance, content, base.version, Int.MaxValue)
+        val entries = store.read(key, base.version, Int.MaxValue)
         val events  = entries.flatMap(entry => Records.batch.decode(entry.text).events.map(formats.event.decode))
         Snapshot(base.version + entries.size, events.foldLeft(base.state)(evolve))
       case Right(format) =>
-        val state = store.get(instance, Set(content)).get(content)
-        state.fold(base)(s => if (s.version == base.version) base else Snapshot(s.version, format.decode(s.text)))
+        store.get(Set(key)).get(key).filter(_.version != base.version).fold(base) { state =>
+          Snapshot(state.version, state.text.fold(aggregate.initial)(format.decode))
+        }
     }
     cache.put(instance, current)
   }
@@ -113,7 +116,7 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
     * for the commands that it schedules, if anything.
     */
   final private class Sending[E, A](
-    instance: Partition,
+    instance: String,
     request: Sent[E, A],
     context: aggregate.Context,
     as: Option[CommandId[E]],
@@ -137,7 +140,7 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
     def attempt(cached: Option[Current], latest: => Current = readLatest(instance)): Option[Either[E, A]] =
       Decider.attempt(decideOn(cached.getOrElse(latest))) match {
         case Success((outcome, Some((after, changes)))) =>
-          Try(write(changes)) match {
+          Try(store.write(changes)) match {
             case Success(true)  =>
               cache.put(instance, after): Unit
               Some(outcome)
@@ -155,15 +158,6 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
         // What fails on a cached state may not fail on the stored one.
         case Failure(error)                             => Option.when(cached.isEmpty)(firstOutcomeOrFail(error))
       }
-
-    private def write(changes: Map[Key, Change]): Boolean = {
-      // First, since a crash between the two must not leave an instance that isn't listed.
-      if (changes.get(content).exists(kept => kept.expect.contains(0L) && kept.append.nonEmpty)) {
-        val listing = Map(Records.ids -> Change(append = Vector(instance.id)), Records.lastId -> Change(put = Some(instance.id)))
-        store.write(Records.directory(name), listing): Unit
-      }
-      store.write(instance, changes)
-    }
 
     /**
       * The outcome of the command on `current`, with what it leaves and what to write, if anything.
@@ -185,20 +179,25 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
           case Left(_)       => Change(append = if (events.isEmpty) Vector.empty else batch)
           case Right(format) => Change(put = Option.when(changed)(format.encode(after)))
         }
+        // So that a view that is added later finds its history.
+        val listing      =
+          if (current.version > 0 || kept.append.isEmpty) Map.empty
+          else Map(directory -> Change(append = Vector(instance)))
         val version      = current.version + kept.put.size + kept.append.size
         // As the background reads them, since a codec can read a value back as another one. A view that fails on them gets them, so that it
         // fails there, where it is logged and tried again.
         lazy val decoded = {
-          val id = formats.id.decode(instance.id)
+          val id = formats.id.decode(instance)
           eventTexts.map(text => (id, formats.event.decode(text)))
         }
         val deliveries   =
           if (events.isEmpty) Nil
           else
-            folds.filter(view => Decider.attempt(decoded.exists(view.matches(_, call.now))).getOrElse(true)).map(_.task.delivery(batch)) ++
-              jobs.map(_.delivery(eventTexts.map(event => Records.job.encode(Job(UUID.randomUUID().toString, event)))))
+            folds.filter(view => Decider.attempt(decoded.exists(view.matches(_, call.now))).getOrElse(true)).map(_.task.delivery(instance, batch)) ++
+              jobs.map(_.delivery(instance, eventTexts.map(event => Records.job.encode(Job(UUID.randomUUID().toString, event)))))
         // The tasks are in the order in which a test runs them.
-        val changes      = VectorMap(content -> kept.copy(expect = Some(current.version))) ++ receipts ++ (schedule ++ deliveries).flatten
+        val changes      =
+          VectorMap(Key(content, instance) -> kept.copy(expect = Some(current.version))) ++ listing ++ receipts ++ (schedule ++ deliveries).flatten
         (Snapshot(version, after), changes)
       }
       (outcome, write)
@@ -210,7 +209,7 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
         throw new AssertionError(s"$name $id broke $rules with $command$caller:\n  before: ${step.before}\n  after:  ${step.after}", cause.orNull)
       }
 
-    private def receipt(as: String): Key = Records.key("receipt", as)
+    private def receipt(as: String): Key = Key(Records.name("receipt", name, as), instance)
 
     private def encodeReceipt(outcome: Either[E, A], from: String): String = {
       val (rejection, value) = formats.outcomes(command).encode(outcome)
@@ -219,7 +218,7 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
 
     private def readReceipt(): Option[(CommandId[E], String)] = as.flatMap { as =>
       val key = receipt(as.text)
-      store.get(instance, Set(key)).get(key).map(receipt => (as, receipt.text))
+      store.get(Set(key)).get(key).flatMap(_.text).map((as, _))
     }
 
     /**

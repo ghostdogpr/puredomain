@@ -33,48 +33,49 @@ final class PostgresStore private (transactor: Transactor) extends Store {
   // do so by themselves.
   private val single = transactor.withConnectionConfig(_.setAutoCommit(true))
 
-  def get(partition: Partition, keys: Set[Key]): Map[Key, Value] = attempt {
-    // An array, so that Postgres looks up each key in the index instead of reading all those of the partition.
+  def get(keys: Set[Key]): Map[Key, Value] = attempt {
     single.connect {
-      sql"""SELECT key, version, value FROM crucible_keys
-            WHERE place = ANY (ARRAY(SELECT json_array_elements_text(${Texts.encode(keys.toList.map(place(partition, _)))}::json)))
-              AND value IS NOT NULL"""
+      sql"""SELECT name, id, version, value FROM crucible_keys
+            WHERE place = ANY (ARRAY(SELECT json_array_elements_text(${Texts.encode(keys.toList.map(place))}::json))) AND version > 0"""
         .query[(Key, Value)]
         .run()
         .toMap
     }
   }
 
-  def read(partition: Partition, stream: Key, after: Long, limit: Int): Vector[Entry] = attempt {
+  def read(stream: Key, after: Long, limit: Int): Vector[Entry] = attempt {
     single.connect {
       sql"""SELECT position, entry FROM crucible_stream_entries
-            WHERE place = ${place(partition, stream)} AND position > $after ORDER BY position LIMIT $limit""".query[Entry].run()
+            WHERE place = ${place(stream)} AND position > $after ORDER BY position LIMIT $limit""".query[Entry].run()
     }
   }
 
-  def write(partition: Partition, changes: Map[Key, Change]): Boolean = attempt {
+  def write(changes: Map[Key, Change]): Boolean = attempt {
     // Every write goes through the keys in the same order, so that they don't deadlock.
-    val keys          = changes.toList.sortBy[String](_._1)
-    val last          = upsertOf(keys.size - 1)
+    val keys          = changes.toList.sortBy((key, _) => (key.name, key.id))
+    val statements    = keys.grouped(MostParts).toList
     // Only a key that expects a version can conflict. When none follows a key that changes, a conflict leaves nothing to roll back, so
-    // the statement commits by itself, which saves a round trip. What it trims doesn't count, since that waits for the last key.
-    val commitsItself = keys.dropWhile(_._2.copy(expect = None, trim = None) == Change()).drop(1).forall(_._2.expect.isEmpty)
-    keys.zipWithIndex
-      .map { case ((key, change), i) => part(partition, key, change, i, last) }
-      .reduceOption((before, next) => sql"$before, $next")
-      .forall { parts =>
-        // RECURSIVE lets a part read a later one.
-        def run()(using DbCon): Boolean = sql"WITH RECURSIVE $parts SELECT version FROM $last".query[Long].run().nonEmpty
-        if (commitsItself) single.connect(run()) else boundary(transactor.transact(run() || break(false)))
-      }
+    // a single statement commits by itself, which saves a round trip. What it trims doesn't count, since that waits for the last key.
+    val commitsItself = statements.size <= 1 && keys.dropWhile(_._2.copy(expect = None, trim = None) == Change()).drop(1).forall(_._2.expect.isEmpty)
+    if (commitsItself) single.connect(statements.forall(run)) else boundary(transactor.transact(statements.forall(run) || break(false)))
   }
 
-  // The part of a statement that changes `key`, the key `i` of a write, if it has the expected version and the keys before it had
+  // Changes `keys` in one statement, unless one of them doesn't have the expected version.
+  private def run(keys: List[(Key, Change)])(using DbCon): Boolean = {
+    val last = upsertOf(keys.size - 1)
+    keys.zipWithIndex
+      .map { case ((key, change), i) => part(key, change, i, last) }
+      .reduceOption((before, next) => sql"$before, $next")
+      // RECURSIVE lets a part read a later one.
+      .forall(parts => sql"WITH RECURSIVE $parts SELECT version FROM $last".query[Long].run().nonEmpty)
+  }
+
+  // The part of a statement that changes `key`, the key `i` of the statement, if it has the expected version and the keys before it had
   // theirs. `upsertOf(i)` is then its new version, and nothing otherwise. It also locks the row of the key, or the one that it inserts, so
   // that what it checks holds until the commit. Postgres runs the parts in any order, so each reads the one before it, which keeps the
   // order of the locks.
-  private def part(partition: Partition, key: Key, change: Change, i: Int, last: SqlLiteral): Frag = {
-    val at      = place(partition, key)
+  private def part(key: Key, change: Change, i: Int, last: SqlLiteral): Frag = {
+    val at      = place(key)
     // The delay of the next wake time, and how this time joins the one that the key has.
     val wake    = change.wake match {
       case None                      => (delay = None, time = sql"crucible_keys.wake")
@@ -85,8 +86,8 @@ final class PostgresStore private (transactor: Transactor) extends Store {
     }
     val follows = if (i == 0) sql"" else sql" AND EXISTS (SELECT FROM ${upsertOf(i - 1)})"
     // A key without a row has the version 0.
-    val upsert  = sql"""INSERT INTO crucible_keys (place, name, id, key, version, value, wake)
-          SELECT $at, ${partition.name}, ${partition.id}, $key, ${change.put.size + change.append.size}, ${change.put},
+    val upsert  = sql"""INSERT INTO crucible_keys (place, name, id, version, value, wake)
+          SELECT $at, ${key.name}, ${key.id}, ${change.put.size + change.append.size}, ${change.put},
             $Now + ${wake.delay.map(_.toMillis)}
           WHERE (${change.expect.forall(_ == 0)} OR EXISTS (SELECT FROM crucible_keys WHERE place = $at))$follows
           ON CONFLICT (place) DO UPDATE SET
@@ -112,20 +113,20 @@ final class PostgresStore private (transactor: Transactor) extends Store {
     sql"${upsertOf(i)} AS ($upsert)$insert$delete"
   }
 
-  // It looks for the keys in another order each time and stops at the first one that it can take, so that each is found in the
-  // end. The index finds what one key has to give without reading what the others have, even if nothing takes those.
-  def take(keys: Set[Key], lease: FiniteDuration): Option[Claim] = attempt {
+  // It looks for the names in another order each time and stops at the first one of which it can take a key, so that each is found in the
+  // end. The index finds what one name has to give without reading what the others have, even if nothing takes those.
+  def take(names: Set[String], lease: FiniteDuration): Option[Claim] = attempt {
     single.connect {
       sql"""UPDATE crucible_keys SET wake = $Now + ${lease.toMillis}, version = version + 1
             WHERE place = (
-              SELECT place FROM json_array_elements_text(${Texts.encode(Random.shuffle(keys.toList))}::json) AS keys (candidate)
+              SELECT place FROM json_array_elements_text(${Texts.encode(Random.shuffle(names.toList))}::json) AS names (candidate)
               CROSS JOIN LATERAL (
                 SELECT place FROM crucible_keys
-                WHERE key = candidate AND wake <= $Now ORDER BY wake LIMIT 1 FOR UPDATE SKIP LOCKED
+                WHERE name = candidate AND wake <= $Now ORDER BY wake LIMIT 1 FOR UPDATE SKIP LOCKED
               ) AS first
               LIMIT 1
             )
-            RETURNING name, id, key, version, value""".query[(Partition, Key, Long, Option[String])].run().headOption.map(Claim(_, _, _, _))
+            RETURNING name, id, version, value""".query[(Key, Value)].run().headOption.map(Claim(_, _))
     }
   }
 }
@@ -149,26 +150,27 @@ object PostgresStore {
   // Postgres can look up in an index, unlike `clock_timestamp()`.
   private val Now = sql"(extract(epoch FROM statement_timestamp()) * 1000)::bigint"
 
+  // How many keys a statement changes, since the time that Postgres takes grows faster than their number.
+  private val MostParts = 50
+
   private def upsertOf(i: Int): SqlLiteral = SqlLiteral(s"upsert$i")
 
   // Several texts as one, a JSON array, as Postgres takes them in a query.
   private val Texts: Json[List[String]] = Json.derived
 
-  private given DbCodec[Key] = DbCodec[String].biMap(Key(_), identity)
+  private given DbCodec[Key] = DbCodec[(String, String)].biMap(Key(_, _), key => (key.name, key.id))
 
-  private given DbCodec[Value] = DbCodec[(Long, String)].biMap(Value(_, _), value => (value.version, value.text))
-
-  private given DbCodec[Partition] = DbCodec[(String, String)].biMap(Partition(_, _), partition => (partition.name, partition.id))
+  private given DbCodec[Value] = DbCodec[(Long, Option[String])].biMap(Value(_, _), value => (value.version, value.text))
 
   private given DbCodec[Entry] = DbCodec[(Long, String)].biMap(Entry(_, _), entry => (entry.position, entry.text))
 
-  // Where `key` of `partition` is in the tables: the hash of its names, since Postgres refuses to index a text as long as an id or a
-  // key can be.
-  private def place(partition: Partition, key: Key): String =
+  // Where `key` is in the tables: its hash, since Postgres refuses to index a text as long as an id can be. The names that
+  // `take` looks for are indexed, and those of the runtime's tasks are short.
+  private def place(key: Key): String =
     HexFormat
       .of()
       .formatHex(
-        MessageDigest.getInstance("SHA-256").digest(Texts.encode(List(partition.name, partition.id, key)).getBytes(UTF_8))
+        MessageDigest.getInstance("SHA-256").digest(Texts.encode(List(key.name, key.id)).getBytes(UTF_8))
       )
 
   // Errors that Postgres stops a transaction with because of another one at the same time, which leaves nothing written. The order

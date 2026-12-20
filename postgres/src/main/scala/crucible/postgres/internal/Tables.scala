@@ -3,8 +3,8 @@ package crucible.postgres.internal
 import com.augustnagro.magnum.{sql, DbTx}
 
 /**
-  * The tables of the store. A key has a row in `crucible_keys` from its first write, with the `name` and the `id` of its partition and
-  * its wake time in milliseconds, and the entries of its stream are in `crucible_stream_entries`. Both find it by its `place`.
+  * The tables of the store. A key has a row in `crucible_keys` from its first write, with its wake time in
+  * milliseconds, and the entries of its stream are in `crucible_stream_entries`. Both find it by its `place`.
   */
 private[postgres] object Tables {
 
@@ -25,12 +25,11 @@ private[postgres] object Tables {
             place   text   PRIMARY KEY,
             name    text   NOT NULL,
             id      text   NOT NULL,
-            key     text   NOT NULL,
             version bigint NOT NULL,
             value   text,
             wake    bigint
           )""".update.run(): Unit
-    sql"CREATE INDEX IF NOT EXISTS crucible_keys_wake ON crucible_keys (key, wake) WHERE wake IS NOT NULL".update.run(): Unit
+    sql"CREATE INDEX IF NOT EXISTS crucible_keys_wake ON crucible_keys (name, wake) WHERE wake IS NOT NULL".update.run(): Unit
     sql"""CREATE TABLE IF NOT EXISTS crucible_stream_entries (
             place    text   NOT NULL,
             position bigint NOT NULL,

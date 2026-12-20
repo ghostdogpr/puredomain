@@ -137,11 +137,11 @@ object BankApp {
 }
 ```
 
-`crucible-core`, `crucible-testkit` and `crucible-runtime` are also built for Scala.js and Scala Native. `crucible-sqlite` runs on the JVM and Scala Native, and `crucible-postgres` only on the JVM.
+Everything runs on the JVM. `crucible-core` is also built for Scala.js and Scala Native, so your domain can be shared with them, such as with the page of your application.
 
 ## Concepts
 
-The examples below come from the shop in [`examples`](examples/src/main/scala/shop), where customers order items, pay for them and receive them.
+The examples below come from the shop in [`examples/domain`](examples/domain/src/main/scala/shop), where customers order items, pay for them and receive them.
 
 ### Model
 
@@ -401,16 +401,6 @@ Several runtimes, on one node or on many, can share a store. Each does a part of
 
 A store is where runtimes keep their data. `Store.inMemory()` is for tests and for trying a model. `PostgresStore(dataSource)` keeps it in Postgres, and creates its own tables. The application opens the pool of connections, and closes it after the runtime.
 
-`SQLiteStore(path)` keeps it in a SQLite file, which it creates. It comes with `crucible-sqlite`, which brings its driver. The application closes the store after its runtimes:
-
-```scala
-Using.resource(SQLiteStore("bank.db")) { store =>
-  Using.resource(Runtime(Bank, store))(serve)
-}
-```
-
-Several processes can share the file, as long as they are on the same machine. It can't be on a network drive. While it is open, two other files are beside it, `bank.db-wal` and `bank.db-shm`, which belong to it. They stay after a crash, and `bank.db-wal` can hold the last writes, so never delete it or copy `bank.db` without it.
-
 The values are kept as JSON. Their codecs are derived where the runtime is created, so your domain has no code for it.
 
 ### Test runtime
@@ -428,7 +418,7 @@ shop.advance(30.minutes)
 assertEquals(shop.query(Order.status(order), ann), Right(Order.Status.Cancelled("unpaid")))
 ```
 
-The [stories of the shop](examples/src/test/scala/shop/ShopStories.scala) are all written this way.
+The [stories of the shop](examples/domain/src/test/scala/shop/ShopStories.scala) are all written this way.
 
 ## The three outcomes of a state machine
 
@@ -559,7 +549,7 @@ A test checks that this diagram is the one of the code.
 
 ## Run the shop
 
-[`examples-app`](examples-app/src/main/scala/shop/app) is a small HTTP server that runs the shop on Postgres, with [Tapir](https://tapir.softwaremill.com). You need a JDK, sbt, Docker and curl.
+[`examples/app`](examples/app/src/main/scala/shop/app) is a small HTTP server that runs the shop on Postgres, with [Tapir](https://tapir.softwaremill.com). You need a JDK, sbt, Docker and curl.
 
 Start Postgres, then the server, from the root of this repository:
 
