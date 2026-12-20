@@ -1,6 +1,6 @@
 package crucible.runtime.internal
 
-import scala.concurrent.duration.{Duration, FiniteDuration}
+import scala.concurrent.duration.*
 
 import crucible.runtime.Store
 import crucible.runtime.Store.*
@@ -12,20 +12,33 @@ import crucible.runtime.internal.Records.{Deadline, Progress}
   * `describe` says what it does for an id. `runsApart` is true for a task that calls what the application gives, such as a policy's
   * capabilities, which mustn't hold back the background's steps. It does one entry at once.
   */
-final private[runtime] class Task(val name: String, val runsApart: Boolean)(val describe: String => String)(body: Task.Turn => Unit) {
-  val key: Key = Task.key(name)
+final private[runtime] class Task(name: List[String], val runsApart: Boolean)(val describe: String -> String)(body: Task.Turn -> Unit) {
+  val key: Key            = Records.key("task", name*)
+  // It comes after the state or the history of the instance in the order of the keys, so that a store that writes them in this order
+  // finds first that the instance has changed.
+  private val stream: Key = Records.key("stream", name*)
 
   private val limit = if (runsApart) 1 else Task.Most
 
   /**
+    * The changes that give `entries` to this task, which goes on at once unless it waits or runs already. A turn that runs sees them when
+    * it ends.
+    */
+  def delivery(entries: Vector[String], wake: Wake = Wake.Start): Map[Key, Change] =
+    Map(stream -> Change(append = entries), key -> Change(wake = Some(wake)))
+
+  /**
     * Does what there is to do for `claim`, which took this task in one partition.
     */
-  def run(store: Store, claim: Claim): Unit = {
-    val stream   = Task.stream(name)
+  def run(store: Store, claim: Claim, background: Background): Unit = {
     val progress = claim.value.fold(Progress(0L, 0, Vector.empty))(Records.progress.decode)
     // One more, to know whether these are the last ones.
     val entries  = store.read(claim.partition, stream, progress.position, limit + 1)
-    body(new Task.Turn(store, claim, stream, progress, entries.take(limit), isLast = entries.size <= limit))
+    // The store may have swallowed the interruption of `close`.
+    background.proceed()
+    // Without the next entry, another runtime has completed it since, so it has the task.
+    if (entries.headOption.forall(_.position == progress.position + 1))
+      body(new Task.Turn(this, store, claim, background, progress, entries))
   }
 }
 
@@ -33,76 +46,65 @@ private[runtime] object Task {
   // How many entries a view or the deadlines do at once, within the time of a lease.
   private val Most = 100
 
-  private def key(name: String): Key    = Records.key("task", name)
-  private def stream(name: String): Key = Records.key("entries", name)
-
   /**
-    * A batch that gives `entries` to the task `name`, which goes on at once unless it waits or runs already. A turn that runs sees
-    * them when it ends.
-    */
-  def delivery(name: String, entries: Vector[String], wake: Wake = Wake.Start): Batch =
-    Batch(append = Map(stream(name) -> entries), wake = Map(key(name) -> wake))
-
-  /**
-    * A batch that moves the end of the lease of `claim` to `lease` from now. Every write that ends a turn changes the version of its
+    * The change that moves the end of the lease of `claim` to `lease` from now. Every write that ends a turn changes the version of its
     * key, so this one conflicts after it.
     */
-  def renewal(claim: Claim, lease: FiniteDuration): Batch =
-    Batch(expect = Map(claim.key -> claim.version), wake = Map(claim.key -> Wake.Set(Some(lease))))
+  def renewal(claim: Claim, lease: FiniteDuration): Map[Key, Change] =
+    Map(claim.key -> Change(expect = Some(claim.version), wake = Some(Wake.Set(Some(lease)))))
 
   /**
-    * One batch for both, which have different keys.
+    * A delay of `millis`, or the longest one that a `FiniteDuration` can hold, about 292 years. A task that is taken too soon waits
+    * again.
     */
-  def merge(a: Batch, b: Batch): Batch =
-    Batch(a.expect ++ b.expect, a.put ++ b.put, a.append ++ b.append, a.trim ++ b.trim, a.wake ++ b.wake)
+  def delay(millis: Long): FiniteDuration = millis.max(0L).min(Long.MaxValue.nanos.toMillis).millis
 
   /**
-    * What a task does after `claim`, with the first `entries` that it hasn't completed, which are all of them if `isLast`. Each write
-    * conflicts once another runtime has taken the task, after the end of the lease.
+    * What `task` does after `claim`, with the first `entries` that it hasn't completed, which are all of them if `isLast`. Each write
+    * conflicts once another runtime has taken the task, after the end of the lease. `next` has one entry more than it does at once,
+    * if there is one.
     */
-  final class Turn(store: Store, claim: Claim, stream: Key, val progress: Progress, val entries: Vector[Entry], val isLast: Boolean) {
-    def partition: Partition = claim.partition
+  final class Turn(task: Task, store: Store, val claim: Claim, background: Background, val progress: Progress, next: Vector[Entry]) {
+    import task.stream
+    val entries: Vector[Entry] = next.take(task.limit)
+    val isLast: Boolean        = next.size <= task.limit
+    def partition: Partition   = claim.partition
 
     /**
-      * A batch that completes `entries`, and goes on after `delay` if there is one, or at once if there are more entries. It
-      * conflicts if entries were added to the last ones meanwhile.
+      * The changes that complete `entries`, and go on after `delay` if there is one, or at once if there are more entries. They
+      * conflict if entries were added to the last ones meanwhile.
       */
-    def completion(deadlines: Vector[Deadline] = Vector.empty, delay: Option[FiniteDuration] = None): Batch = {
+    def completion(deadlines: Vector[Deadline], delay: Option[FiniteDuration], isLast: Boolean = this.isLast): Map[Key, Change] = {
       val position = entries.lastOption.fold(progress.position)(_.position)
-      val batch    = save(Progress(position, 0, deadlines), if (isLast) delay else Some(Duration.Zero))
-      batch.copy(
-        expect = if (isLast) batch.expect.updated(stream, position) else batch.expect,
-        trim = if (entries.isEmpty) Map.empty else Map(stream -> position)
+      Map(
+        stream -> Change(expect = Option.when(isLast)(position), trim = Option.when(entries.nonEmpty)(position)),
+        save(Progress(position, 0, deadlines), if (isLast) delay else Some(Duration.Zero))
       )
     }
 
     /**
-      * Writes `batch`, which has a `completion` and expects nothing else. If entries were added meanwhile, it goes on at once with
-      * them.
+      * Writes the `completion` with `others`, which expect nothing. If entries were added meanwhile, it goes on at once with them.
       */
-    def finish(batch: Batch = completion()): Unit =
-      if (!store.write(partition, batch)) {
-        val next = batch.copy(expect = batch.expect - stream, wake = batch.wake.updated(claim.key, Wake.Set(Some(Duration.Zero))))
+    def finish(deadlines: Vector[Deadline] = Vector.empty, delay: Option[FiniteDuration] = None, others: Map[Key, Change] = Map.empty): Unit =
+      if (!store.write(partition, others ++ completion(deadlines, delay))) {
+        // The store may have swallowed the interruption of `close`.
+        background.proceed()
         // This one is only refused once another runtime has taken the task.
-        store.write(partition, next): Unit
+        store.write(partition, others ++ completion(deadlines, delay, isLast = false)): Unit
       }
 
     /**
       * Tries the first entry again after `delay`, before the others.
       */
     def retry(delay: FiniteDuration): Unit =
-      store.write(partition, save(progress.copy(failures = progress.failures + 1), Some(delay))): Unit
+      store.write(partition, Map(save(progress.copy(failures = progress.failures + 1), Some(delay)))): Unit
 
     /**
       * Completes nothing, so that the task can be taken again at once.
       */
-    def release(): Unit = store.write(partition, save(progress, Some(Duration.Zero))): Unit
+    def release(): Unit = store.write(partition, Map(save(progress, Some(Duration.Zero)))): Unit
 
-    private def save(progress: Progress, delay: Option[FiniteDuration]): Batch =
-      Batch(
-        expect = Map(claim.key -> claim.version),
-        put = Map(claim.key -> Records.progress.encode(progress)),
-        wake = Map(claim.key -> Wake.Set(delay))
-      )
+    private def save(progress: Progress, delay: Option[FiniteDuration]): (Key, Change) =
+      claim.key -> Change(expect = Some(claim.version), put = Some(Records.progress.encode(progress)), wake = Some(Wake.Set(delay)))
   }
 }

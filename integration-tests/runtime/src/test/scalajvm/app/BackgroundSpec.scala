@@ -35,25 +35,40 @@ abstract class BackgroundSpec extends RuntimeSuite {
     }
   }
 
-  // Closes the runtime that `open` opens on `store` during its first call `at`, which swallows the interruption, and returns
-  // how many reads and writes it made.
-  private def closeDuring(at: Call, store: WatchedStore)(open: => AutoCloseable): Int = {
+  // Closes the runtime that `open` opens on `store` during its first call `at`, after `meanwhile`. The call swallows the
+  // interruption. It returns how many reads and writes the runtime made.
+  private def closeDuring(at: Call, store: WatchedStore, meanwhile: => Unit = ())(open: => AutoCloseable): Int = {
     val gate = new Gate
     store.before = {
       case `at` if gate.reached.getCount > 0 =>
         try gate.pass()
         catch { case _: InterruptedException => () }
     }
-    useRuntimes(open)(gate.waitUntilReached())
+    useRuntimes(open) {
+      gate.waitUntilReached()
+      meanwhile
+    }
     store.calls { case Call.Get | Call.Write => }
   }
 
   test("closing a runtime stops its steps before the work that they take, even if the store swallowed the interruption") {
+    for (at <- List(Call.Take, Call.Read)) {
+      val store  = newStore()
+      val sender = Runtime(Alarms, store.node())
+      sender.close()
+      sender.send(Alarm("a", Alarm.Command.Set(early = false)), "ann")
+      assertEquals(closeDuring(at, store)(Runtime(Alarms, store)), 0)
+    }
+  }
+
+  test("closing a runtime stops it before it finishes again a task that was given more to do, even if the store swallowed the interruption") {
     val store  = newStore()
-    val sender = Runtime(Alarms, store.node())
+    val model  = crucible.Model[Unit](Points, Referral, Card)(Activity)
+    val sender = Runtime(model, store.node())
     sender.close()
-    sender.send(Alarm("a", Alarm.Command.Set(early = false)), "ann")
-    assertEquals(closeDuring(Call.Take, store)(Runtime(Alarms, store)), 0)
+    sender.send(Points("ann", Earn(1))): Unit
+    closeDuring(Call.Finish(1), store, meanwhile = sender.send(Points("ann", Earn(2))): Unit)(Runtime(model, store)): Unit
+    assertEquals(store.calls { case Call.Finish(_) => }, 1)
   }
 
   test("closing a runtime stops a fold between two of the keys that it changes, even if the store swallowed the interruption") {

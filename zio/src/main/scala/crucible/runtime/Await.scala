@@ -17,9 +17,11 @@ extension [A](task: Task[A]) {
     * thrown to the policy. It can only be called by a policy that a [[ZioRuntime]] runs.
     */
   def await: A = {
-    // It yields first, since what would run on this thread could swallow its interruption, and `close` would wait for the `Task`.
-    val exit = Unsafe.unsafe(unsafe ?=> Awaiting.runtime.get.unsafe.run(ZIO.yieldNow *> task))
-    exit.foldExit(cause => throw cause.squashTrace, identity)
+    // It yields first, since what would run on this thread could swallow its interruption, and `close` would wait for the `Task`. The
+    // fiber that built the layer may not have been interruptible.
+    val exit = Unsafe.unsafe(unsafe ?=> Awaiting.runtime.get.unsafe.run((ZIO.yieldNow *> task).interruptible))
+    // A defect interrupts what runs in parallel with it, which `squashTrace` would throw instead.
+    exit.foldExit(cause => throw cause.failureOption.fold(cause.keepDefects.getOrElse(cause))(_ => cause).squashTrace, identity)
   }
 }
 
@@ -28,8 +30,6 @@ extension [A](task: Task[A]) {
   * the runtimes of two layers stay apart.
   */
 private[runtime] object Awaiting {
-  val runtime: ThreadLocal[zio.Runtime[Any]] = new ThreadLocal[zio.Runtime[Any]] {
-    override def initialValue(): zio.Runtime[Any] =
-      throw new IllegalStateException("A Task can only be awaited by a policy that a ZioRuntime runs.")
-  }
+  val runtime: ThreadLocal[zio.Runtime[Any]] =
+    ThreadLocal.withInitial(() => throw new IllegalStateException("A Task can only be awaited by a policy that a ZioRuntime runs."))
 }

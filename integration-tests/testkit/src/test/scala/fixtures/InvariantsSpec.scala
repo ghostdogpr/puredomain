@@ -99,10 +99,42 @@ class InvariantsSpec extends munit.FunSuite {
     assertEquals(error.getCause.toString, "java.util.NoSuchElementException: None.get")
   }
 
+  test("a rule that throws an error that isn't an exception is named too") {
+    val error = intercept[AssertionError](TestRuntime(Model[Unit](Broken)).send(Broken("a", Broken.Command.Break)))
+    assertNoDiff(
+      error.getMessage,
+      """|Broken a broke "the sum is computed" (java.lang.StackOverflowError) with Break:
+         |  before: 0
+         |  after:  1
+         |""".stripMargin
+    )
+  }
+
   test("a command that follows the rules keeps its state, and a rejected one isn't checked") {
     val runtime = TestRuntime(Wallet)
     assertEquals(runtime.send(Stock("tea", Restock(2))), Right(2))
     assertEquals(runtime.send(Stock("tea", Reserve(3))), Left(Stock.OutOfStock(2)))
     assertEquals(runtime.state(Stock, "tea"), Stock.State(2))
   }
+}
+
+/**
+  * An aggregate with a bug in its rule.
+  */
+object Broken extends Aggregate[String, Unit] {
+  type State = Int
+
+  enum Command[+E, +A] {
+    case Break extends Command[Nothing, Unit]
+  }
+
+  def initial: State = 0
+
+  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
+    case Command.Break => update(_ + 1)
+  }
+
+  override val invariants = List(
+    onState("the sum is computed")(sum => if (sum == 0) true else throw new StackOverflowError())
+  )
 }

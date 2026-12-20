@@ -15,21 +15,6 @@ final case class Graph(initial: String, states: List[String], transitions: List[
   def finalStates: List[String] = states.filterNot(s => transitions.exists(_.from == s))
 
   /**
-    * The states that can't be reached from the initial state, and those from which no final state can be reached. A
-    * state machine with such a problem doesn't compile.
-    */
-  def problems: List[Graph.Problem] = {
-    val next      = transitions.groupMapReduce(_.from)(_.to.toSet)(_ ++ _)
-    val reachable = Graph.fixpoint(Set(initial))(seen => seen ++ seen.flatMap(next.getOrElse(_, Set.empty)))
-    val finishing = Graph.fixpoint(finalStates.toSet)(done => done ++ transitions.filter(_.to.exists(done)).map(_.from))
-    states.flatMap { state =>
-      if (!reachable(state)) List(Graph.Problem.Unreachable(state))
-      else if (!finishing(state)) List(Graph.Problem.NeverFinishes(state))
-      else Nil
-    }
-  }
-
-  /**
     * The state machine as a Mermaid state diagram. Each transition is labelled with its command, its conditions in
     * brackets, and its rejections after a cross. When a command has several transitions from a state, the one without
     * conditions is labelled `[otherwise]`. A transition that only rejects is a note on its state. A state whose name
@@ -66,36 +51,25 @@ object Graph {
     */
   final case class Transition(from: String, command: String, to: List[String], rejections: List[String], conditions: List[String])
 
-  /**
-    * A problem of a graph's shape, at one of its states.
-    */
-  enum Problem {
-    case Unreachable(state: String)
-    case NeverFinishes(state: String)
+  // The words that Mermaid reads as its own where a state's id goes, in any case, and the ids that it gives to its own nodes.
+  private val Keywords =
+    List("accDescr", "accTitle", "class", "classDef", "click", "default", "href", "note", "scale", "state", "stateDiagram", "style") ++
+      List("root", "root_start", "root_end")
 
-    def state: String
+  // Mermaid takes such a name as an id, unless it is one of its own words. It also reads the LR of `LRU`, or another direction, with
+  // a line before it that ends with `direction`.
+  private def isPlain(name: String): Boolean =
+    name.matches("[a-zA-Z][a-zA-Z0-9_]*") && !name.matches("(?i)(tb|bt|rl|lr).*") && !Keywords.exists(_.equalsIgnoreCase(name))
 
-    def message: String = this match {
-      case Unreachable(state)   => s"$state can't be reached from the initial state."
-      case NeverFinishes(state) => s"$state never finishes: no final state, one that accepts no command, can be reached from it."
-    }
-  }
-
-  // Mermaid takes a name of ASCII letters, digits and underscores, not starting with a digit, as an id.
-  private def isPlain(name: String): Boolean = {
-    def letter(c: Char) = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
-    name.headOption.exists(letter) && name.forall(c => letter(c) || (c >= '0' && c <= '9'))
-  }
-
-  // These characters would end a Mermaid label or start a comment, so they become entity codes.
+  // These characters would end a Mermaid label, start a comment or be read as Markdown or a formula, so they become entity codes, and
+  // so does the space after `direction`, since Mermaid reads a `direction LR` as nothing else.
   private def escape(label: String): String =
-    label.flatMap {
-      case c @ ('#' | ';' | ':' | '%' | '<' | '>' | '"' | '{' | '}') => s"#${c.toInt};"
-      case c                                                         => c.toString
-    }
-
-  private def fixpoint(start: Set[String])(grow: Set[String] -> Set[String]): Set[String] = {
-    val next = grow(start)
-    if (next == start) start else fixpoint(next)(grow)
-  }
+    label
+      .flatMap {
+        case c @ ('#' | ';' | ':' | '%' | '<' | '>' | '"' | '{' | '}' | '_' | '*' | '`' | '@' | '$' | '~' | '\\') => s"#${c.toInt};"
+        case c                                                                                                    => c.toString
+      }
+      // As in `Set[Int](1)`, which has the form of a link.
+      .replace("](", "#93;(")
+      .replaceAll("(?i)(direction)\\s+", "$1#32;")
 }

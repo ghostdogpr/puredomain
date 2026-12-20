@@ -98,10 +98,7 @@ private[crucible] trait Commands[I, C] extends Decider {
     */
   final def apply[E, A](id: Id, command: Command[E, A]): Request[this.type, E, A] = {
     val sent = command
-    new Request[this.type, E, A](this)(id) {
-      def command: aggregate.AnyCommand  = sent
-      def decide: aggregate.Decide[E, A] = handle(sent)
-    }
+    new Request[this.type, E, A](this)(id, sent) { def decide: aggregate.Decide[E, A] = handle(sent) }
   }
 
   final private[crucible] def request(id: Id, command: AnyCommand): Request[this.type, Any, Any] = apply(id, command)

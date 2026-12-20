@@ -22,18 +22,13 @@ object Macros {
     */
   def modelOf[C: Type, G <: Decider: Type](aggregates: Expr[Seq[G]])(using Quotes): Expr[Model[C, G & Model.Member[C], Nothing]] = {
     import quotes.reflect.*
-    def show(t: TypeRepr): String            = t.show(using Printer.TypeReprShortCode)
+    def show(t: TypeRepr): String    = t.show(using Printer.TypeReprShortCode)
     // The context of an abstract type is shown by its upper bound.
-    def context(t: TypeRepr): String         = t.memberType(t.typeSymbol.typeMember("Context")) match {
+    def context(t: TypeRepr): String = t.memberType(t.typeSymbol.typeMember("Context")) match {
       case TypeBounds(_, upper) => show(upper.dealias)
       case alias                => show(alias.dealias)
     }
-    def members(t: TypeRepr): List[TypeRepr] = t.dealias match {
-      case OrType(left, right) => members(left) ++ members(right)
-      case AnnotatedType(t, _) => members(t)
-      case t                   => List(t)
-    }
-    val wrongs                               = members(TypeRepr.of[G]).filterNot(_ <:< TypeRepr.of[Model.Member[C]]).map { t =>
+    val wrongs                       = Members.union(TypeRepr.of[G]).filterNot(_ <:< TypeRepr.of[Model.Member[C]]).map { t =>
       val name = if (t.termSymbol.exists) t.termSymbol.name else show(t)
       s"$name reads ${Members.article(context(t))}. An aggregate reads the model's context, ${show(TypeRepr.of[C])}, or none, with Unit."
     }
@@ -67,7 +62,17 @@ object Macros {
         )
       case _                    => ()
     }
-    Expr.summon[T].getOrElse {
+    // The cases are given each capability of the header, and one can extend another, so the one of this type comes first.
+    // A runtime finds an implementation of one side only of a header such as Policy[Payments & Mail], so that one gives none.
+    def find(ignored: List[Symbol]): Option[Expr[T]] =
+      Expr.summonIgnoring[T](ignored*).filterNot(one => ignored.contains(one.asTerm.symbol)).flatMap { one =>
+        one.asTerm.tpe.widen.dealias match {
+          case t if t =:= TypeRepr.of[T] => Some(one)
+          case AndType(_, _)             => find(one.asTerm.symbol :: ignored)
+          case _                         => find(one.asTerm.symbol :: ignored).orElse(Some(one))
+        }
+      }
+    find(Nil).getOrElse {
       val name = TypeRepr.of[T].typeSymbol.name
       report.errorAndAbort(s"$name can only be used in the cases of a policy that names it in its header, as in Policy[$name].")
     }

@@ -1,6 +1,6 @@
 package crucible
 
-import scala.annotation.{implicitNotFound, unused}
+import scala.annotation.implicitNotFound
 import scala.language.experimental.safe
 import scala.util.{Failure, Success, Try}
 
@@ -112,12 +112,14 @@ trait Decider extends caps.Pure {
     * exception as the cause, if there are any.
     */
   final private[crucible] def brokenInvariants(reached: Either[State, AnyStep]): Option[(rules: String, cause: Option[Throwable])] = {
-    val results = invariants.map(invariant => (s"\"${invariant.name}\"", Try(invariant.holds(reached))))
-    val broken  = results.collect {
-      case (name, Success(false)) => name
-      case (name, Failure(error)) => s"$name ($error)"
+    val broken = invariants.flatMap { invariant =>
+      Decider.attempt(invariant.holds(reached)) match {
+        case Success(true)  => None
+        case Success(false) => Some((s"\"${invariant.name}\"", None))
+        case Failure(error) => Some((s"\"${invariant.name}\" ($error)", Some(error)))
+      }
     }
-    Option.when(broken.nonEmpty)((broken.mkString(" and "), results.collectFirst { case (_, Failure(error)) => error }))
+    Option.when(broken.nonEmpty)((broken.map(_._1).mkString(" and "), broken.flatMap(_._2).headOption))
   }
 
   /**
@@ -126,24 +128,13 @@ trait Decider extends caps.Pure {
   private[crucible] def request(id: Id, command: AnyCommand): Request[this.type, Any, Any]
 
   /**
-    * Decides `body` on the instance whose id is `id` and whose state is `state`, with `context`: its rejection, or the
-    * state it leaves, the events it emits, the deadlines it schedules and its reply. Runtimes, inspections and explorations
-    * all decide commands with it, and only a runtime keeps the state.
+    * Decides `body` on the instance whose id is `id` and whose state is `state`, with `context`: its outcome, the
+    * state it leaves, the events it emits and the deadlines it schedules. One that is rejected leaves the same state and nothing
+    * else. Runtimes, inspections and explorations all decide commands with it, and only a runtime keeps the state.
     */
   private[crucible] def run[E, A](state: State, context: Context, id: Id)(
     body: Decide[E, A]
-  ): Either[E, (after: State, events: Vector[Event], deadlines: Vector[Deadline[AnyCommand]], reply: A)]
-
-  /**
-    * Whether a runtime keeps the events of each instance, from which it finds the instance's state.
-    */
-  private[crucible] def keepsHistory: Boolean = false
-
-  /**
-    * The state that `events` leave, from the state before them. Only a kept history is replayed, so an aggregate that keeps
-    * none has no events to replay.
-    */
-  private[crucible] def replay(state: State, @unused events: Vector[Event]): State = state
+  ): (outcome: Either[E, A], after: State, events: Vector[Event], deadlines: Vector[Deadline[AnyCommand]])
 
   /**
     * The machine of a state machine, which an aggregate doesn't have.
@@ -154,7 +145,7 @@ trait Decider extends caps.Pure {
     * The query that `body` answers on the instance whose id is `id`. Each query is a method that calls `query`, so
     * callers can only ask the queries that the aggregate declares:
     * {{{
-    * def canWithdraw(account: Id, amount: Int): Query[Closed, Boolean] = query(account) {
+    * def canWithdraw(account: Id, amount: Int): Query[Closed.type, Boolean] = query(account) {
     *   ensure(state.open, Closed)
     *   state.balance >= amount
     * }
@@ -209,17 +200,22 @@ trait Decider extends caps.Pure {
 
 object Decider {
 
+  // Not a Try, which lets some errors through, such as a stack that overflows.
+  private[crucible] inline def attempt[A](inline work: A): Try[A] =
+    try Success(work)
+    catch { case error: Throwable => Failure(error) }
+
   /**
     * Decides `body` on a state that a runtime keeps, as `run` does for an aggregate or a state machine.
     */
   private[crucible] def runStored[S, Ev, C, Ctx, Id, E, A](state: S, call: Call[Ctx, Id])(
     body: (purelogic.State[S], Abort[E], Reader[Call[Ctx, Id]], Writer[Ev], Writer[Deadline[C]]) ?=> A
-  ): Either[E, (after: S, events: Vector[Ev], deadlines: Vector[Deadline[C]], reply: A)] =
+  ): (outcome: Either[E, A], after: S, events: Vector[Ev], deadlines: Vector[Deadline[C]]) =
     Abort[E, (Vector[Deadline[C]], (Vector[Ev], (S, A)))](
       Writer[Deadline[C], (Vector[Ev], (S, A))](Writer[Ev, (S, A)](purelogic.State[S, A](state)(Reader[Call[Ctx, Id], A](call)(body))))
     ) match {
-      case Right((deadlines, (events, (after, reply)))) => Right((after, events, deadlines, reply))
-      case Left(rejection)                              => Left(rejection)
+      case Right((deadlines, (events, (after, reply)))) => (Right(reply), after, events, deadlines)
+      case Left(rejection)                              => (Left(rejection), state, Vector.empty, Vector.empty)
     }
 
   // The message when `state` is read outside a call, which annotations can only take as a constant.

@@ -1,11 +1,9 @@
 package crucible.testkit
 
-import java.util.concurrent.atomic.AtomicLong
-
 import scala.annotation.{tailrec, unused}
 
 import crucible.{Decider, Duration, Model, Query, Request, Subscriber, View}
-import crucible.runtime.{DeadLetter, Formats, InMemoryStore}
+import crucible.runtime.{DeadLetter, Formats, InMemoryStore, Store}
 import crucible.runtime.internal.Engine
 
 /**
@@ -14,25 +12,24 @@ import crucible.runtime.internal.Engine
   * val runtime = TestRuntime(Bank)
   * runtime.send(Account(alice, Deposit(10)))  // Right(10)
   * runtime.query(Account.balance(alice))      // Right(10)
-  * runtime.state(Account, alice)              // Account.State(10)
+  * runtime.state(Account, alice)              // Account.State(10, open = true)
   * }}}
-  * Its policies call the capabilities it is given, usually fakes. When a policy fails, the failure is logged, and the policy is
-  * tried again as its `retries` say, then its event becomes a dead letter. Only `advance` moves the time, so the retries and
-  * the scheduled commands wait for it.
+  * Its policies call the capabilities it is given, usually fakes. The events of a command that a fake sends are handled once the
+  * fake has returned. When a policy fails, the failure is logged, and the policy is tried again as its `retries` say, then its
+  * event becomes a dead letter. Only `advance` moves the time, so the retries and the scheduled commands wait for it.
   *
   * A command that breaks an invariant isn't saved, and fails the call that runs it with an `AssertionError` that names the
   * rule, whether a test, a policy or a schedule sent it. An assertion that fails in a fake, unless the policy catches it, and
   * what a view or a scheduled command throws, fail the call too, and are tried again once `advance` has moved the time by 30
   * seconds.
   */
-final class TestRuntime[M <: Model[?, ?, ?]] private (
-  private val engine: Engine.ForModel[M],
-  store: InMemoryStore,
-  clock: AtomicLong
-) {
-  // The time that the runtime goes to, in milliseconds since it was created.
+final class TestRuntime[M <: Model[?, ?, ?]] private (open: (Store, () -> Long) -> Engine.ForModel[M]) {
+  // The time, and the one that the runtime goes to, in milliseconds since it was created.
+  private var time      = 0L
   private var end       = 0L
   private var isRunning = false
+  private val store     = new InMemoryStore(() => time)
+  private val engine    = open(store, () => time)
 
   /**
     * Moves the time by `duration`, from one scheduled command or retry to the next, so that each runs at its own time, and
@@ -68,7 +65,7 @@ final class TestRuntime[M <: Model[?, ?, ?]] private (
       finally {
         isRunning = false
         // The time stays where a failure stopped it.
-        end = clock.get
+        end = time
       }
     }
     outcome
@@ -78,7 +75,7 @@ final class TestRuntime[M <: Model[?, ?, ?]] private (
     engine.runNext()
     val next = store.nextWake.filter(_ <= end)
     // What is ready now may be due since earlier, and the time doesn't go back.
-    clock.set(next.fold(end)(_.max(clock.get)))
+    time = next.fold(end)(_.max(time))
     if (next.nonEmpty) runToEnd()
   }
 }
@@ -87,16 +84,14 @@ object TestRuntime extends SendOnce {
 
   /**
     * A runtime for `model`, in which no instance has accepted a command yet, and whose policies call `capabilities`, each
-    * found by the trait it extends. As for a runtime, the [[crucible.runtime.Json]] codec of each type of the model is derived,
-    * unless a `JsonValueCodec` is given here. It fails, naming each problem, when the model can't run with them.
+    * found by the trait it extends, the first one if several do. As for a runtime, the [[crucible.runtime.Json]] codec of
+    * each type of the model is derived, unless a `JsonValueCodec` is given here. It fails, naming each problem, when the
+    * model can't run with them.
     */
   def apply[C, G <: Model.Member[C], W <: Subscriber](model: Model[C, G, W], capabilities: Any*)(
     using formats: Formats[C, G, W]
-  ): TestRuntime[model.type] = {
-    val clock = new AtomicLong
-    val store = new InMemoryStore(() => clock.get)
-    new TestRuntime[model.type](Engine.open(model, store, formats, capabilities, clock = () => clock.get, isTest = true), store, clock)
-  }
+  ): TestRuntime[model.type] =
+    new TestRuntime[model.type]((store, clock) => new Engine(model, store, formats, capabilities, clock, isTest = true))
 
   extension [C, G <: Model.Member[C], W <: Subscriber](runtime: TestRuntime[? <: Model[C, G, W]]) {
 
@@ -145,14 +140,10 @@ object TestRuntime extends SendOnce {
     def inspect[D <: Decider, E, A](request: Request[D, E, A], context: C)(
       using @unused listed: Model.Lists[G, D]
     ): Inspection[request.aggregate.State, E, A, request.aggregate.Event] = {
-      val target = runtime.engine.instancesOf(request.aggregate)
-      val before = target.state(request.id)
-      request.aggregate
-        .run(before, target.contextOf(context), request.id)(request.decide)
-        .fold(
-          rejection => Inspection(before, Left(rejection), before, Vector.empty),
-          d => Inspection(before, Right(d.reply), d.after, d.events)
-        )
+      val target   = runtime.engine.instancesOf(request.aggregate)
+      val before   = target.state(request.id)
+      val decision = request.aggregate.run(before, target.contextOf(context), request.id)(request.decide)
+      Inspection(before, decision.outcome, decision.after, decision.events)
     }
 
     /**

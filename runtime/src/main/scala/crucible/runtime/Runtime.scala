@@ -37,7 +37,8 @@ final class Runtime[M <: Model[?, ?, ?]] private[crucible] (private val engine: 
 
   /**
     * Queues the event of `letter` again for its policy, with a new budget of retries and the same keys. It returns `false`
-    * if the letter was replayed or dropped already, and doesn't wait for the policy.
+    * if the letter was replayed or dropped already, or if the policy doesn't read the events of its aggregate any more, and doesn't
+    * wait for the policy.
     */
   def replay(letter: DeadLetter): Boolean = engine.replay(letter)
 
@@ -50,7 +51,8 @@ final class Runtime[M <: Model[?, ?, ?]] private[crucible] (private val engine: 
 object Runtime extends SendOnce {
 
   /**
-    * Runs `model` on `store`, until it is closed. Its policies call `capabilities`, each found by the trait it extends:
+    * Runs `model` on `store`, until it is closed. Its policies call `capabilities`, each found by the trait it extends, the first one if
+    * several do:
     * {{{
     * Using.resource(Runtime(Shop, store, BankPayments(bank)))(shop => serve(shop))
     * }}}
@@ -62,7 +64,7 @@ object Runtime extends SendOnce {
     */
   def apply[C, G <: Model.Member[C], W <: Subscriber](model: Model[C, G, W], store: Store, capabilities: Any*)(
     using formats: Formats[C, G, W]
-  ): Runtime[model.type] = new Runtime[model.type](Engine.open(model, store, formats, capabilities).start())
+  ): Runtime[model.type] = new Runtime[model.type](new Engine(model, store, formats, capabilities).start())
 
   extension [C, G <: Model.Member[C], W <: Subscriber](runtime: Runtime[? <: Model[C, G, W]]) {
 

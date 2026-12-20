@@ -106,14 +106,11 @@ trait StateMachine[I, C] extends StateKeeper {
     * The request that sends `command` to the instance whose id is `id`, as in `Delivery(order, Pack(2))`. It is rejected
     * with `NotAllowed` or an `Error`, and replies nothing.
     */
-  final def apply(id: Id, command: Command): Request[this.type, NotAllowed | Error, Unit] = {
-    val sent = command
-    new Request[this.type, NotAllowed | Error, Unit](this)(id) {
-      def command: aggregate.AnyCommand                      = sent
+  final def apply(id: Id, command: Command): Request[this.type, NotAllowed | Error, Unit] =
+    new Request[this.type, NotAllowed | Error, Unit](this)(id, command) {
       def decide: aggregate.Decide[NotAllowed | Error, Unit] =
-        purelogic.State.set(machine.decide(summon, sent, summon, summon, summon, summon).getOrElse(fail(NotAllowed(state, sent))))
+        purelogic.State.set(machine.decide(summon, this.command, summon, summon, summon, summon).getOrElse(fail(NotAllowed(state, this.command))))
     }
-  }
 
   final override private[crucible] def machineOf: Option[Machine[State, Command, ?, ?, ?, ?]] = Some(machine)
 

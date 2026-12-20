@@ -57,18 +57,20 @@ class WatchedStore(open: () => Store) extends Store {
 
   def get(partition: Partition, keys: Set[Key]): Map[Key, Value]                      = reach(Call.Get)(shared.get(partition, keys))
   def read(partition: Partition, stream: Key, after: Long, limit: Int): Vector[Entry] = reach(Call.Read)(shared.read(partition, stream, after, limit))
-  def write(partition: Partition, batch: Batch): Boolean                              = reach(callOf(partition, batch))(shared.write(partition, batch))
+  def write(partition: Partition, changes: Map[Key, Change]): Boolean                 = reach(callOf(partition, changes))(shared.write(partition, changes))
   def take(keys: Set[Key], lease: FiniteDuration): Option[Claim]                      = reach(Call.Take)(shared.take(keys, lease))
 
   // What a runtime did sets the wake time of a key with its progress, and only what releases it does so at once without an entry less.
-  private def callOf(partition: Partition, batch: Batch): Call = {
-    val isFinish = batch.wake.exists {
-      case (key, Wake.Set(delay)) => batch.put.contains(key) && (batch.trim.nonEmpty || !delay.contains(Duration.Zero))
-      case _                      => false
+  private def callOf(partition: Partition, changes: Map[Key, Change]): Call = {
+    val all      = changes.values
+    val trims    = changes.collect { case (stream, Change(trim = Some(position))) => stream -> position }
+    val isFinish = all.exists {
+      case Change(put = Some(_), wake = Some(Wake.Set(delay))) => trims.nonEmpty || !delay.contains(Duration.Zero)
+      case _                                                   => false
     }
-    if (batch.wake.nonEmpty && batch.put.isEmpty && batch.append.isEmpty) Call.Renew
+    if (all.exists(_.wake.nonEmpty) && all.forall(c => c.put.isEmpty && c.append.isEmpty)) Call.Renew
     else if (!isFinish) Call.Write
-    else Call.Finish(batch.trim.map((stream, position) => shared.read(partition, stream, 0, Int.MaxValue).count(_.position <= position)).sum)
+    else Call.Finish(trims.map((stream, position) => shared.read(partition, stream, 0, Int.MaxValue).count(_.position <= position)).sum)
   }
 }
 

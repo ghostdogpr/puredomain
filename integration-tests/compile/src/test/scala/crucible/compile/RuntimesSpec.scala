@@ -21,6 +21,12 @@ class RuntimesSpec extends CompileSuite {
                                                    |  def texts(store: Store): Runtime[Counters.type] = Runtime(Counters, store)""".stripMargin))
   }
 
+  test("a runtime runs an aggregate that says that it emits no event") {
+    assertApplicationErrors(
+      aggregate(members = "type Event = Nothing") + application("def memory = Runtime(Counters, Store.inMemory())")
+    )
+  }
+
   test("a command whose rejections no Abort covers fails where it is sent, whether there is none or one for others") {
     val closed  = "This can be rejected with Closed. Call it in an Abort that covers them, as in Abort { ... }."
     val none    = domain + application("def serve(counters: Runtime[Counters.type]) = counters.send(Counter(\"a\", Counter.Command.Add(1)))")
@@ -150,7 +156,7 @@ class RuntimesSpec extends CompileSuite {
   }
 
   test("two rejections of a command with the same name can't be stored") {
-    val code = aggregate(members = "object Other { case class Closed() }").replace("Command[Closed, Int]", "Command[Closed | Other.Closed, Int]") +
+    val code   = aggregate(members = "object Other { case class Closed() }").replace("Command[Closed, Int]", "Command[Closed | Other.Closed, Int]") +
       application("def memory = Runtime(Counters, Store.inMemory())")
     assertApplicationErrors(
       code,
@@ -159,6 +165,28 @@ class RuntimesSpec extends CompileSuite {
         storageErrors("a rejection of Counter.Add, Closed: it is the name of 2 of its rejections, which are stored by name. Rename one.")
       )
     )
+    // The same one in two groups has one name.
+    val groups = aggregate(members = "case class Late()\n  type Access = Closed | Late\n  type Change = Late | Closed")
+      .replace("Command[Closed, Int]", "Command[Access | Change, Int]")
+    assertApplicationErrors(groups + application("def memory = Runtime(Counters, Store.inMemory())"))
+  }
+
+  test("two rejections of a command that only differ by type arguments can't be stored") {
+    val code = aggregate().replace("Command[Closed, Int]", "Command[Seq[Int] | List[String], Int]") +
+      application("def memory = Runtime(Counters, Store.inMemory())")
+    assertApplicationErrors(
+      code,
+      Error(
+        lineOf(code, "def memory"),
+        storageErrors("a rejection of Counter.Add, Seq[Int]: it can't be told apart from List[String] when it is stored.")
+      )
+    )
+    // A type without arguments can be told apart from another type of its family.
+    for (rejection <- List("BitSet | Set[String]", "Set[String] | BitSet"))
+      assertApplicationErrors(
+        aggregate().replace("Command[Closed, Int]", s"Command[${rejection.replace("BitSet", "scala.collection.immutable.BitSet")}, Int]") +
+          application("def memory = Runtime(Counters, Store.inMemory())")
+      )
   }
 
   test("a model with two members of the same name, a view or a policy too, is refused where the runtime is created") {

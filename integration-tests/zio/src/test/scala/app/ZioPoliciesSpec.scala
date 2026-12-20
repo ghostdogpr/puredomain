@@ -30,7 +30,9 @@ abstract class ZioPoliciesSpec extends munit.ZSuite with Stores {
 
   private def refunds = ZIO.service[ZioRuntime[Refunding.type]]
 
-  testZ("closing the layer interrupts a capability's Task, even after a blocking call in it, and stops the policy") {
+  testZ(
+    "closing the layer interrupts a capability's Task, even after a blocking call in it or when the layer isn't interruptible, and stops the policy"
+  ) {
     for {
       started     <- Promise.make[Nothing, Unit]
       interrupted <- Promise.make[Nothing, Unit]
@@ -41,6 +43,7 @@ abstract class ZioPoliciesSpec extends munit.ZSuite with Stores {
       hanging      = (started.succeed(()) *> ZIO.attempt(Thread.sleep(300)).ignore *> ZIO.never).onInterrupt(interrupted.succeed(()))
       _           <- (refunds.flatMap(_.send(Refund("ann", Ask(10)))) *> started.await)
                        .provide(refundingLayer(store, ZioTransfers(keys, hanging), ZioNotices(told.set(true))))
+                       .uninterruptible
       _           <- interrupted.await
       made        <- keys.get
       notified    <- told.get
@@ -77,6 +80,7 @@ abstract class ZioPoliciesSpec extends munit.ZSuite with Stores {
   List(
     ("fails", new IOException("the bank is down"), ZIO.fail(_: Throwable)),
     ("dies", new IOException("the bank is down"), ZIO.die(_: Throwable)),
+    ("dies while another runs", new IOException("the bank is down"), ZIO.die(_: Throwable) <&> ZIO.never),
     ("dies with an Error", new AssertionError("the bank is down"), ZIO.die(_: Throwable))
   ).foreach { (ends, error, end) =>
     testZ(s"a Task that $ends is retried, then becomes a dead letter") {

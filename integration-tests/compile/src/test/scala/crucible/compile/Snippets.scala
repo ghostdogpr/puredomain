@@ -62,6 +62,7 @@ object Snippets {
        |
        |sealed trait Person
        |case class Customer(id: String) extends Person
+       |case class User(id: String) extends Person
        |
        |object Counter extends $parent[String, $context] {
        |  $members

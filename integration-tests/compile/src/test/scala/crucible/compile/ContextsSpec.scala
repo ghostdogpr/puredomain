@@ -19,7 +19,10 @@ class ContextsSpec extends CompileSuite {
 
   test("a model can't list an aggregate that reads another context, even a supertype of its own") {
     def wrongContext(context: String, model: String) = s"Counter reads $context. An aggregate reads the model's context, $model, or none, with Unit."
-    for ((context, model, read) <- List(("Customer", "Person", "a Customer"), ("Person", "Customer", "a Person"), ("Any", "Customer", "an Any"))) {
+    for (
+      (context, model, read) <-
+        List(("Customer", "Person", "a Customer"), ("Person", "Customer", "a Person"), ("Any", "Customer", "an Any"), ("User", "Customer", "a User"))
+    ) {
       val code = aggregate(context = context, model = model)
       assertErrors(code, Error(lineOf(code, s"Model[$model](Counter)"), wrongContext(read, model)))
     }

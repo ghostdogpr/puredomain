@@ -21,45 +21,44 @@ private[crucible] object MachineCodegen {
     handlers: Capabilities[Expr[Any]]
   )(using Quotes): Expr[Option[S]] = {
     import quotes.reflect.*
-    val (capabilities, outers) = transitions(cases.asTerm)
-    val owner                  = Symbol.spliceOwner
-    val replacements           = capabilities.toList.zip(handlers.toList.map(_.asTerm)).toMap
-    class Move extends TreeMap {
+    val (capabilities, current, outers) = transitions(cases.asTerm)
+    val owner                           = Symbol.spliceOwner
+    val replacements                    =
+      capabilities.toList.zip(handlers.toList.map(_.asTerm)).toMap ++ outers.map(_.command -> command.asTerm) + (current -> state.asTerm)
+    val move                            = new TreeMap {
       override def transformTerm(tree: Term)(o: Symbol): Term = tree match {
         case Ident(_)      => replacements.getOrElse(tree.symbol, tree)
         // It only names its method, and a copy would lose the position of its type, which -Xcheck-macros requires.
         case Closure(_, _) => tree
         case _             => super.transformTerm(tree)(o)
       }
-    }
-    val move = new Move
-    // The commands of a state: what their cases contain is only moved.
-    val commands       = new Move {
-      override def transformTerm(tree: Term)(o: Symbol): Term = tree match {
-        // A type written on the commands says that they can't use the capabilities, so it is dropped.
-        case Typed(written, tpt) if tpt.tpe <:< TypeRepr.of[PartialFunction[C, S]]                             => transformTerm(written)(o)
-        // Each next state is ascribed its type, so that an error about what it captures names that type.
-        case Block(List(d @ DefDef(name, params, tpt, Some(m @ Match(command, cs)))), closure @ Closure(_, _)) =>
-          val ascribed = cs.map(c => CaseDef.copy(c)(c.pattern, c.guard, Typed(c.rhs, TypeTree.of(using tpt.tpe.asType))))
-          move.transformTerm(Block.copy(tree)(List(DefDef.copy(d)(name, params, tpt, Some(Match.copy(m)(command, ascribed)))), closure))(o)
-        case _                                                                                                 => super.transformTerm(tree)(o)
+      // A TreeMap keeps what a pattern binds as it is.
+      override def transformTree(tree: Tree)(o: Symbol): Tree = tree match {
+        case Bind(name, pattern) => Bind.copy(tree)(name, transformTree(pattern)(o))
+        case _                   => super.transformTree(tree)(o)
       }
     }
-    val (tries, first) = outers.zipWithIndex.foldRight((List.empty[DefDef], '{ None }: Expr[Option[S]])) {
-      case ((cd, i), (rest, next)) =>
-        val m     = Symbol.newMethod(owner, s"case$$$i", MethodType(Nil)(_ => Nil, _ => TypeRepr.of[Option[S]]))
-        val tried = DefDef(
+    val (tries, first)                  = outers.zipWithIndex.foldRight((List.empty[DefDef], '{ None }: Expr[Option[S]])) {
+      case (((outer, _, target, commands), i), (rest, next)) =>
+        val m         = Symbol.newMethod(owner, s"case$$$i", MethodType(Nil)(_ => Nil, _ => TypeRepr.of[Option[S]]))
+        val otherwise = CaseDef(Wildcard(), None, next.asTerm)
+        // Each next state is ascribed its type, so that an error about what it captures names that type.
+        val tried     = DefDef(
           m,
           _ => {
-            val moved    = CaseDef.copy(cd)(move.transformTree(cd.pattern)(m), cd.guard.map(move.transformTerm(_)(m)), commands.transformTerm(cd.rhs)(m))
-            val c        = moved.changeOwner(m)
-            val accepted = '{ ${ c.rhs.asExprOf[PartialFunction[C, S]] }.lift($command).orElse($next) }.asTerm.changeOwner(m)
-            Some(Match(state.asTerm, List(CaseDef(c.pattern, c.guard, accepted), CaseDef(Wildcard(), None, next.asTerm))))
+            def caseOf(cd: CaseDef)(rhs: Term) =
+              CaseDef(move.transformTree(cd.pattern)(m), cd.guard.map(move.transformTerm(_)(m)), rhs).changeOwner(m)
+            val accepted                       = commands.map { cd =>
+              target.tpe.asType match {
+                case '[s] => caseOf(cd)('{ Some[s](${ Typed(move.transformTerm(cd.rhs)(m), TypeTree.of[s]).asExprOf[s] }) }.asTerm)
+              }
+            }
+            Some(Match(state.asTerm, List(caseOf(outer)(Match(command.asTerm, accepted :+ otherwise)), otherwise)))
           }
         )
         (tried :: rest, Apply(Ref(m), Nil).asExprOf[Option[S]])
     }
-    val decision       = finals match {
+    val decision                        = finals match {
       case Nil => first.asTerm
       case fs  => Match(state.asTerm, List(CaseDef(Alternatives(fs.map(pattern)), None, '{ None }.asTerm), CaseDef(Wildcard(), None, first.asTerm)))
     }

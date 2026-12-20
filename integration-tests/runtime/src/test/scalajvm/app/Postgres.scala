@@ -25,11 +25,29 @@ trait Postgres extends munit.FunSuite with Stores {
 
   def open(): () => PostgresStore = {
     val schema = Postgres.schema()
-    () => {
-      val pool = Postgres.pool(schema, isolation)
-      pools.add(pool): Unit
-      PostgresStore(pool)
-    }
+    () => connect(Postgres.pool(schema, isolation))
+  }
+
+  /**
+    * A store whose tables exist, for a role that can only read and write them.
+    */
+  protected def openAsWriter(): PostgresStore = {
+    val schema = Postgres.schema()
+    connect(Postgres.pool(schema, isolation)): Unit
+    connect(Postgres.pool(schema, isolation, role = Some(Postgres.writer(schema))))
+  }
+
+  /**
+    * A store, and one whose schema comes before that of the first one in the schemas that its connections search.
+    */
+  protected def openInFrontOfAnother(): (PostgresStore, PostgresStore) = {
+    val (first, second) = (Postgres.schema(), Postgres.schema())
+    (connect(Postgres.pool(first, isolation)), connect(Postgres.pool(s"$second,$first", isolation)))
+  }
+
+  private def connect(pool: HikariDataSource): PostgresStore = {
+    pools.add(pool): Unit
+    PostgresStore(pool)
   }
 
   override def afterEach(context: AfterEach): Unit = {
@@ -52,13 +70,23 @@ object Postgres {
 
   private def schema(): String = {
     val name = s"store_${schemas.incrementAndGet()}"
-    Using.resource(container.createConnection("")) {
-      _.createStatement().execute(s"CREATE SCHEMA $name"): Unit
-    }
+    execute(s"CREATE SCHEMA $name")
     name
   }
 
-  private def pool(schema: String, isolation: Option[String]): HikariDataSource = {
+  private def writer(schema: String): String = {
+    val name = s"${schema}_writer"
+    execute(
+      s"""CREATE ROLE $name;
+         |GRANT USAGE ON SCHEMA $schema TO $name;
+         |GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA $schema TO $name""".stripMargin
+    )
+    name
+  }
+
+  private def execute(statements: String): Unit = Using.resource(container.createConnection(""))(_.createStatement().execute(statements): Unit)
+
+  private def pool(schema: String, isolation: Option[String], role: Option[String] = None): HikariDataSource = {
     val config = new HikariConfig
     config.setJdbcUrl(container.getJdbcUrl)
     config.setUsername(container.getUsername)
@@ -69,6 +97,7 @@ object Postgres {
     config.setMaximumPoolSize(8)
     config.setMinimumIdle(0)
     isolation.foreach(config.setTransactionIsolation)
+    role.foreach(name => config.addDataSourceProperty("options", s"-c role=$name"))
     new HikariDataSource(config)
   }
 }

@@ -11,7 +11,8 @@ import crucible.runtime.internal.FormatsMacro
   */
 final class Formats[C, G, W] @publicInBinary private[runtime] (
   private[runtime] val aggregates: List[Formats.Aggregate[C, ?, ?, ?, ?, ?]],
-  private[runtime] val views: List[Formats.View[?, ?]]
+  private[runtime] val views: List[Formats.View[?, ?]],
+  private[runtime] val policies: List[Formats.Policy]
 )
 
 object Formats {
@@ -20,7 +21,8 @@ object Formats {
 
   /**
     * The formats of `aggregate`, an aggregate or a state machine named `name`, whose ids are of type `I`, and so on.
-    * `outcomes` gives the formats of the outcomes of a command.
+    * `state` is what gives the state from the events, which the runtime keeps in its place for an event-sourced aggregate, or the
+    * format of the state. `outcomes` gives the formats of the outcomes of a command.
     */
   final class Aggregate[C, X, I, S, Ev, Cmd] @publicInBinary private[runtime] (
     private[runtime] val aggregate: Model.Member[C] {
@@ -30,11 +32,16 @@ object Formats {
     private[runtime] val context: Json[X],
     private[runtime] val contextOf: C -> X,
     private[runtime] val id: Json[I],
-    private[runtime] val state: Json[S],
+    private[runtime] val state: Either[(S, Ev) -> S, Json[S]],
     private[runtime] val event: Json[Ev],
     private[runtime] val command: Json[Cmd],
     private[runtime] val outcomes: Cmd -> Outcomes
-  )
+  ) {
+
+    // The events are those of the aggregate that each source names, but the compiler can't tell.
+    private[runtime] def handlers[R](on: Subscriber.Sources[Subscriber.Source[R]]): List[((I, Ev)) -> R] =
+      on.all.filter(_.aggregate eq aggregate).map(_.handle.asInstanceOf[((I, Ev)) -> R])
+  }
 
   final class View[K, A] @publicInBinary private[runtime] (
     private[runtime] val view: crucible.View[K, A],
@@ -42,6 +49,11 @@ object Formats {
     private[runtime] val key: Json[K],
     private[runtime] val value: Json[A]
   )
+
+  /**
+    * The name of `policy`, with which its work and its dead letters are stored.
+    */
+  final class Policy @publicInBinary private[runtime] (private[runtime] val policy: crucible.Policy[?], private[runtime] val name: String)
 
   /**
     * The formats of the outcomes of one command. A rejection has one of the types that the command declares, whose name is

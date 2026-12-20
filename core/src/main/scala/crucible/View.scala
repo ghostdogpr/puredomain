@@ -37,7 +37,7 @@ import purelogic.Writer
 trait View[K, V] extends Subscriber {
   final type Key    = K
   final type Value  = V
-  final type Source = View.Source[K, V]
+  final type Source = Subscriber.Source[Option[Vector[(K, V -> V)]]]
 
   /**
     * The value of a key that no event changed.
@@ -54,7 +54,10 @@ trait View[K, V] extends Subscriber {
     */
   final protected def from(aggregate: Decider)(
     fold: (changes: View.Changes[K, V]) ?-> PartialFunction[(aggregate.Id, aggregate.Event), Unit]^{changes}
-  ): Subscriber.Sources[Source] = new Subscriber.Sources[Source](List(new View.Source[K, V](aggregate)(fold)))
+  ): Subscriber.Sources[Source] = new Subscriber.Sources[Source](List(new Subscriber.Source(aggregate)({ event =>
+    val (changes, matched) = Writer[(K, V -> V), Option[Unit]](fold.lift(event))
+    matched.map(_ => changes)
+  })))
 
   /**
     * Changes the value of `key` with `change`.
@@ -68,22 +71,6 @@ object View {
     * What folding an event can do: change the values of keys.
     */
   type Changes[K, V] = Writer[(K, V -> V)]
-
-  /**
-    * The events of one aggregate that a view folds.
-    */
-  final private[crucible] class Source[K, V](val aggregate: Decider)(
-    fold: (changes: Changes[K, V]) ?-> PartialFunction[(aggregate.Id, aggregate.Event), Unit]^{changes}
-  ) extends Subscriber.Source {
-
-    /**
-      * The changes that `event`, with the id of its instance, makes, or `None` if the fold doesn't match it.
-      */
-    def changes(event: (aggregate.Id, aggregate.Event)): Option[Vector[(K, V -> V)]] = {
-      val (written, matched) = Writer[(K, V -> V), Option[Unit]](fold.lift(event))
-      matched.map(_ => written)
-    }
-  }
 
   /**
     * The read of the value of one key of the view `W`, which a runtime reads.

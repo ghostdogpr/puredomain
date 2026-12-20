@@ -13,5 +13,5 @@ extension (runtimes: Runtime.type) {
     */
   def withLease[C, G <: Model.Member[C], W <: Subscriber](lease: FiniteDuration)(model: Model[C, G, W], store: Store, capabilities: Any*)(
     using formats: Formats[C, G, W]
-  ): Runtime[model.type] = new Runtime[model.type](Engine.open(model, store, formats, capabilities, lease = lease).start())
+  ): Runtime[model.type] = new Runtime[model.type](new Engine(model, store, formats, capabilities, lease = lease).start())
 }

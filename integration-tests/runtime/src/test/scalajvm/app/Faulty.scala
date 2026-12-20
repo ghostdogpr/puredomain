@@ -28,7 +28,7 @@ object Fault extends Aggregate[String, Unit] {
   def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
     case Command.Divide(by) => divide(by)
     case Command.Average    => state.results.sum / state.results.size
-    case Command.First(by)  => if (state.results.isEmpty) divide(by) else throw new IllegalStateException("a bug")
+    case Command.First(by)  => if (state.results.isEmpty) divide(by) else throw new ExceptionInInitializerError("a bug")
   }
 
   private def divide(by: Int): Decide[Nothing, Int] = {

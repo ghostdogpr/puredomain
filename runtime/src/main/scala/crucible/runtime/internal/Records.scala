@@ -29,21 +29,20 @@ private[runtime] object Records {
   final case class Letter(deadLetter: DeadLetter, job: Job)
 
   /**
-    * The id of a dead letter, which tells the partition of its instance so that it is found at once.
+    * The id of a dead letter, which tells the partition of its instance so that it is found at once, and the task that failed.
     */
-  final case class LetterId(partition: Partition, id: String)
+  final case class LetterId(partition: Partition, task: Key, id: String)
 
-  val receipt: Json[Receipt]        = Json.derived
-  val deadline: Json[Deadline]      = Json.derived
+  val receipt: Json[Receipt]       = Json.derived
+  val deadline: Json[Deadline]     = Json.derived
   // The events of one command, for a view.
-  val events: Json[Vector[String]]  = Json.derived
-  val job: Json[Job]                = Json.derived
-  val progress: Json[Progress]      = Json.derived
-  val letters: Json[Vector[Letter]] = Json.derived
-  val letterId: Json[LetterId]      = Json.derived
-  val partition: Json[Partition]    = Json.derived
-  val policy: Json[String]          = Json.derived
-  val position: Json[Long]          = Json.derived
+  val events: Json[Vector[String]] = Json.derived
+  val job: Json[Job]               = Json.derived
+  val progress: Json[Progress]     = Json.derived
+  // None once it was removed.
+  val letter: Json[Option[Letter]] = Json.derived
+  val letterId: Json[LetterId]     = Json.derived
+  val position: Json[Long]         = Json.derived
 
   private val names: Json[List[String]] = Json.derived
 

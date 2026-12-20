@@ -18,10 +18,9 @@ abstract class Request[+G <: Decider, +E, +A] private[crucible] (
   /**
     * The id of the instance that decides the command.
     */
-  val id: aggregate.Id
+  val id: aggregate.Id,
+  private[crucible] val command: aggregate.AnyCommand
 ) {
-
-  private[crucible] def command: aggregate.AnyCommand
 
   private[crucible] def decide: aggregate.Decide[E, A]
 }

@@ -13,6 +13,9 @@ import scala.language.experimental.safe
   * its sends get their keys in the order they run, so a call has the same `key` in each run that makes the same calls
   * and sends before it. An implementation passes the key to its provider as an idempotency key, and the provider returns
   * the original result for a key that it has seen. A test makes one with its own key, as in `CallKey("k-1")`.
+  *
+  * A method that a policy's cases share returns a `Handling`, as in `Handling[Payment]`, so that each call that it makes has
+  * its own key. With `using CallKey`, all its calls would have the same one.
   */
 final class CallKey(val key: String)
 

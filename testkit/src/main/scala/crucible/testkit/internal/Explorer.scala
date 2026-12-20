@@ -2,6 +2,7 @@ package crucible.testkit.internal
 
 import scala.collection.mutable
 import scala.quoted.*
+import scala.util.{boundary, Failure, Success}
 
 import crucible.{Decider, Step}
 import crucible.internal.Members
@@ -11,11 +12,13 @@ import crucible.testkit.{explore, Exploration}
   * Explores the states that an aggregate reaches, breadth first, and writes what the explorations report.
   */
 object Explorer {
+  // The states that an exploration reaches at most, so that they fit in memory.
+  private val limit = 1000000
 
   def check(explorations: List[Exploration]): Unit = {
     explorations.foreach(e => println(e.summary))
     val failures = explorations.flatMap(_.failure)
-    if (failures.nonEmpty) throw new AssertionError(failures.mkString("\n"))
+    if (failures.nonEmpty) throw new AssertionError(failures.mkString("\n"), explorations.flatMap(_.cause).headOption.orNull)
   }
 
   def explore(aggregate: Decider)(
@@ -23,55 +26,67 @@ object Explorer {
     commands: List[aggregate.AnyCommand],
     contexts: List[aggregate.Context],
     upTo: Int
-  ): Exploration = {
-    // A state first reached by `steps`, the latest first.
-    final case class Reached(state: aggregate.State, steps: List[aggregate.AnyStep])
+  ): Exploration = boundary {
+    // The commands that lead to a state, the latest first, each with the state that it leaves. A long exploration keeps millions, so
+    // they have nothing that a report doesn't show.
+    type Path = List[(command: aggregate.AnyCommand, context: aggregate.Context, after: aggregate.State)]
     val initial = aggregate.initial
     val title   = s"${Members.name(aggregate)} $id"
     val machine = aggregate.machineOf
     val seen    = mutable.HashSet(initial)
-    val taken   = mutable.HashSet.empty[(String, String, String)]
+    // The transitions of a state machine that no command has taken yet, in the order of its graph.
+    val missed  = mutable.LinkedHashSet.from(machine.toList.flatMap(_.graph.transitions.flatMap(t => t.to.map((t.from, t.command, _)))))
 
-    def failureReport(rules: String, steps: List[aggregate.AnyStep]): String = {
-      val lines =
-        steps.zipWithIndex.map((s, i) => s"  ${i + 1}. ${Some(s.context).filterNot(_ == ()).fold("")(c => s"$c: ")}${s.command} → ${s.after}")
-      val when  = if (steps.isEmpty) "in its initial state" else s"after ${plural(steps.size, "command")}"
-      (s"$title breaks $rules $when:" :: s"     $initial" :: lines).mkString("\n")
+    def show(command: aggregate.AnyCommand, context: aggregate.Context): String =
+      s"${Some(context).filterNot(_ == ()).fold("")(c => s"$c: ")}$command"
+
+    // Ends the exploration with the first problem, which `path` leads to. `last` is a command that failed after it.
+    def fail(problem: String, cause: Option[Throwable], path: Path, last: Option[String] = None): Nothing = {
+      val commands = path.reverse.map(s => s"${show(s.command, s.context)} → ${s.after}") ++ last
+      val when     = if (commands.isEmpty) "in its initial state" else s"after ${plural(commands.size, "command")}"
+      val report   = s"$title $problem $when:" :: s"     $initial" :: commands.zipWithIndex.map((c, i) => s"  ${i + 1}. $c")
+      boundary.break(Exploration(s"$title: fails.", Some(report.mkString("\n")), cause))
     }
 
-    // Tries a command in a state reached, keeps the state it leaves if it is new, and returns the problem it shows.
-    def attempt(at: Reached, command: aggregate.AnyCommand, context: aggregate.Context, next: mutable.Growable[Reached]): Option[String] =
-      aggregate.run(at.state, context, id)(aggregate.request(id, command).decide).toOption.flatMap { decided =>
-        val step = new Step(at.state, command, decided.events, decided.after, context, id)
-        machine.foreach(m => taken += ((m.stateName(at.state), m.commandName(command), m.stateName(decided.after))))
-        if (seen.add(decided.after)) next += Reached(decided.after, step :: at.steps)
-        aggregate.brokenInvariants(Right(step)).map(broken => failureReport(broken.rules, (step :: at.steps).reverse))
-      }
+    def checkInvariants(reached: Either[aggregate.State, aggregate.AnyStep], path: => Path): Unit =
+      aggregate.brokenInvariants(reached).foreach(broken => fail(s"breaks ${broken.rules}", broken.cause, path))
 
-    var frontier = List(Reached(initial, Nil))
+    // Ends the exploration without a problem. `how` says where it ended.
+    def finish(how: String): Nothing = {
+      val states  = machine.toList.flatMap(m => m.graph.states.filterNot(seen.map(m.stateName)))
+      val missing = states.map(s => s"state $s") ++ missed.iterator.map((from, by, to) => s"$from --$by--> $to")
+      val never   = if (missing.isEmpty) "" else missing.mkString(" Never reached: ", ", ", ".")
+      boundary.break(Exploration(s"$title: reached ${plural(seen.size, "state")} with the supplied samples$how.$never", None))
+    }
+
+    var frontier = List[Path](Nil)
     var depth    = 0
-    var failure  = aggregate.brokenInvariants(Left(initial)).map(broken => failureReport(broken.rules, Nil))
-    while (failure.isEmpty && frontier.nonEmpty && depth < upTo) {
-      val next     = mutable.ListBuffer.empty[Reached]
-      val attempts = for {
-        from    <- frontier.iterator
-        command <- commands.iterator
-        context <- contexts.iterator
-      } yield attempt(from, command, context, next)
-      failure = attempts.collectFirst { case Some(problem) => problem }
-      frontier = next.toList
+    checkInvariants(Left(initial), Nil)
+    while (depth < upTo) {
       depth += 1
+      val known = seen.size
+      val next  = mutable.ListBuffer.empty[Path]
+      frontier.foreach { path =>
+        val before = path.headOption.fold(initial)(_.after)
+        for {
+          command <- commands
+          context <- contexts
+        } Decider.attempt(aggregate.run(before, context, id)(aggregate.request(id, command).decide)) match {
+          case Failure(error)                               => fail(s"fails with $error", Some(error), path, Some(show(command, context)))
+          case Success(decision) if decision.outcome.isLeft => ()
+          case Success(decided)                             =>
+            def longer: Path = (command = command, context = context, after = decided.after) :: path
+            if (missed.nonEmpty) machine.foreach(m => missed -= ((m.stateName(before), m.commandName(command), m.stateName(decided.after))))
+            // Nothing follows the last command, so the paths to the states that it reaches, often most of them, aren't kept.
+            if (seen.add(decided.after) && depth < upTo) next += longer
+            checkInvariants(Right(new Step(before, command, decided.events, decided.after, context, id)), longer)
+            if (seen.size == limit) finish(s", and stopped there after ${plural(depth, "command")}")
+        }
+      }
+      frontier = next.toList
+      if (seen.size == known) finish(s". No new states after ${plural(depth - 1, "command")}")
     }
-    val reached  =
-      if (frontier.isEmpty) s"reached ${plural(seen.size, "state")} with the supplied samples. No new states after ${plural(depth - 1, "command")}"
-      else s"reached ${plural(seen.size, "state")} with the supplied samples within ${plural(upTo, "command")}"
-    val missed   = machine.toList.flatMap { m =>
-      val states = seen.map(m.stateName)
-      m.graph.states.filterNot(states).map(s => s"state $s") ++
-        m.graph.transitions.flatMap(t => t.to.map((t.from, t.command, _))).distinct.filterNot(taken).map((from, by, to) => s"$from --$by--> $to")
-    }
-    val never    = if (missed.isEmpty) "" else missed.mkString(" Never reached: ", ", ", ".")
-    Exploration(failure.fold(s"$title: $reached.$never")(_ => s"$title: fails."), failure)
+    finish(s" within ${plural(upTo, "command")}")
   }
 
   private def plural(n: Int, what: String): String = if (n == 1) s"1 $what" else s"$n ${what}s"

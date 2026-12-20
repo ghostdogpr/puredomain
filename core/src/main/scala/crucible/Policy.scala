@@ -25,7 +25,8 @@ import scala.reflect.ClassTag
   * }
   * }}}
   * A policy that needs several capabilities names them in a tuple, such as `Policy[(Payments, Mailer)]`, and one that
-  * only sends commands is a `Policy[Unit]`. Its cases are given no other capability. A capability stays in
+  * only sends commands is a `Policy[Unit]`. Its cases are given no other capability. When one capability extends another,
+  * name the more general one last, so that a method that the cases share is given the right one. A capability stays in
   * policies: it never goes into commands or states.
   *
   * `from` and `orElse` match events as they do in a [[View]]. A guard only decides whether a case applies: a command that
@@ -40,7 +41,16 @@ import scala.reflect.ClassTag
   * changes that instance too, as well as the one that the first run changed.
   */
 trait Policy[Caps](using private[crucible] val needs: Policy.Needs[Policy.Listed[Caps]]) extends Subscriber {
-  final type Source = Policy.Source[Caps]
+  final type Source = Subscriber.Source[(Policy.Implementations[Policy.Listed[Caps]], Policy.Job) -> Boolean]
+
+  /**
+    * An `A` that this policy makes while it handles an event. It is the result type of a method that the cases share, which
+    * can then call the capabilities of the header and send commands as they do, each call with its own [[CallKey]]:
+    * {{{
+    * private def charge(order: OrderId, customer: Customer): Handling[Payment] = Payments.charge(order, customer)
+    * }}}
+    */
+  final protected type Handling[A] = Policy.Job ?-> Policy.Using[Policy.Listed[Caps], A]
 
   /**
     * How a runtime retries the handling of an event that fails.
@@ -52,8 +62,10 @@ trait Policy[Caps](using private[crucible] val needs: Policy.Needs[Policy.Listed
     * A case can end with a `send`, whose outcome is then ignored.
     */
   final protected def from(aggregate: Decider)(
-    react: Policy.Job ?-> Policy.Using[Policy.Listed[Caps], PartialFunction[(aggregate.Id, aggregate.Event), Unit | Either[Any, Any]]]
-  ): Subscriber.Sources[Source] = new Subscriber.Sources[Source](List(new Policy.Source[Caps](aggregate)(react)))
+    react: Handling[PartialFunction[(aggregate.Id, aggregate.Event), Unit | Either[Any, Any]]]
+  ): Subscriber.Sources[Source] = new Subscriber.Sources[Source](
+    List(new Subscriber.Source(aggregate)(event => (implementations, job) => implementations.give(react(using job)).lift(event).isDefined))
+  )
 
   /**
     * Sends `request` with `context`, and returns its rejection or its reply.
@@ -84,24 +96,10 @@ object Policy {
   }
 
   /**
-    * The events of one aggregate that a policy with the capabilities `Caps` handles.
+    * A policy with the name that it is stored as and the implementations of its capabilities, which a runtime finds once, when it
+    * starts.
     */
-  final private[crucible] class Source[Caps](val aggregate: Decider)(
-    cases: Job ?-> Using[Listed[Caps], PartialFunction[(aggregate.Id, aggregate.Event), Unit | Either[Any, Any]]]
-  ) extends Subscriber.Source {
-
-    /**
-      * Handles `event`, with the id of its instance, with the `implementations` of the capabilities, and returns whether a
-      * case matches it.
-      */
-    def handle(event: (aggregate.Id, aggregate.Event))(implementations: Implementations[Listed[Caps]], job: Job): Boolean =
-      implementations.give(cases(using job)).lift(event).isDefined
-  }
-
-  /**
-    * A policy with the implementations of its capabilities, which a runtime finds once, when it starts.
-    */
-  final private[crucible] class Bound[Caps](val policy: Policy[Caps], val implementations: Implementations[Listed[Caps]])
+  final private[crucible] class Bound[Caps](val policy: Policy[Caps], val name: String, val implementations: Implementations[Listed[Caps]])
 
   /**
     * The capabilities that a policy's header names, as a tuple.

@@ -88,6 +88,52 @@ abstract class PoliciesSpec extends RuntimeSuite {
     assertEquals(ends.get, 3)
   }
 
+  test("closing a runtime returns once its policies have ended, even when the thread that closes it is interrupted") {
+    val (transfers, notices) = (FakeTransfers(), FakeNotices())
+    val (open, ended)        = (new CountDownLatch(1), new AtomicBoolean(false))
+    transfers.before = (_, _) =>
+      try Thread.sleep(60000)
+      catch {
+        case _: InterruptedException =>
+          open.await()
+          ended.set(true)
+      }
+    val refunding            = Runtime(Refunding, newStore(), transfers, notices)
+    refunding.send(Refund("ann", Ask(10)))
+    eventually(transfers.calls.size, 1)
+    val seen                 = new CopyOnWriteArrayList[(Boolean, Boolean)]
+    val closing              = Thread.ofVirtual().start { () =>
+      refunding.close()
+      seen.add((ended.get, Thread.currentThread().isInterrupted)): Unit
+    }
+    eventually(closing.getState, Thread.State.WAITING)
+    closing.interrupt()
+    Thread.sleep(100)
+    open.countDown()
+    closing.join()
+    assertEquals(seen.asScala.toList, List((true, true)))
+  }
+
+  test("a runtime that is late to read a job leaves the next one of its instance to the runtime that has them") {
+    val (shared, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
+    val (slow, gate)                 = (shared.node(), new Gate)
+    slow.before = { case Call.Read | Call.Renew => gate.pass() }
+    transfers.before = (_, amount) => if (amount == 20) throw new IOException("the bank is down")
+    val late                         = Runtime.withLease(100.millis)(Refunding, slow, transfers, notices)
+    useRuntimes(late) {
+      List(10, 20).foreach(amount => late.send(Refund("ann", Ask(amount))))
+      gate.waitUntilReached()
+      useRuntimes(Runtime(Refunding, shared, transfers, notices)) {
+        // It waits to try the second job again when the late one reads it.
+        eventually(transfers.payments, List(("ann", 10), ("ann", 20)))
+        gate.open.countDown()
+        eventually(transfers.payments.size, 3)
+        val tries = transfers.calls.asScala.filter(_.amount == 20).map(_.at).toList
+        assert(tries.zip(tries.drop(1)).forall((a, b) => b - a >= 1000), tries)
+      }
+    }
+  }
+
   test("closing a runtime stops a policy before its next call, even if the store swallowed the interruption") {
     val (store, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
     val settling                    = new CountDownLatch(1)
@@ -104,6 +150,18 @@ abstract class PoliciesSpec extends RuntimeSuite {
       settling.await()
     }
     assertEquals(notices.told.size, 0)
+  }
+
+  test("a policy whose send failed calls nothing after it, even if it catches the failure, since it runs again from the start") {
+    val (store, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
+    val failed                      = new AtomicBoolean(false)
+    store.before = { case Call.Write if !transfers.calls.isEmpty && failed.compareAndSet(false, true) => throw new IOException("down") }
+    val refunding                   = Runtime.withLease(100.millis)(Careful.Refunding, store, transfers, notices)
+    useRuntimes(refunding) {
+      refunding.send(Refund("ann", Ask(10)))
+      eventually(refunding.query(Refund.transfers("ann")), List("t-ann-10"))
+      assertEquals((failed.get, notices.told.size), (true, 0))
+    }
   }
 
   test("a policy sends a command without a context to an aggregate that reads none, in a model that has one") {
@@ -160,6 +218,19 @@ abstract class PoliciesSpec extends RuntimeSuite {
       eventually(after.deadLetters.map(_.attempts), List(3))
       assertEquals(transfers.calls.size, 6)
       assertEquals(transfers.calls.asScala.map(_.key).distinct.size, 1)
+    }
+  }
+
+  test("a dead letter whose aggregate its policy doesn't read any more isn't replayed, and stays") {
+    val (shared, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
+    transfers.before = (_, _) => throw new IOException("the bank is down")
+    val before                       = Runtime(Refunding, shared, transfers, notices)
+    val after                        = Runtime(Moved.Refunding, shared.node())
+    useRuntimes(before, after) {
+      before.send(Refund("ann", Ask(10)))
+      eventually(after.deadLetters.map(_.aggregate), List("Refund"))
+      assertEquals(after.deadLetters.map(after.replay), List(false))
+      assertEquals(after.deadLetters.map(after.drop), List(true))
     }
   }
 
@@ -272,4 +343,29 @@ abstract class PoliciesSpec extends RuntimeSuite {
       assert(!refunding.drop(letter))
     }
   }
+}
+
+/**
+  * A version of `Refunds` that tells the customer when it can't settle the refund.
+  */
+object Careful {
+  object Refunds extends crucible.Policy[(Transfers, Notices)] {
+    val on = from(Refund) {
+      case (refund, Refund.Event.Asked(amount)) =>
+        val transfer = Transfers.transfer(refund, amount)
+        try send(Refund(refund, Refund.Command.Settle(transfer)))
+        catch { case _: Exception => Notices.tell(refund, "not refunded") }
+    }
+  }
+  val Refunding = crucible.Model[Unit](Refund)(Refunds)
+}
+
+/**
+  * A newer version of `Refunds`, which doesn't read the events of `Refund` any more.
+  */
+object Moved {
+  object Refunds extends crucible.Policy[Unit] {
+    val on = from(Points) { case _ => () }
+  }
+  val Refunding = crucible.Model[Unit](Refund, Points)(Refunds)
 }

@@ -1,5 +1,6 @@
 package fixtures
 
+import crucible.Aggregate
 import crucible.testkit.*
 
 class ExplorationSpec extends munit.FunSuite {
@@ -47,6 +48,19 @@ class ExplorationSpec extends munit.FunSuite {
            |  1. Release → State(None)""".stripMargin
       )
     )
+  }
+
+  test("exploring an aggregate fails with what a command throws, after the commands that led to it") {
+    assertEquals(
+      Meter.explore().failure,
+      Some(
+        """|Meter a fails with java.lang.IllegalStateException: full after 2 commands:
+           |     0
+           |  1. Add → 1
+           |  2. Add""".stripMargin
+      )
+    )
+    assertEquals(intercept[AssertionError](Meter.check()).getCause.getMessage, "full")
   }
 
   test("each command is sent by each caller, two by default, and a trace shows who sent each command") {
@@ -124,6 +138,20 @@ class ExplorationSpec extends munit.FunSuite {
          |                   ^
          |""".stripMargin
     )
+    val one = compileErrors("def verify(one: crucible.Decider { type Context = Unit }) = crucible.Model[Unit](one).check()")
+    assert(one.contains("since its type lists one, which isn't an object"), one)
+  }
+
+  test("the samples of a specialized sealed type leave out the cases that it can't have") {
+    assertEquals(Sample.of[Choice[String]].values, List(Choice.Text("a"), Choice.Text("b"), Choice.Both("a"), Choice.Both("b")))
+  }
+
+  test("the samples of a case class leave out the values that its constructor refuses") {
+    assertEquals(Sample.of[Positive].first, Positive(1, 1, 1, 1, 0, 0, 0))
+  }
+
+  test("each field of a case class has several samples, even after fields that have many") {
+    assertEquals(Sample.of[Parcel].values.map(_.weight).distinct, List(1, 2))
   }
 
   test("two given samples of a type are ambiguous") {
@@ -135,4 +163,34 @@ class ExplorationSpec extends munit.FunSuite {
          |""".stripMargin
     )
   }
+}
+
+object Meter extends Aggregate[String, Unit] {
+  type State = Int
+
+  enum Command[+E, +A] {
+    case Add extends Command[Nothing, Unit]
+  }
+
+  def initial: State = 0
+
+  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
+    case Command.Add => if (state == 1) throw new IllegalStateException("full") else update(_ + 1)
+  }
+}
+
+final case class Positive(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int) {
+  require(List(a, b, c, d).forall(_ > 0))
+}
+
+final case class Box(width: Int, height: Int, depth: Int)
+
+final case class Parcel(first: Box, second: Box, count: Int, weight: Int) {
+  require(count > 0 && weight > 0)
+}
+
+enum Choice[A] {
+  case Text(value: String)         extends Choice[String]
+  case At(time: java.time.Instant) extends Choice[Int]
+  case Both[B](value: B)           extends Choice[B]
 }

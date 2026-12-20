@@ -21,7 +21,8 @@ final class ZioRuntime[M <: Model[?, ?, ?]] private (private val engine: Engine.
 
   /**
     * Queues the event of `letter` again for its policy, with a new budget of retries and the same keys. It returns `false`
-    * if the letter was replayed or dropped already, and doesn't wait for the policy.
+    * if the letter was replayed or dropped already, or if the policy doesn't read the events of its aggregate any more, and doesn't
+    * wait for the policy.
     */
   def replay(letter: DeadLetter): IO[RuntimeFailure, Boolean] = ZioRuntime.attempt(engine.replay(letter))
 
@@ -35,8 +36,8 @@ object ZioRuntime extends ZioSendOnce {
 
   /**
     * Runs `model` on `store`, until the scope of the layer is closed. Its policies call `capabilities`, each found by the
-    * trait it extends, as in `ZioRuntime.layer(Shop, store, ZioPayments(bank))`, whose methods run their `Task`s with
-    * `await`, with the ZIO runtime of the fiber that builds the layer. The [[Json]] codec of each type of the
+    * trait it extends, the first one if several do, as in `ZioRuntime.layer(Shop, store, ZioPayments(bank))`, whose methods
+    * run their `Task`s with `await`, with the ZIO runtime of the fiber that builds the layer. The [[Json]] codec of each type of the
     * model is derived, unless a `JsonValueCodec` is given here, and a type that has neither is a compile error. The layer
     * dies, naming each problem, when the model can't run with them.
     */
@@ -47,7 +48,7 @@ object ZioRuntime extends ZioSendOnce {
     ZLayer.scoped {
       ZIO.runtime[Any].flatMap { runtime =>
         ZIO
-          .acquireRelease(attempt(Engine.open(model, store, formats, capabilities).start(() => Awaiting.runtime.set(runtime))))(engine =>
+          .acquireRelease(attempt(new Engine(model, store, formats, capabilities).start(() => Awaiting.runtime.set(runtime))))(engine =>
             ZIO.attemptBlocking(engine.close()).orDie
           )
           .map(new ZioRuntime[model.type](_))

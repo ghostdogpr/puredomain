@@ -13,9 +13,8 @@ import crucible.runtime.Store.Claim
   */
 final private[runtime] class Background {
   @volatile private var running = true
-  // The thread of the steps, and those of the handlings that run, each with the claim of its task.
-  private var worker            = Option.empty[Thread]
-  private var handlings         = Map.empty[Thread, Claim]
+  // The threads that run: that of the steps, and those of the handlings, each with the claim of its task.
+  private var threads           = Map.empty[Thread, Option[Claim]]
   // One for each handling that ended since the last step started. Unlike `unpark`, what a step waits for can't use it up.
   private val ends              = new Semaphore(0)
 
@@ -23,9 +22,7 @@ final private[runtime] class Background {
     * Runs `step` again and again until `close`, each time after the delay that the previous one returned, or sooner if a handling
     * ended.
     */
-  def start(step: () => FiniteDuration): Unit = synchronized {
-    worker = Some(Platform.thread("crucible-runtime")(() => repeat(step)))
-  }
+  def start(step: () => FiniteDuration): Unit = run("crucible-runtime", None)(() => repeat(step))
 
   // It checks `running` before it waits, since a store can swallow the interruption of `close`. Another interruption, such as
   // one that a view keeps, only ends the wait.
@@ -41,39 +38,50 @@ final private[runtime] class Background {
     * Starts `handling`, whose task `claim` took, on its own thread, so that the steps go on, and what it does to its thread, such
     * as keeping an interruption, stays there.
     */
-  def startApart(claim: Claim)(handling: () => Unit): Unit = synchronized {
+  def startApart(claim: Claim)(handling: () => Unit): Unit = run("crucible-policy", Some(claim))(handling)
+
+  private def run(name: String, claim: Option[Claim])(work: () => Unit): Unit = synchronized {
     if (running) {
-      val thread = Platform.thread("crucible-policy") { () =>
-        try handling()
+      val thread = Platform.thread(name) { () =>
+        try work()
         finally end(Thread.currentThread())
       }
-      handlings += thread -> claim
+      threads += thread -> claim
     }
   }
 
   /**
     * The claims of the handlings that run apart.
     */
-  def claims: List[Claim] = synchronized(handlings.values.toList)
+  def claims: List[Claim] = synchronized(threads.values.flatten.toList)
 
   // The next event of its instance may have waited for it.
-  private def end(handling: Thread): Unit = {
-    synchronized(handlings -= handling)
+  private def end(thread: Thread): Unit = {
+    synchronized(threads -= thread)
     ends.release()
   }
 
   /**
-    * Interrupts the steps and the handlings, and returns once they have ended. One of them that closes the runtime doesn't wait for
-    * the others, which may wait for it, and is stopped when it calls a capability or sends a command.
+    * Interrupts the steps and the handlings, and returns once they have ended, even if its caller is interrupted meanwhile. One of
+    * them that closes the runtime doesn't wait for the others, which may wait for it, and is stopped when it calls a capability or
+    * sends a command.
     */
   def close(): Unit = {
     val current = Thread.currentThread()
-    val threads = synchronized {
+    val all     = synchronized {
       running = false
-      handlings.keySet ++ worker
+      threads.keySet
     }
-    (threads - current).foreach(_.interrupt())
-    if (!threads.contains(current)) threads.foreach(_.join())
+    (all - current).foreach(_.interrupt())
+    if (!all.contains(current)) {
+      var isInterrupted = false
+      all.foreach { thread =>
+        while (thread.isAlive)
+          try thread.join()
+          catch { case _: InterruptedException => isInterrupted = true }
+      }
+      if (isInterrupted) current.interrupt()
+    }
   }
 
   /**

@@ -35,12 +35,12 @@ trait Store {
   def read(partition: Partition, stream: Key, after: Long, limit: Int): Vector[Entry]
 
   /**
-    * Writes all of `batch` to `partition` and returns `true`, or writes nothing and returns `false`, which is a conflict: a key
-    * doesn't have the version that is expected.
+    * Makes all of `changes` to the keys of `partition` and returns `true`, or none of them and returns `false`, which is a conflict:
+    * a key doesn't have the version that is expected.
     *
     * Nothing else is a conflict, so a store tries again a write that another one at the same time prevents, such as in a deadlock.
     */
-  def write(partition: Partition, batch: Batch): Boolean
+  def write(partition: Partition, changes: Map[Key, Change]): Boolean
 
   /**
     * Finds one of `keys`, in any partition, whose wake time has come, and moves this time to the end of `lease`, which starts now.
@@ -87,16 +87,16 @@ object Store {
   final case class Claim(partition: Partition, key: Key, version: Long, value: Option[String])
 
   /**
-    * What to write at once to a partition, as long as its keys have the versions that `expect` gives: the values to `put`, the
-    * entries to `append` to streams, the position of the last entry to `trim` from a stream, which removes it and those before it,
-    * and changes neither its version nor the positions of the others, and how to change the wake times of keys.
+    * What to write to a key, as long as it has the version `expect`, if there is one: the value to `put`, the entries to `append` to
+    * its stream, the position of the last entry to `trim` from it, which removes it and those before it, and changes neither the
+    * version nor the positions of the others, and how to change its wake time.
     */
-  final case class Batch(
-    expect: Map[Key, Long] = Map.empty,
-    put: Map[Key, String] = Map.empty,
-    append: Map[Key, Vector[String]] = Map.empty,
-    trim: Map[Key, Long] = Map.empty,
-    wake: Map[Key, Wake] = Map.empty
+  final case class Change(
+    expect: Option[Long] = None,
+    put: Option[String] = None,
+    append: Vector[String] = Vector.empty,
+    trim: Option[Long] = None,
+    wake: Option[Wake] = None
   )
 
   /**

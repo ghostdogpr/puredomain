@@ -44,6 +44,8 @@ class StateMachinesSpec extends CompileSuite {
     val state = machine(transitions = """case Idle               => { case Stop => Done }
                                         |    case Idle | Playing(_) => { case Pause => state }""".stripMargin)
     assertErrors(state, graphError(state, "case Playing(at: Int)" -> "Playing can't be reached from the initial state."))
+    val owned = s"${state.replace("object Player", "object Owner { class Player").replace("val Players = Model[Unit](Player)", "}")}"
+    assertErrors(owned, graphError(owned, "case Playing(at: Int)" -> "Playing can't be reached from the initial state."))
   }
 
   test("a state that no case names is final, so a wildcard skips it, and a case that only matches final states never applies") {
@@ -175,8 +177,10 @@ class StateMachinesSpec extends CompileSuite {
       .replace("purelogic.Abort[Bad[String]]", "purelogic.Abort[Err[String]]")
     assertErrors(group, Error(lineOf(group, "case Idle if"), guardError))
     assertCompiles(
-      machine(transitions =
-        "case Idle if purelogic.Abort[String, Boolean] { if (id.isEmpty) fail(\"no id\") else true }.isRight => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done }"
+      machine(
+        transitions =
+          "case Idle if purelogic.Abort[Error, Boolean] { if (id.isEmpty) fail(Jammed); mustStart; true }.isRight => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done }",
+        members = "private def mustStart: Rule[Error] = ensure(id.nonEmpty, Jammed)"
       )
     )
     val field   = machine(
@@ -184,6 +188,16 @@ class StateMachinesSpec extends CompileSuite {
       members = "private object Jams { def unapply(at: Int)(using abort: purelogic.Abort[Error]): Boolean = abort.fail(Jammed) }"
     )
     assertErrors(field, Error(lineOf(field, "case Playing(Jams())"), pattern))
+    val second  = field.replace("(using abort", "(using purelogic.StateReader[State])(using abort")
+    assertErrors(second, Error(lineOf(second, "case Playing(Jams())"), pattern))
+    val inside  = field.replace("case Playing(Jams()) =>", "case Playing(at) if (at match { case Jams() => true; case _ => false }) =>")
+    assertErrors(inside, Error(lineOf(inside, "case Playing(at) if"), guardError))
+    assertCompiles(
+      machine(
+        transitions = "case Idle => { case Start => Playing(0) }\n    case playing @ Playing(at @ Latest()) => { case Stop => Done }",
+        members = "private object Latest { def unapply(at: Int)(using purelogic.StateReader[State]): Boolean = state == Playing(at) }"
+      )
+    )
     assertCompiles(
       machine(
         transitions = "case Idle if isReady().orFail => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done }",
@@ -214,6 +228,13 @@ class StateMachinesSpec extends CompileSuite {
     assertCompiles(
       machine(
         transitions = """case Idle               => { case Start => Playing(0) }
+                        |    case Playing(at)         => { case Load(_: Array[Byte]) => Done; case Load(_) => Idle }""".stripMargin,
+        commands = "case Start\n    case Load(data: Array[?])"
+      )
+    )
+    assertCompiles(
+      machine(
+        transitions = """case Idle               => { case Start => Playing(0) }
                         |    case _: special.type     => { case Stop => Done }
                         |    case Playing(_)          => { case Stop => Idle }""".stripMargin,
         members = "private val special: Playing = Playing(1)"
@@ -221,8 +242,24 @@ class StateMachinesSpec extends CompileSuite {
     )
   }
 
+  test("a machine whose graph has many transitions compiles") {
+    val more = (1 to 30).map(i => s"S$i")
+    val next = more.zipWithIndex.map((state, i) => s"case C$i => $state").mkString("; ")
+    assertCompiles(
+      machine(
+        transitions = s"""case Idle => { case Start => Playing(0); $next }
+                         |    case Playing(_) => { case Stop => Done }
+                         |    case ${more.mkString(" | ")} => { case Stop => Done; case _ => state }""".stripMargin,
+        moreStates = more.map("case " + _).mkString("\n    "),
+        commands = (List("case Start", "case Stop") ++ (0 until 40).map(i => s"case C$i")).mkString("\n    ")
+      )
+    )
+  }
+
   test("transitions that aren't a case for each state, such as a value declared before the cases, are reported there") {
-    val code = machine(transitions = """val stop: PartialFunction[Command, State] = { case Stop => Done }
+    val shape =
+      "Write the transitions as a case for each state, whose body is a case for each command: { case Draft(items) => { case Place => Placed(items) } }"
+    val code  = machine(transitions = """val stop: PartialFunction[Command, State] = { case Stop => Done }
                                        |
                                        |    {
                                        |      case Idle        => { case Start => Playing(0) }
@@ -232,9 +269,14 @@ class StateMachinesSpec extends CompileSuite {
       code,
       Error(
         lineOf(code, "states(Idle)"),
-        "Write the transitions as a case for each state, whose body is a case for each command: { case Draft(items) => { case Place => Placed(items) } }"
+        shape
       )
     )
+    val cases =
+      "{\n      case Idle => { case Start => Playing(0) }\n      case Playing(_) => { case Stop => Stopped(now.toString); case Pause => now }\n    }"
+    val other = machine(transitions = s"now => (if (now == Done) Idle else now) match $cases", moreStates = "case Stopped(from: String)")
+    assertErrors(other, Error(lineOf(other, "now =>"), shape))
+    assertCompiles(machine(transitions = s"now => now match $cases", moreStates = "case Stopped(from: String)").replace("    case Done\n", ""))
   }
 
   test("the commands of a state written as a match on another value are reported at that match") {
@@ -251,7 +293,8 @@ class StateMachinesSpec extends CompileSuite {
 
   test("the commands of a state that come from an inline method called with arguments are reported at the call") {
     val members = """inline def stops(at: Int): PartialFunction[Command, State] = { case Stop => if (at > 0) Done else Idle }
-                    |  inline def stop: PartialFunction[Command, State] = { case Stop => Done }""".stripMargin
+                    |  inline def stop: PartialFunction[Command, State] = { case Stop => Done }
+                    |  inline def pause(): PartialFunction[Command, State] = { case Pause => Idle }""".stripMargin
     val message =
       "The commands of a state can't come from an inline method called with arguments. Share them with an outer case that names the states, such as case Draft(_) | Placed(_, _), or call a helper from a case in each state."
     val path    = machine(
@@ -263,7 +306,7 @@ class StateMachinesSpec extends CompileSuite {
     assertErrors(bound, Error(lineOf(bound, "stops(at + 1)"), message))
     assertCompiles(
       machine(
-        transitions = "case Idle => { case Start => Playing(0) }\n    case Playing(at) => stop",
+        transitions = "case Idle => { case Start => Playing(0) }\n    case Playing(at) => stop\n    case Playing(_) => pause()",
         members = members
       )
     )
@@ -283,7 +326,22 @@ class StateMachinesSpec extends CompileSuite {
       moreStates = "case Lost",
       members = "private def restart(): Playing | Done.type = Playing(0)\n  private def finish: Done.type = Done"
     )
+    assertCompiles(
+      machine(
+        transitions = "case Idle => { case Start => restart(0) }\n    case Playing(at) => { case Stop => Done }",
+        members = "private inline def playing(at: Int): State = Playing(at)\n  private inline def restart(at: Int): State = playing(at + 1)"
+      )
+    )
     assertErrors(lost, graphError(lost, "case Lost" -> "Lost can't be reached from the initial state."))
+    assertCompiles(
+      machine(transitions = """case Idle => { case Start => Playing(0) }
+                              |    case p: Playing => {
+                              |      case Pause => p.copy(at = 1)
+                              |      case Stop  =>
+                              |        val next: Done.type = Done
+                              |        next
+                              |    }""".stripMargin)
+    )
   }
 
   test("a transition can't write the state") {
@@ -422,12 +480,34 @@ class StateMachinesSpec extends CompileSuite {
         "Command must be an enum, a sealed trait or a sealed abstract class, so that its commands are known."
       )
     )
+    val union = machine().replace("enum State {", "type State = Case.Idle.type | Case.Playing | Case.Done.type\n  val State = Case\n  enum Case {")
+    assertFails(union, "Idle | Playing | Done must be an enum, a sealed trait or a sealed abstract class, so that its states are known.")
     val boxed = """case Idle        => { case Start => Playing(0) }
                   |    case Playing(at)  => {
                   |      case Stop  => Done
                   |      case Pause => box(at)
                   |    }
                   |    case Boxed(_)     => { case Stop => Done }""".stripMargin
+    val phase = machine().replace(
+      "enum State {\n    case Idle\n    case Playing(at: Int)\n    case Done\n    \n  }",
+      """enum Phase[A] {
+        |    case Idle extends Phase[String]
+        |    case Playing(at: Int) extends Phase[String]
+        |    case Done extends Phase[String]
+        |    case Count extends Phase[Int]
+        |    case Counted(count: Int) extends Phase[Int]
+        |    case Boxed[B](value: B) extends Phase[Int]
+        |  }
+        |  val State = Phase
+        |  type State = Phase[String]""".stripMargin
+    )
+    assertCompiles(phase)
+    assertCompiles(
+      phase
+        .replace("enum Phase[A]", "enum Phase[+A]")
+        .replace("    case Boxed[B](value: B) extends Phase[Int]\n", "")
+        .replace("Phase[Int]", "Phase[Any]")
+    )
     assertCompiles(
       machine(transitions = boxed, moreStates = "case Boxed[A](value: A)", members = "private def box(at: Int): Boxed[Int] | Done.type = Boxed(at)")
     )

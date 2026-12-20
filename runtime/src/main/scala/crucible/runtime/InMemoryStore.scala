@@ -1,8 +1,5 @@
 package crucible.runtime
 
-import java.util.concurrent.atomic.AtomicReference
-
-import scala.annotation.tailrec
 import scala.collection.immutable.TreeSeqMap
 import scala.concurrent.duration.FiniteDuration
 
@@ -14,10 +11,10 @@ import crucible.runtime.Store.*
 final private[crucible] class InMemoryStore(clock: () -> Long) extends Store {
   import InMemoryStore.*
 
-  private val data = new AtomicReference(Data(Map.empty, TreeSeqMap.empty))
+  @volatile private var data = Data(Map.empty, TreeSeqMap.empty)
 
   def get(partition: Partition, keys: Set[Key]): Map[Key, Value] = {
-    val current = data.get
+    val current = data
     keys.flatMap { key =>
       val cell = current.cell(partition, key)
       cell.value.map(text => key -> Value(cell.version, text))
@@ -25,41 +22,46 @@ final private[crucible] class InMemoryStore(clock: () -> Long) extends Store {
   }
 
   def read(partition: Partition, stream: Key, after: Long, limit: Int): Vector[Entry] =
-    Cell.after(after, data.get.cell(partition, stream).entries).take(limit)
+    Cell.after(after, data.cell(partition, stream).entries).take(limit)
 
-  def write(partition: Partition, batch: Batch): Boolean = update { data =>
-    if (batch.expect.exists((key, version) => data.cell(partition, key).version != version)) (data, false)
-    else {
-      val now   = clock()
-      val keys  = batch.put.keySet ++ batch.append.keySet ++ batch.trim.keySet
-      val cells = keys.foldLeft(data) { (data, key) =>
-        data.update(partition, key)(_.write(batch.put.get(key), batch.append.getOrElse(key, Vector.empty), batch.trim.getOrElse(key, 0L)))
+  // One write or take at a time, since a take that looks at many keys would be done again for ever while others write.
+  def write(partition: Partition, changes: Map[Key, Change]): Boolean = synchronized {
+    val isExpected = changes.forall((key, change) => change.expect.forall(_ == data.cell(partition, key).version))
+    if (isExpected) {
+      val now = clock()
+      data = changes.foldLeft(data) {
+        case (current, (key, change)) =>
+          val at   = (partition, key)
+          val time = current.wakes.get(at)
+          val next = change.wake match {
+            case None                      => time
+            case Some(Wake.Start)          => time.orElse(Some(now))
+            case Some(Wake.Advance(delay)) => Some(time.fold(now + delay.toMillis)(_.min(now + delay.toMillis)))
+            case Some(Wake.Set(delay))     => delay.map(now + _.toMillis)
+          }
+          Data(current.cells.updated(at, current.cell(partition, key).write(change)), next.fold(current.wakes - at)(current.wakes.updated(at, _)))
       }
-      (batch.wake.foldLeft(cells) { case (data, (key, wake)) => data.wake((partition, key), wake, now) }, true)
     }
+    isExpected
   }
 
-  def take(keys: Set[Key], lease: FiniteDuration): Option[Claim] = update { data =>
-    val now = clock()
-    data.wakes.iterator.filter { case ((_, key), time) => time <= now && keys.contains(key) }.minByOption(_._2) match {
-      case Some((at @ (partition, key), _)) =>
-        val next = data.update(partition, key)(cell => cell.copy(version = cell.version + 1)).wake(at, Wake.Set(Some(lease)), now)
-        val cell = next.cell(partition, key)
-        (next, Some(Claim(partition, key, cell.version, cell.value)))
-      case None                             => (data, None)
+  def take(keys: Set[Key], lease: FiniteDuration): Option[Claim] = synchronized {
+    val current = data
+    val now     = clock()
+    current.wakes.iterator.filter { case ((_, key), time) => time <= now && keys.contains(key) }.minByOption(_._2).map {
+      case (at @ (partition, key), _) =>
+        val before = current.cell(partition, key)
+        val cell   = before.copy(version = before.version + 1)
+        // Removed first, so that it comes after the others that are due at the same time, even if it is always due.
+        data = Data(current.cells.updated(at, cell), (current.wakes - at).updated(at, now + lease.toMillis))
+        Claim(partition, key, cell.version, cell.value)
     }
   }
 
   /**
     * When the next key can be taken, which is in the past if one can be taken now.
     */
-  def nextWake: Option[Long] = data.get.wakes.valuesIterator.minOption
-
-  @tailrec private def update[A](change: Data => (Data, A)): A = {
-    val before     = data.get
-    val (after, a) = change(before)
-    if (data.compareAndSet(before, after)) a else update(change)
-  }
+  def nextWake: Option[Long] = data.wakes.valuesIterator.minOption
 }
 
 private[crucible] object InMemoryStore {
@@ -68,11 +70,11 @@ private[crucible] object InMemoryStore {
     * What a key has besides its wake time.
     */
   final private case class Cell(version: Long, value: Option[String], entries: Vector[Entry]) {
-    def write(put: Option[String], append: Vector[String], trim: Long): Cell =
+    def write(change: Change): Cell =
       Cell(
-        version + put.size + append.size,
-        put.orElse(value),
-        Cell.after(trim, entries ++ append.zipWithIndex.map((text, i) => Entry(version + i + 1, text)))
+        version + change.put.size + change.append.size,
+        change.put.orElse(value),
+        Cell.after(change.trim.getOrElse(0L), entries ++ change.append.zipWithIndex.map((text, i) => Entry(version + i + 1, text)))
       )
   }
 
@@ -87,18 +89,5 @@ private[crucible] object InMemoryStore {
   // The wake times are in the order in which they were added, so that a test runs in the same order each time.
   final private case class Data(cells: Map[(Partition, Key), Cell], wakes: TreeSeqMap[(Partition, Key), Long]) {
     def cell(partition: Partition, key: Key): Cell = cells.getOrElse((partition, key), Cell.Empty)
-
-    def update(partition: Partition, key: Key)(change: Cell => Cell): Data =
-      copy(cells = cells.updated((partition, key), change(cell(partition, key))))
-
-    def wake(at: (Partition, Key), wake: Wake, now: Long): Data = {
-      val time = wakes.get(at)
-      val next = wake match {
-        case Wake.Start          => time.orElse(Some(now))
-        case Wake.Advance(delay) => Some(time.fold(now + delay.toMillis)(_.min(now + delay.toMillis)))
-        case Wake.Set(delay)     => delay.map(now + _.toMillis)
-      }
-      copy(wakes = next.fold(wakes - at)(wakes.updated(at, _)))
-    }
   }
 }

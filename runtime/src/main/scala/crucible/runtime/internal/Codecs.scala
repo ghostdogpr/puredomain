@@ -1,15 +1,18 @@
 package crucible.runtime.internal
 
+import java.math.MathContext
+
 import scala.compiletime.summonFrom
 
 import com.github.plokhotnyuk.jsoniter_scala.core.{JsonReader, JsonValueCodec, JsonWriter}
+import com.github.plokhotnyuk.jsoniter_scala.macros.{CodecMakerConfig, JsonCodecMaker}
 
 import crucible.Duration
 
 /**
   * The codecs of the types of models that jsoniter-scala can't derive: `Unit`, which is the context and the reply of many
-  * models, and `Duration`, whose constructor is private to crucible. It is public because the derived format, which is
-  * inlined in the application, uses it.
+  * models, and `Duration`, whose constructor only crucible can call. It also has that of `BigDecimal`, since the derived one rounds
+  * what it reads. It is public because the derived format, which is inlined in the application, uses it.
   */
 object Codecs {
   val unit: JsonValueCodec[Unit] = new JsonValueCodec[Unit] {
@@ -21,10 +24,14 @@ object Codecs {
     def decodeValue(in: JsonReader, default: Unit): Unit = in.skip()
   }
 
-  val duration: JsonValueCodec[Duration] = new JsonValueCodec[Duration] {
-    def nullValue: Duration                                      = Duration(0L)
-    def encodeValue(value: Duration, out: JsonWriter): Unit      = out.writeVal(value.millis)
-    def decodeValue(in: JsonReader, default: Duration): Duration = Duration(in.readLong())
+  val duration: JsonValueCodec[Duration] = JsonCodecMaker.make(CodecMakerConfig.withInlineOneValueClasses(true))
+
+  val bigDecimal: JsonValueCodec[BigDecimal] = new JsonValueCodec[BigDecimal] {
+    def nullValue: BigDecimal                                        = BigDecimal(0)
+    def encodeValue(value: BigDecimal, out: JsonWriter): Unit        = out.writeVal(value)
+    // It has the default context again, which its later operations round to, unless it has more digits.
+    def decodeValue(in: JsonReader, default: BigDecimal): BigDecimal =
+      BigDecimal.exact(in.readBigDecimal(default, MathContext.UNLIMITED, Int.MaxValue, Int.MaxValue).bigDecimal)
   }
 
   /**

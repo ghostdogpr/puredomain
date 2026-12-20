@@ -111,9 +111,9 @@ abstract class IsolationSpec extends RuntimeSuite {
     }
   }
 
-  test("a handling isn't run again while its runtime does a fold that takes longer than its lease") {
+  test("a fold that takes longer than its lease, and a handling that runs meanwhile, aren't done again by another runtime") {
     val (store, open) = (newStore(), new CountDownLatch(1))
-    val slow          = store.node()
+    val (slow, other) = (store.node(), store.node())
     val carrier       = FakeCarrier(open.await())
     val model         = crucible.Model[Unit](Points, Referral, Card, Parcel)(Activity, Shipping)
     val sender        = Runtime(model, store, carrier)
@@ -125,9 +125,9 @@ abstract class IsolationSpec extends RuntimeSuite {
       val gets = slow.calls { case Call.Get => }
       Abort(sender.send(Referral("ann", Referral.Command.Refer((1 to 40).map(n => s"friend $n").toList)))): Unit
       eventually(slow.calls { case Call.Get => } > gets, true)
-      useRuntimes(Runtime.withLease(1.second)(model, store.node(), carrier)) {
+      useRuntimes(Runtime.withLease(1.second)(model, other, carrier)) {
         Thread.sleep(1800)
-        assertEquals(carrier.parcels, List("a"))
+        assertEquals((carrier.parcels, other.calls { case Call.Get => }), (List("a"), 0))
         open.countDown()
       }
     }

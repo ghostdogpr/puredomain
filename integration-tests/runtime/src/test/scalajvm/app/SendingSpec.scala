@@ -3,6 +3,7 @@ package app
 import java.io.IOException
 
 import com.github.plokhotnyuk.jsoniter_scala.core.{JsonReader, JsonValueCodec, JsonWriter}
+import com.github.plokhotnyuk.jsoniter_scala.macros.JsonCodecMaker
 import fixtures.*
 import fixtures.Account.{Closed, Command, Insufficient}
 
@@ -68,7 +69,11 @@ abstract class SendingSpec extends RuntimeSuite {
     useRuntimes(a, b) {
       assertEquals(List(a, b, a).map(sendFirst(2, "1")), List(50, 50, 50))
       intercept[IdReuse](sendFirst(4, "1")(b)): Unit
-      assertEquals(intercept[IllegalStateException](sendFirst(2, "2")(a)).getMessage, "a bug")
+      // It isn't an exception, which `intercept` lets through.
+      val error =
+        try sendFirst(2, "2")(a)
+        catch { case error: ExceptionInInitializerError => error.getMessage }
+      assertEquals(error, "a bug")
     }
   }
 
@@ -145,6 +150,12 @@ abstract class SendingSpec extends RuntimeSuite {
   }
 
   test("a value that can't be encoded is a CodecFailure, and nothing is saved") {
+    val baskets                = Runtime(Baskets, newStore())
+    val deep                   = (1 to 100000).foldLeft(Basket.Wrap.Paper)((wrap, _) => Basket.Wrap.Box(Some(wrap), Nil, Map.empty))
+    useRuntimes(baskets) {
+      intercept[CodecFailure](baskets.send(Basket("deep", Basket.Command.Pack(deep)))): Unit
+      assertEquals(baskets.query(Basket.contents("deep")), Basket.State())
+    }
     val cells                  = Runtime(Cells, newStore())
     def set(state: Cell.State) = Cell("a", Cell.Command.Set(state))
     useRuntimes(cells) {
@@ -172,14 +183,17 @@ abstract class SendingSpec extends RuntimeSuite {
     val many            = (1 to 2000).map(_.toString).toSet
     val box             = Basket.Wrap.Box(Some(Basket.Wrap.Paper), Nil, Map.empty)
     val boxes           = Basket.Wrap.Box(Some(box), List(box, Basket.Wrap.Paper), Map(box -> box, Basket.Wrap.Paper -> box))
+    val weight          = BigDecimal.exact("1234567890.12345678901234567890123456789012345678901")
     val fill            = Basket("large", Basket.Command.Fill(Set("a" * 5000000)))
     useRuntimes(first, second) {
       first.send(Basket("emptied", Basket.Command.Empty))
       first.send(Basket("filled", Basket.Command.Fill(many)))
       first.send(Basket("packed", Basket.Command.Pack(boxes)))
+      first.send(Basket("weighed", Basket.Command.Weigh(weight)))
       assertEquals(second.query(Basket.contents("emptied")), Basket.State(Set.empty, None))
       assertEquals(second.query(Basket.contents("filled")).items, many)
       assertEquals(second.query(Basket.contents("packed")).wrap, boxes)
+      assertEquals(second.query(Basket.contents("weighed")).weight, weight)
       // The second runtime compares it with what it reads in the receipt of the first one.
       List(first, second).foreach(_.send(fill, id = "1"))
     }
@@ -195,6 +209,13 @@ abstract class SendingSpec extends RuntimeSuite {
     useRuntimes(reminders) {
       val start = Reminder("a", Reminder.Command.Start(crucible.hours(1)))
       assertEquals(intercept[CodecFailure](Abort(reminders.send(start, "ann", id = "1"))).cause.getMessage, "the given codec")
+    }
+    // That of one case of an enum says nothing of which case it is.
+    given JsonValueCodec[Basket.Command.Weigh] = JsonCodecMaker.make
+    val baskets = Runtime(Baskets, newStore())
+    useRuntimes(baskets) {
+      (1 to 2).foreach(_ => baskets.send(Basket("a", Basket.Command.Weigh(2)), id = "1"))
+      assertEquals(baskets.query(Basket.contents("a")).weight, BigDecimal(2))
     }
   }
 }

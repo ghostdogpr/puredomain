@@ -5,6 +5,7 @@ import scala.quoted.*
 import purelogic.{Abort, StateReader, Writer}
 
 import crucible.*
+import crucible.internal.Members.union
 import crucible.internal.TransitionTrees.{peel, transitions}
 
 /**
@@ -54,6 +55,11 @@ private[crucible] object MachineReader {
       symbol.flags.is(Flags.Sealed) && (symbol.flags.is(Flags.Abstract) || symbol.flags.is(Flags.Trait))
 
     private def casesOf(t: TypeRepr, family: Family): List[Case] = {
+      // Of a generic family such as Phase[A], the type Phase[Draft] leaves out the cases that extend Phase[Paid].
+      def isPossible(c: Case): Boolean       = t.dealias match {
+        case applied: AppliedType => c.tpe <:< applied || (c.tpe.typeArgs.nonEmpty && applies(c, applied))
+        case _                    => true
+      }
       def leaves(symbol: Symbol): List[Case] = symbol.children.flatMap { c =>
         // A sealed type with a local or anonymous subclass lists itself as a child.
         if (c == symbol)
@@ -78,11 +84,11 @@ private[crucible] object MachineReader {
       val symbol                             = t.dealias.typeSymbol
       if (!isGrouping(symbol) && !symbol.flags.is(Flags.Enum))
         report.errorAndAbort(
-          s"${symbol.name} must be an enum, a sealed trait or a sealed abstract class, so that its ${family.label} are known.",
+          s"${show(t)} must be an enum, a sealed trait or a sealed abstract class, so that its ${family.label} are known.",
           position(symbol)
         )
       // A case under two sealed groups is reached twice.
-      val cases                              = leaves(symbol).distinctBy(_.symbol)
+      val cases                              = leaves(symbol).distinctBy(_.symbol).filter(isPossible)
       if (family.isDisjoint) cases.foreach { c =>
         cases.find(d => d.symbol != c.symbol && c.tpe <:< d.tpe).foreach { d =>
           report.errorAndAbort(
@@ -115,12 +121,6 @@ private[crucible] object MachineReader {
       case d                             => List(Case(d.typeSymbol, d))
     }
 
-    private def union(t: TypeRepr): List[TypeRepr] = t.dealias match {
-      case OrType(a, b)                    => union(a) ++ union(b)
-      case d if d =:= TypeRepr.of[Nothing] => Nil
-      case d                               => List(d)
-    }
-
     private def within(all: List[Case], t: TypeRepr): List[Case] =
       union(t).flatMap(d => all.filter(c => c.tpe <:< d || d <:< c.tpe || applies(c, d))).distinct
 
@@ -130,8 +130,6 @@ private[crucible] object MachineReader {
       case _              => false
     }
 
-    private def narrowedCases(all: List[Case], whole: TypeRepr, t: TypeRepr): List[Case] = if (whole <:< t) Nil else within(all, t)
-
     // A rejection that no case matches keeps its type as a label, so that the graph never hides it.
     private def labels(t: TypeRepr): List[String] = union(t).flatMap { d =>
       within(errors, d) match {
@@ -140,23 +138,17 @@ private[crucible] object MachineReader {
       }
     }.distinct
 
-    private def constructedClass(t: Term): Option[Symbol] = peel(t) match {
-      case Inlined(_, _, body)                                                                                 => constructedClass(body)
-      case Apply(fn, _)                                                                                        => constructedClass(fn)
-      case TypeApply(fn, _)                                                                                    => constructedClass(fn)
-      case Select(New(tpt), _)                                                                                 => Some(tpt.tpe.typeSymbol)
-      case s @ Select(ref, "apply") if ref.symbol.flags.is(Flags.Module) && s.symbol.flags.is(Flags.Synthetic) => Some(ref.symbol.companionClass)
-      case r @ (Ident(_) | Select(_, _)) if r.symbol.isTerm && !r.symbol.isDefDef                              => Some(r.symbol)
-      case _                                                                                                   => None
+    // A new case of an enum has its own type, but for the ascription to the enum that the compiler adds, which `peel` removes.
+    private def caseFor(all: List[Case], t: Term): Option[Case] = peel(t) match {
+      case Inlined(_, _, body) => caseFor(all, body)
+      case term                =>
+        val tpe = term.tpe.widenByName
+        all.find(c => if (c.tpe.isSingleton) tpe <:< c.tpe else tpe.typeSymbol == c.symbol)
     }
 
-    private def caseFor(all: List[Case], t: Term): Option[Case] =
-      constructedClass(t).flatMap(s => all.find(_.symbol == s)).orElse(singleton(all, t.tpe))
-
-    private def singleton(all: List[Case], t: TypeRepr): Option[Case] = t.widenByName match {
-      case r: TermRef => all.find(_.symbol == r.termSymbol).orElse(singleton(all, r.qualifier.memberType(r.termSymbol)))
-      case _          => None
-    }
+    // The cases that `t` can be, or none when its type is that of the `whole` family.
+    private def casesFor(all: List[Case], whole: TypeRepr, t: Term): List[Case] =
+      caseFor(all, t).fold(if (whole <:< t.tpe.widen) Nil else within(all, t.tpe.widen))(List(_))
 
     // An expression inlined from an inline method is reported at the user's call.
     private def leaves(t: Term, call: Option[Position] = None): List[Leaf] = t match {
@@ -171,50 +163,68 @@ private[crucible] object MachineReader {
 
     private type Leaf = (term: Term, at: Position)
 
-    private def targets(leaf: Leaf): List[Case] = caseFor(states, leaf.term).fold {
-      val tpe = leaf.term.tpe.widen
-      narrowedCases(states, TypeRepr.of[S], tpe) match {
-        case Nil   =>
-          report.errorAndAbort(
-            s"Can't tell which state this is from its type, ${show(tpe)}: build a case of ${TypeRepr.of[S].dealias.typeSymbol.name} here or ascribe it a case or a union of cases. To stay in the state, return state.",
-            leaf.at
-          )
-        case cases => cases
-      }
-    }(List(_))
+    private def targets(leaf: Leaf): List[Case] = casesFor(states, TypeRepr.of[S], leaf.term) match {
+      case Nil   =>
+        report.errorAndAbort(
+          s"Can't tell which state this is from its type, ${show(leaf.term.tpe.widen)}: build a case of ${TypeRepr.of[S].dealias.typeSymbol.name} here or ascribe it a case or a union of cases. To stay in the state, return state.",
+          leaf.at
+        )
+      case cases => cases
+    }
 
     // Inlining binds arguments to proxies, vals or defs for by-name ones, so they are followed back to the argument.
-    private def rejections(body: Term): List[String] = {
-      val abort                            = TypeRepr.of[Abort[?]].typeSymbol
-      val either                           = TypeRepr.of[Either[?, ?]].typeSymbol
-      val methods                          = Set("fail", "ensure", "ensureNot", "extractOption", "extractEither")
-      val nodes                            = trees(body)
-      val proxies                          = nodes.collect {
-        case v @ ValDef(_, _, Some(rhs))      => v.symbol -> rhs
-        case d @ DefDef(_, Nil, _, Some(rhs)) => d.symbol -> rhs
+    private def rejections(body: Tree): List[String] = {
+      val abort                                                      = TypeRepr.of[Abort[?]].typeSymbol
+      val either                                                     = TypeRepr.of[Either[?, ?]].typeSymbol
+      val nodes                                                      = trees(body)
+      val proxies                                                    = nodes.collect {
+        case v @ ValDef(_, _, Some(rhs)) if !v.symbol.flags.is(Flags.Mutable) => v.symbol -> rhs
+        case d @ DefDef(_, Nil, _, Some(rhs))                                 => d.symbol -> rhs
       }.toMap
-      def resolve(t: Term): Term           = peel(t) match {
+      // What functions inside the body receive, such as the Abort that handles a rejection there.
+      val received                                                   = nodes.collect { case d: DefDef => d.termParamss.flatMap(_.params.map(_.symbol)) }.flatten.toSet
+      def resolve(t: Term): Term                                     = peel(t) match {
         case ref: Ident => proxies.get(ref.symbol).fold(ref)(resolve)
         case other      => other
       }
-      def abortsOf(fn: Term): List[String] = fn.tpe.widen match {
-        case MethodType(_, params, _) =>
+      def isReceived(t: Term): Boolean                               = received(resolve(t).symbol)
+      def isLocal(method: Term): Boolean                             = method match {
+        case Select(receiver, _) => isReceived(receiver)
+        case TypeApply(fn, _)    => isLocal(fn)
+        case _                   => false
+      }
+      def abortsOf(method: TypeRepr, args: List[Term]): List[String] = method.widen match {
+        case MethodType(_, params, result) =>
           params
             .map(_.widenByName.dealias)
-            .collect { case AppliedType(tycon, List(x)) if tycon.typeSymbol == abort => labels(x) }
-            .flatten
-        case _                        => Nil
+            .zip(args)
+            .collect { case (AppliedType(tycon, List(x)), arg) if tycon.typeSymbol == abort && !isReceived(arg) => labels(x) }
+            .flatten ++ abortsOf(result, args.drop(params.size))
+        case _                             => Nil
+      }
+      // A method can call itself, so each is followed once.
+      def errorsIn(t: Term, seen: Set[Symbol]): List[String]         = leaves(t).flatMap { leaf =>
+        caseFor(errors, leaf.term).map(_.name).map(List(_)).getOrElse {
+          val error = peel(leaf.term)
+          proxies.get(error.symbol).filterNot(_ => seen(error.symbol)).fold(labels(error.tpe.widen))(errorsIn(_, seen + error.symbol))
+        }
       }
       nodes.flatMap {
-        case Apply(fn, _ :+ last) if methods(fn.symbol.name) && fn.symbol.owner == abort =>
-          val error = resolve(last)
-          if (fn.symbol.name == "extractEither") error.tpe.widen.baseType(either) match {
+        case Apply(fn, _) if fn.symbol.owner == abort && isLocal(fn) => Nil
+        case Apply(fn, _ :+ last) if fn.symbol.owner == abort        =>
+          // The branches of an `if` can be a Left and a Right, whose union has no type arguments.
+          if (fn.symbol.name == "extractEither") union(resolve(last).tpe.widen).map(_.baseType(either)).flatMap {
             case AppliedType(_, List(left, _)) => labels(left)
             case _                             => Nil
           }
-          else caseFor(errors, error).fold(labels(error.tpe.widen))(c => List(c.name))
-        case Apply(fn, _)                                                                => abortsOf(fn)
-        case _                                                                           => Nil
+          else errorsIn(last, Set.empty)
+        case Apply(fn, args)                                         => abortsOf(fn.tpe, args)
+        case Unapply(fn, givens, _)                                  =>
+          fn.tpe.widen match {
+            case MethodType(_, _, result) => abortsOf(result, givens)
+            case _                        => Nil
+          }
+        case _                                                       => Nil
       }.distinct
     }
 
@@ -223,74 +233,56 @@ private[crucible] object MachineReader {
     }.foldTree(Nil, t)(Symbol.spliceOwner).reverse
 
     private def matchesOf(all: List[Case], whole: TypeRepr, wildcard: List[Case])(p: Tree): MachineAnalysis.Matched = {
-      def some(cases: List[Case], p: Tree)                         =
-        if (cases.isEmpty)
-          report.errorAndAbort("Can't tell which cases this pattern matches: match a case by its constructor, its name or its type.", p.pos)
-        else cases.map(_.name)
-      def leaf(p: Tree, names: List[String], covers: List[String]) =
-        MachineAnalysis.Matched(names, covers, names.filterNot(covers.contains).map(n => (name = n, pattern = oneLine(p))))
-      def loop(p: Tree): MachineAnalysis.Matched                   = p match {
-        case Wildcard()                                   => MachineAnalysis.Matched(wildcard.map(_.name), all.map(_.name), Nil)
-        case Bind(_, inner)                               => loop(inner)
-        case Alternatives(ps)                             =>
-          val each   = ps.map(loop)
-          val covers = each.flatMap(_.covers).distinct
-          MachineAnalysis.Matched(each.flatMap(_.names).distinct, covers, each.flatMap(_.restricted).filterNot(r => covers.contains(r.name)))
-        case TypedOrTest(inner, tpt) if whole <:< tpt.tpe => loop(inner)
-        case TypedOrTest(inner, tpt)                      =>
-          val names = some(within(all, tpt.tpe), p)
-          // A user's extractor may reject any value, so it covers no case.
-          inner match {
-            case Unapply(fun, _, _) if !fun.symbol.flags.is(Flags.Synthetic) => leaf(p, names, Nil)
-            case _                                                           =>
-              leaf(p, names, loop(inner).covers.intersect(all.filter(c => names.contains(c.name) && passes(c, tpt.tpe)).map(_.name)))
+      def named(p: Tree, cases: List[Case]): List[(name: String, pattern: String)] = cases.map(c => (c.name, oneLine(p)))
+      def parts(p: Tree): List[(name: String, pattern: String)]                    = p match {
+        case Wildcard()                                   => named(p, wildcard)
+        case Bind(_, inner)                               => parts(inner)
+        case Alternatives(ps)                             => ps.flatMap(parts)
+        case TypedOrTest(inner, tpt) if whole <:< tpt.tpe => parts(inner)
+        case _                                            =>
+          val cases = p match {
+            case TypedOrTest(_, tpt)                                        => within(all, tpt.tpe)
+            case Unapply(fun, _, _) if fun.symbol.flags.is(Flags.Synthetic) => all.filter(_.symbol == fun.symbol.owner.companionClass)
+            case t: Term                                                    => casesFor(all, whole, t)
+            case _                                                          => Nil
           }
-        case Unapply(fun, _, ps)                          =>
-          val names = some(if (fun.symbol.flags.is(Flags.Synthetic)) all.filter(_.symbol == fun.symbol.owner.companionClass) else Nil, p)
-          leaf(p, names, if (product(fun).exists(anyFields(_, ps))) names else Nil)
-        case t: Term                                      =>
-          caseFor(all, t).fold(leaf(p, some(narrowedCases(all, whole, t.tpe.widen), p), Nil))(c => leaf(p, List(c.name), List(c.name)))
-        case _                                            => leaf(p, some(Nil, p), Nil)
+          if (cases.isEmpty)
+            report.errorAndAbort("Can't tell which cases this pattern matches: match a case by its constructor, its name or its type.", p.pos)
+          named(p, cases)
       }
-      loop(p)
+      MachineAnalysis.Matched(parts(p), all.filter(c => matchesAll(p, c.tpe)).map(_.name))
     }
 
-    // The case class is read from the parameter, because an unapply compiled by Scala 2 returns an Option. An
-    // unapplySeq is left out, since its patterns may fix the number of values.
-    private def product(fun: Term): Option[TypeRepr] = fun.tpe.widen match {
-      case MethodType(_, List(scrutinee), _) if fun.symbol.flags.is(Flags.Synthetic) && fun.symbol.name == "unapply" => Some(scrutinee)
-      case _                                                                                                         => None
-    }
-
-    private def anyFields(product: TypeRepr, ps: List[Tree]): Boolean =
-      ps.corresponds(product.typeSymbol.caseFields.map(product.memberType))(anyValue)
-
-    // A type test on a generic type only checks the class.
-    private def passes(c: Case, t: TypeRepr): Boolean = t match {
-      case _: AppliedType => c.tpe.derivesFrom(t.typeSymbol)
-      case _              => c.tpe <:< t
-    }
-
-    private def anyValue(p: Tree, field: TypeRepr): Boolean = p match {
+    // Whether `p` matches every value of type `t`. An extractor of the user may reject any of them.
+    private def matchesAll(p: Tree, t: TypeRepr): Boolean = p match {
       case Wildcard()              => true
-      case Bind(_, inner)          => anyValue(inner, field)
-      case Alternatives(ps)        => ps.exists(anyValue(_, field))
-      case TypedOrTest(inner, tpt) => field <:< tpt.tpe && anyValue(inner, field)
+      case Bind(_, inner)          => matchesAll(inner, t)
+      case NamedArg(_, inner)      => matchesAll(inner, t)
+      case Alternatives(ps)        => ps.exists(matchesAll(_, t))
+      // A type test on a generic type only checks the class, except that of an array.
+      case TypedOrTest(inner, tpt) =>
+        (t <:< tpt.tpe || (tpt.tpe.typeArgs.nonEmpty && !(tpt.tpe <:< TypeRepr.of[Array[?]]) && t.derivesFrom(tpt.tpe.typeSymbol))) && matchesAll(
+          inner,
+          t
+        )
       case Unapply(fun, _, ps)     =>
-        product(fun).exists(c => field <:< c && anyFields(c, ps))
-      case NamedArg(_, inner)      => anyValue(inner, field)
+        fun.tpe.widen match {
+          // The case class is read from the parameter, because an unapply compiled by Scala 2 returns an Option. An
+          // unapplySeq is left out, since its patterns may fix the number of values.
+          case MethodType(_, List(product), _) if fun.symbol.flags.is(Flags.Synthetic) && fun.symbol.name == "unapply" =>
+            t.derivesFrom(product.typeSymbol) && ps.corresponds(product.typeSymbol.caseFields.map(product.memberType))(matchesAll)
+          case _                                                                                                       => false
+        }
+      case value: Term             => t.isSingleton && value.tpe <:< t
       case _                       => false
     }
 
     // Messages show types without the annotations of capture checking.
-    private def show(t: TypeRepr): String = t.dealias match {
-      case AnnotatedType(t, _) => show(t)
-      case t                   => t.show(using Printer.TypeReprShortCode)
-    }
+    private def show(t: TypeRepr): String = t.dealias.show(using Printer.TypeReprShortCode)
 
     private def oneLine(t: Tree): String = t.pos.sourceCode.getOrElse(t.show).replaceAll("\\s*\n\\s*", " ")
 
-    private def start(initial: Expr[S]): Case = targets((term = initial.asTerm, at = initial.asTerm.pos)) match {
+    private def start(initial: Expr[S]): Case = leaves(initial.asTerm).flatMap(targets).distinct match {
       case List(c) => c
       case _       => report.errorAndAbort("The initial state must be one case.", initial.asTerm.pos)
     }
@@ -300,9 +292,9 @@ private[crucible] object MachineReader {
     private def reportProblems(d: MachineAnalysis[Position]): Unit = {
       val call               = Position.ofMacroExpansion
       def place(p: Position) = s"${p.sourceFile.name}:${p.startLine + 1}"
-      val graph              = d.graph.problems.map(p => p.message + states.find(_.name == p.state).flatMap(_.symbol.pos).fold("")(at => s" (${place(at)})"))
+      val graph              = d.graphProblems.map(p => p.message + states.find(_.name == p.state).flatMap(_.symbol.pos).fold("")(at => s" (${place(at)})"))
       if (graph.nonEmpty) {
-        val declaring = Iterator.iterate(Symbol.spliceOwner)(_.owner).takeWhile(!_.isNoSymbol).find(_.flags.is(Flags.Module))
+        val declaring = Iterator.iterate(Symbol.spliceOwner)(_.owner).takeWhile(!_.isNoSymbol).find(_.isClassDef)
         val name      = declaring.fold("?")(_.name.stripSuffix("$"))
         report.error(graph.mkString(s"The graph of $name has problems:\n  - ", "\n  - ", ""), Position(call.sourceFile, call.start, call.start))
       }
@@ -318,55 +310,27 @@ private[crucible] object MachineReader {
     // Whether `symbol` is the state that a transition reads, which it returns to stay in it.
     private def isCurrent(symbol: Symbol): Boolean = symbol.name == "state" && symbol.owner == TypeRepr.of[Decider].typeSymbol
 
-    private def reportDecidesOnly(part: String, at: Position): Unit = report.error(
-      s"$part can't reject the command, emit an event, schedule a command or run a transition, since it only decides whether the case applies: do it in the transition.",
-      at
-    )
-
-    private def notCases(t: Term): Nothing = report.errorAndAbort(
-      t match {
-        case _: Inlined =>
-          "The commands of a state can't come from an inline method called with arguments. Share them with an outer case that names the states, such as case Draft(_) | Placed(_, _), or call a helper from a case in each state."
-        case _: Match   =>
-          "Write the commands of a state as a case block, such as { case Pay(amount) => ... }. A match on another value can't choose them, but a transition can match on it."
-        case _          =>
-          "Write the commands of a state as a case block, such as { case Pay(amount) => ... }. A state shares the transitions of others through an outer case that names them all, such as case Draft(_) | Placed(_, _)."
-      },
-      t.pos
-    )
-
-    private def casesOf(t: Term): List[CaseDef] = peel(t) match {
-      case f @ Block(List(DefDef(_, List(TermParamClause(List(k))), _, Some(rhs))), Closure(_, _)) if f.tpe <:< TypeRepr.of[PartialFunction[?, ?]] =>
-        peel(rhs) match {
-          case Match(x, cs) if peel(x).symbol == k.symbol => cs
-          case other                                      => notCases(other)
-        }
-      case other                                                                                                                                   => notCases(other)
-    }
-
     def states[Ev: Type, Ctx: Type, Id: Type](
       initial: Expr[S],
       cases: Expr[Transitions[S, C, E, Ev, Ctx, Id]]
     ): Expr[Machine[S, C, E, Ev, Ctx, Id]] = {
-      val (capabilities, outers) = transitions(cases.asTerm)
-      // Guards run before a transition is chosen, so they can't reject.
-      val effects                = Set(capabilities.writer, capabilities.deadlines)
-      val read                   = outers.map(oc => (oc, casesOf(oc.rhs)))
-      val inners                 = read.flatMap(_._2)
-      (outers ++ inners).flatMap(_.guard).foreach { g =>
-        if (rejections(g).nonEmpty || trees(g).exists(t => effects.contains(t.symbol))) reportDecidesOnly("A guard", g.pos)
-      }
-      // Patterns also run before a transition is chosen, so they can't use the Abort.
-      val running                = effects + capabilities.abort
-      (outers ++ inners).flatMap(cd => trees(cd.pattern)).collect { case u: Unapply => u }.foreach { u =>
-        if ((u.fun :: u.implicits).flatMap(trees).exists(t => running.contains(t.symbol))) reportDecidesOnly("A pattern", u.pos)
-      }
-      val analysis               = MachineAnalysis(
+      val (capabilities, current, outers) = transitions(cases.asTerm)
+      // Guards and patterns run before a transition is chosen, so they can't reject.
+      val effects                         = Set(capabilities.writer, capabilities.deadlines)
+      for {
+        cd           <- outers.map(_.state) ++ outers.flatMap(_.commands)
+        (part, tree) <- cd.guard.map(("A guard", _)).toList :+ ("A pattern", cd.pattern)
+        if rejections(tree).nonEmpty || trees(tree).exists(t => effects.contains(t.symbol))
+      } report.error(
+        s"$part can't reject the command, emit an event, schedule a command or run a transition, since it only decides whether the case applies: do it in the transition.",
+        tree.pos
+      )
+      val analysis                        = MachineAnalysis(
         states.map(_.name),
         start(initial).name,
-        read.map { (oc, ics) =>
-          val bound          = Some(oc.pattern).collect { case b: Bind => b.symbol }
-          def stays(t: Term) = bound.contains(peel(t).symbol) || isCurrent(peel(t).symbol)
+        outers.map { (oc, _, _, ics) =>
+          val names          = current :: List(oc.pattern).collect { case b: Bind => b.symbol }
+          def stays(t: Term) = names.contains(peel(t).symbol) || isCurrent(peel(t).symbol)
           // A wildcard names no state, since unnamed states are final, and every command.
           MachineAnalysis.Outer(
             oc.pos,
@@ -378,8 +342,7 @@ private[crucible] object MachineReader {
                 ic.pos,
                 matchesOf(commands, TypeRepr.of[C], commands)(ic.pattern),
                 ic.guard.map(oneLine),
-                go.flatMap(targets).map(_.name).distinct,
-                stay.nonEmpty,
+                go.flatMap(targets).map(c => Some(c.name)) ++ stay.map(_ => None),
                 rejections(ic.rhs)
               )
             }
@@ -387,7 +350,7 @@ private[crucible] object MachineReader {
         }
       )
       reportProblems(analysis)
-      val finals                 = states.filter(c => analysis.finalStates.contains(c.name)).map(_.tpe.asType)
+      val finals                          = analysis.graph.finalStates.flatMap(name => states.find(_.name == name)).map(_.tpe.asType)
       // The decision is a method, because the capture checker doesn't check the body of a lambda that a macro generates.
       '{
         def decide(
@@ -427,6 +390,12 @@ private[crucible] object MachineReader {
 
   given ToExpr[Graph] with {
     def apply(g: Graph)(using Quotes): Expr[Graph] =
-      '{ Graph(${ Expr(g.initial) }, ${ Expr(g.states) }, ${ Expr(g.transitions) }) }
+      '{ Graph(${ Expr(g.initial) }, ${ Expr(g.states) }, ${ Expr.ofList(g.transitions.grouped(50).map(part).toList) }.flatten) }
+
+    // A large graph doesn't fit in one method of the JVM, so each part of it has its own.
+    private def part(transitions: List[Graph.Transition])(using Quotes): Expr[List[Graph.Transition]] = '{
+      def part: List[Graph.Transition] = ${ Expr(transitions) }
+      part
+    }
   }
 }

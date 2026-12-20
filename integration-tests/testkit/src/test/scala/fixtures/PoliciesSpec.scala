@@ -15,7 +15,7 @@ class PoliciesSpec extends munit.FunSuite {
     }
   }
 
-  final private class FakeMail extends Mail {
+  private class FakeMail extends Mail {
     val written                                              = mutable.ListBuffer.empty[(String, String)]
     def write(to: String, text: String)(using CallKey): Unit = written += ((to, text))
   }
@@ -66,6 +66,14 @@ class PoliciesSpec extends munit.FunSuite {
     assertEquals(runtime.query(Refund.transfers("ann")), Right(List("t-ann-10")))
   }
 
+  test("each call in a method that a policy's cases share has its own key") {
+    val (transfers, notices) = (new FakeTransfers, new FakeNotices)
+    val runtime              = TestRuntime(Model[Unit](Refund)(Halves), transfers, notices)
+    runtime.send(Refund("ann", Refund.Command.Ask(5)))
+    assertEquals(transfers.calls.map(_.amount).toList, List(2, 3))
+    assertEquals((transfers.calls.map(_.key) ++ notices.keys).toSet.size, 4)
+  }
+
   test("a policy that fails doesn't fail its command, and is tried again as its retries say, then its event is a dead letter") {
     val transfers = new FakeTransfers
     val runtime   = TestRuntime(Refunding, transfers, new FakeNotices)
@@ -81,6 +89,34 @@ class PoliciesSpec extends munit.FunSuite {
       runtime.deadLetters.map(l => (l.policy, l.aggregate, l.instance, l.event, l.error, l.attempts)),
       List(("Refunds", "Refund", "ann", "Asked(10)", "java.lang.IllegalStateException: the bank is down", 3))
     )
+  }
+
+  test("a policy that fails with an error that isn't an exception, or is interrupted, is tried again too") {
+    for (error <- List(new ExceptionInInitializerError("a bug"), new InterruptedException("a timeout"))) {
+      val transfers = new Transfers { def transfer(to: String, amount: Int)(using CallKey): String = throw error }
+      val runtime   = TestRuntime(Refunding, transfers, new FakeNotices)
+      runtime.send(Refund("ann", Refund.Command.Ask(10)))
+      runtime.advance(1.minute)
+      assertEquals(runtime.deadLetters.map(l => (l.error, l.attempts)), List((error.toString, 3)))
+    }
+  }
+
+  test("the policies of an aggregate whose names differ by what comes before a space each handle its events") {
+    val mail    = new FakeMail
+    val runtime = TestRuntime(Model[Unit](Task)(`Add mail`, `Count mail`), mail)
+    runtime.send(Task("a", Task.Command.Add))
+    assertEquals(mail.written.toList.sorted, List("a" -> "added", "a" -> "counted"))
+    assertEquals(
+      intercept[IllegalArgumentException](TestRuntime(Model[Unit](Task)(`Add mail`, `Count mail`))).getMessage,
+      "Add mail needs a Mail. Give the runtime one.\nCount mail needs a Mail. Give the runtime one."
+    )
+  }
+
+  test("a policy that names a capability and another one that extends it calls the implementation of each") {
+    val (mail, fast) = (new FakeMail, new FakeMail with FastMail)
+    val runtime      = TestRuntime(Model[Unit](Task)(Express), mail, fast)
+    runtime.send(Task("a", Task.Command.Add))
+    assertEquals((mail.written.toList, fast.written.toList), (List("a" -> "added"), List("a" -> "added fast")))
   }
 
   test("the later events of an instance wait until a policy handles the first one or gives up, and those of others don't") {
@@ -245,5 +281,41 @@ class PoliciesSpec extends munit.FunSuite {
     }
     runtime.send(Task("a", Task.Command.Add))
     assertEquals((during, mail.written.toList), (Nil, List("a" -> "added", "b" -> "added")))
+  }
+}
+
+object `Add mail` extends Policy[Mail] {
+  val on = from(Task) { case (task, Task.Event.Added) => Mail.write(task, "added") }
+}
+
+/**
+  * Pays each refund in two transfers, through a method.
+  */
+object Halves extends Policy[(Transfers, Notices)] {
+  private def pay(refund: String, amount: Int): Handling[Unit] = {
+    Transfers.transfer(refund, amount): Unit
+    Notices.tell(refund, s"refunded $amount")
+  }
+
+  val on = from(Refund) {
+    case (refund, Refund.Event.Asked(amount)) =>
+      pay(refund, amount / 2)
+      pay(refund, amount - amount / 2)
+  }
+}
+
+object `Count mail` extends Policy[Mail] {
+  val on = from(Task) { case (task, Task.Event.Added) => Mail.write(task, "counted") }
+}
+
+trait FastMail extends Mail
+
+object FastMail extends Capability[FastMail]
+
+object Express extends Policy[(Mail, FastMail)] {
+  val on = from(Task) {
+    case (task, Task.Event.Added) =>
+      Mail.write(task, "added")
+      FastMail.write(task, "added fast")
   }
 }

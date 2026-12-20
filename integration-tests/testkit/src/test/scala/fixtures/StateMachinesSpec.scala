@@ -160,8 +160,20 @@ class StateMachinesSpec extends munit.FunSuite {
   }
 
   test("the text of a label is escaped for Mermaid") {
-    val graph = crucible.Graph("Off", List("Off", "On"), List(crucible.Graph.Transition("Off", "Switch", List("On"), Nil, List("a; b: #1"))))
-    assert(graph.mermaid.linesIterator.contains("  Off --> On : Switch [a#59; b#58; #35;1]"))
+    val conditions = List("a; b: #1", "f(_) * 2", "`owner`", "Set[Int](1)", "\"ann@acme.com\"", "\"$$~a~$$\"", "direction LR")
+    val switch     = crucible.Graph.Transition("Off", "Switch", List("On"), Nil, conditions)
+    val label      =
+      "Switch [a#59; b#58; #35;1, f(#95;) #42; 2, #96;owner#96;, Set[Int#93;(1), #34;ann#64;acme.com#34;, #34;#36;#36;#126;a#126;#36;#36;#34;, direction#32;LR]"
+    assertEquals(crucible.Graph("Off", List("Off", "On"), List(switch)).mermaid.linesIterator.drop(3).next(), s"  Off --> On : $label")
+  }
+
+  test("a state whose name is a word or an id of Mermaid is declared with an id") {
+    // Mermaid draws _Muted_ in italics, and reads the LR of LRU with a line before it that ends with "direction".
+    for (name <- List("Note", "root", "root_start", "_Muted_", "LRU")) {
+      val graph = crucible.Graph(name, List(name, "Noted"), List(crucible.Graph.Transition(name, "Save", List("Noted"), Nil, Nil)))
+      assert(graph.mermaid.linesIterator.contains(s"  state \"${name.replace("_", "#95;")}\" as s0"), graph.mermaid)
+      assert(graph.mermaid.linesIterator.contains("  s0 --> Noted : Save"), graph.mermaid)
+    }
   }
 
   test("a state whose name Mermaid can't read is declared with an id and drawn with its name") {
@@ -179,6 +191,64 @@ class StateMachinesSpec extends munit.FunSuite {
         |  s2 --> Published : Publish
         |  Published --> [*]""".stripMargin
     )
+  }
+
+  test("a rejection has every error that it can be in the graph, and no other, as a variable, a value that a pattern binds or a block") {
+    object Player extends StateMachine[String, Unit] {
+      enum State   {
+        case Idle, Done
+      }
+      enum Error   {
+        case NoTrack, NoSound
+        case Stuck(at: Int)
+      }
+      enum Command {
+        case Start(track: Int)
+        case Stop(failed: Option[Error])
+        case Skip(to: Int)
+        case Seek(to: Int)
+        case Eject
+      }
+      import Command.*
+
+      private object Jams { def unapply(id: String)(using purelogic.Abort[Error]): Boolean = fail(Error.NoSound) }
+
+      val machine = states(State.Idle) {
+        case State.Idle => {
+          case Start(track) =>
+            var error: Error = Error.NoTrack
+            if (track > 2) error = Error.NoSound
+            ensure(track == 1, error)
+            State.Done
+          case Stop(failed) =>
+            failed match {
+              case Some(error) => fail(error)
+              case None        => State.Done
+            }
+          case Skip(to)     =>
+            ensure(
+              to == 1,
+              if (to > 2) Error.NoTrack
+              else {
+                val at = to + 1
+                Error.Stuck(at)
+              }
+            )
+            State.Done
+          case Seek(to)     =>
+            val found = if (to > 0) Right(()) else Left(Error.NoTrack)
+            found.orFail
+            State.Done
+          case Eject        =>
+            id match {
+              case Jams() => State.Idle
+              case _      => State.Done
+            }
+        }
+      }
+    }
+    val all = List("NoTrack", "NoSound", "Stuck")
+    assertEquals(Player.machine.graph.transitions.map(_.rejections), List(all, all, List("NoTrack", "Stuck"), all, all))
   }
 
   test("a state machine declared in a method goes from state to state like any other, and reads the method's values") {
