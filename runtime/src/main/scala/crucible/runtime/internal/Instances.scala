@@ -53,7 +53,7 @@ final private[crucible] class Instances[C, D <: Decider](val aggregate: D)(
   /**
     * Decides the command of `request`, again as long as its instance changed before its outcome was saved.
     */
-  def send[E, A](request: Sent[E, A], context: aggregate.Context, as: Option[String]): Either[E, A] = {
+  def send[E, A](request: Sent[E, A], context: aggregate.Context, as: Option[CommandId[E]]): Either[E, A] = {
     val instance = instanceOf(request.id)
     new Sending(instance, request, context, as, deliver).settle(cache.get(instance))
   }
@@ -116,7 +116,7 @@ final private[crucible] class Instances[C, D <: Decider](val aggregate: D)(
     instance: Partition,
     request: Sent[E, A],
     context: aggregate.Context,
-    as: Option[String],
+    as: Option[CommandId[E]],
     keep: Vector[Deadline] -> Option[Map[Key, Change]]
   ) {
     import request.{command, id}
@@ -169,7 +169,7 @@ final private[crucible] class Instances[C, D <: Decider](val aggregate: D)(
       val changed                         = events.nonEmpty || (after.asInstanceOf[AnyRef] ne current.state.asInstanceOf[AnyRef])
       val write                           = Option.when(changed || schedule.nonEmpty || as.nonEmpty) {
         val eventTexts   = events.map(formats.event.encode)
-        val receipts     = as.map(as => receipt(as) -> Change(expect = Some(0L), put = Some(encodeReceipt(outcome, from))))
+        val receipts     = as.map(as => receipt(as.text) -> Change(expect = Some(0L), put = Some(encodeReceipt(outcome, from))))
         val kept         = formats.state match {
           case Left(_)       => Change(append = eventTexts)
           case Right(format) => Change(put = Option.when(changed)(format.encode(after)))
@@ -208,8 +208,8 @@ final private[crucible] class Instances[C, D <: Decider](val aggregate: D)(
       Records.receipt.encode(Receipt(formats.command.encode(command), from, rejection, value))
     }
 
-    private def readReceipt(): Option[(String, String)] = as.flatMap { as =>
-      val key = receipt(as)
+    private def readReceipt(): Option[(CommandId[E], String)] = as.flatMap { as =>
+      val key = receipt(as.text)
       store.get(instance, Set(key)).get(key).map(receipt => (as, receipt.text))
     }
 
@@ -221,14 +221,14 @@ final private[crucible] class Instances[C, D <: Decider](val aggregate: D)(
       Try(readReceipt()).toOption.flatten.fold(throw error)(firstOutcome(_, _))
 
     /**
-      * The outcome in the receipt `first`, which has the id `as` of this command, if it is that of the same one.
+      * The outcome in the receipt `first`, which has the id `as` of this command, if it is that of the same one, or else a rejection.
       */
-    private def firstOutcome(as: String, first: String): Either[E, A] = {
+    private def firstOutcome(as: CommandId[E], first: String): Either[E, A] = {
       val kept   = Records.receipt.decode(first)
       val isSame = formats.command.decode(kept.command) == command && formats.context.decode(kept.context) == context
       // The outcome has the types of this command's, since it is the outcome of the same one.
       if (isSame) formats.outcomes(command).decode(kept.rejection, kept.outcome).asInstanceOf[Either[E, A]]
-      else throw IdReuse(name, id.toString, as)
+      else Left(as.reject(IdReuse(name, id.toString, as.text)))
     }
   }
 }

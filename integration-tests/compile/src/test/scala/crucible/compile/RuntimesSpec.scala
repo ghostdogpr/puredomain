@@ -11,14 +11,16 @@ class RuntimesSpec extends CompileSuite {
   private def storageErrors(reasons: String*) = reasons.mkString("This model can't be stored:\n- ", "\n- ", "")
 
   test("a runtime is named from its model, and commands and queries with different rejections share an Abort that covers them") {
-    assertApplicationErrors(domain + application("""def serve(counters: Runtime[Counters.type]): Either[Counter.Closed | Counter.Full, Int] = Abort {
+    assertApplicationErrors(
+      domain + application("""def serve(counters: Runtime[Counters.type]): Either[Counter.Closed | Counter.Full | IdReuse, Int] = Abort {
                                                    |    counters.send(Counter("a", Counter.Command.Add(1)))
                                                    |    counters.send(Counter("a", Counter.Command.Add(1)), id = "1")
                                                    |    counters.query(Counter.value("a"))
                                                    |  }
                                                    |  def count(counters: Runtime[Counters.type]): Int = counters.query(Counter.count("a"))
                                                    |  def memory: Runtime[Counters.type] = Runtime(Counters, Store.inMemory())
-                                                   |  def texts(store: Store): Runtime[Counters.type] = Runtime(Counters, store)""".stripMargin))
+                                                   |  def texts(store: Store): Runtime[Counters.type] = Runtime(Counters, store)""".stripMargin)
+    )
   }
 
   test("a runtime runs an aggregate that says that it emits no event") {
@@ -28,14 +30,18 @@ class RuntimesSpec extends CompileSuite {
   }
 
   test("a command whose rejections no Abort covers fails where it is sent, whether there is none or one for others") {
-    val closed  = "This can be rejected with Closed. Call it in an Abort that covers them, as in Abort { ... }."
-    val none    = domain + application("def serve(counters: Runtime[Counters.type]) = counters.send(Counter(\"a\", Counter.Command.Add(1)))")
-    assertApplicationErrors(none, Error(lineOf(none, "def serve"), closed))
-    val another = domain + application("""def serve(counters: Runtime[Counters.type]): Either[Counter.Full, Int] = Abort {
+    def errorOf(rejections: String) = s"This can be rejected with $rejections. Call it in an Abort that covers them, as in Abort { ... }."
+    val none                        = domain + application("def serve(counters: Runtime[Counters.type]) = counters.send(Counter(\"a\", Counter.Command.Add(1)))")
+    assertApplicationErrors(none, Error(lineOf(none, "def serve"), errorOf("Closed")))
+    val another                     = domain + application("""def serve(counters: Runtime[Counters.type]): Either[Counter.Full, Int] = Abort {
                                          |    counters.query(Counter.value("a"))
                                          |    counters.send(Counter("a", Counter.Command.Add(1)), id = "1")
                                          |  }""".stripMargin)
-    assertApplicationErrors(another, Error(lineOf(another, "id = \"1\""), closed))
+    assertApplicationErrors(another, Error(lineOf(another, "id = \"1\""), errorOf("Closed | IdReuse")))
+    // A command that has no rejection of its own.
+    val once                        = aggregate().replace("Command[Closed, Int]", "Command[Nothing, Int]") +
+      application("def serve(counters: Runtime[Counters.type]) = counters.send(Counter(\"a\", Counter.Command.Add(1)), id = \"1\")")
+    assertApplicationErrors(once, Error(lineOf(once, "def serve"), errorOf("IdReuse")))
   }
 
   test("a command is sent with the context of the model, whatever its type") {

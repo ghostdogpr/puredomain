@@ -24,7 +24,12 @@ sealed trait Uncovered {
 object Uncovered {
   def report[E: Type](using Quotes): Expr[Covers[E]] = {
     import quotes.reflect.*
-    val rejections = TypeRepr.of[E].dealias.show(using Printer.TypeReprShortCode)
-    quotes.reflect.report.errorAndAbort(s"This can be rejected with $rejections. Call it in an Abort that covers them, as in Abort { ... }.")
+    val rejections = TypeRepr.of[E].dealias match {
+      // The compiler takes Any for the rejections of a command that has none, when it is sent with an id.
+      case OrType(reuse, others) if others =:= TypeRepr.of[Any] => reuse
+      case all                                                  => all
+    }
+    val names      = rejections.show(using Printer.TypeReprShortCode)
+    quotes.reflect.report.errorAndAbort(s"This can be rejected with $names. Call it in an Abort that covers them, as in Abort { ... }.")
   }
 }

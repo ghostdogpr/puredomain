@@ -1,0 +1,14 @@
+# The database of examples-app.
+services:
+  postgres:
+    image: postgres:19-alpine
+    environment:
+      POSTGRES_DB: shop
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: shop
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: pg_isready -h localhost -U shop
+      interval: 1s
+      retries: 30

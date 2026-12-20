@@ -25,13 +25,10 @@ class ContextsSpec extends munit.FunSuite {
     assertEquals(runtime.send(Document("home", Command.Edit), ann), Left(Locked))
   }
 
-  test("a command sent again with the same id but another context fails, so that its sender can't get another one's reply") {
+  test("a command sent again with the same id but another context is refused, so that its sender can't get another one's reply") {
     val runtime = newWiki()
     runtime.send(Document("home", Command.Edit), ann, id = "1")
-    assertEquals(
-      intercept[IdReuse](runtime.send(Document("home", Command.Edit), bob, id = "1")).getMessage,
-      "Document home was already sent another command, or another context, with the id 1. Give each command its own id."
-    )
+    assertEquals(runtime.send(Document("home", Command.Edit), bob, id = "1"), Left(IdReuse("Document", "home", "1")))
   }
 
   test("a query reads the context it is asked with") {

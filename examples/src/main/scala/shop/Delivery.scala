@@ -3,17 +3,22 @@ package shop
 import crucible.*
 
 /**
-  * The delivery of a checked-out order. It is packed, shipped and received, or cancelled before it ships, or lost by the
-  * carrier.
+  * The delivery of an order.
   */
 object Delivery extends StateMachine[OrderId, Customer] {
   enum State {
     case Waiting
-    case Packed(parcels: Int)
-    case Shipped(parcels: Int, tracking: String)
+    case Ready(payment: String)
+    case Packed(payment: String, parcels: Int)
+    case Shipped(payment: String, parcels: Int, tracking: String)
     case Received(by: Customer)
     case Cancelled(reason: String)
     case Lost(tracking: String)
+  }
+
+  enum Event {
+    case Cancelled(payment: String)
+    case Lost(payment: String)
   }
 
   enum Error {
@@ -21,6 +26,7 @@ object Delivery extends StateMachine[OrderId, Customer] {
   }
 
   enum Command {
+    case Prepare(payment: String)
     case Pack(parcels: Int)
     case Ship(tracking: String)
     case Receive
@@ -33,32 +39,35 @@ object Delivery extends StateMachine[OrderId, Customer] {
   import State.*
 
   val machine = states(Waiting) {
-    case Waiting              => {
-      case Pack(parcels) =>
+    case Waiting                       => {
+      case Prepare(payment) => Ready(payment)
+    }
+    case Ready(payment)                => {
+      case Pack(parcels)  =>
         ensure(parcels > 0, NoParcels)
-        Packed(parcels)
+        Packed(payment, parcels)
+      case Cancel(reason) =>
+        emit(Event.Cancelled(payment))
+        Cancelled(reason)
     }
-    case Packed(parcels)      => {
-      case Ship(tracking) => Shipped(parcels, tracking)
+    case Packed(payment, parcels)      => {
+      case Ship(tracking) => Shipped(payment, parcels, tracking)
+      case Cancel(reason) =>
+        emit(Event.Cancelled(payment))
+        Cancelled(reason)
     }
-    case Waiting | Packed(_)  => {
-      case Cancel(reason) => Cancelled(reason)
-    }
-    case Shipped(_, tracking) => {
+    case Shipped(payment, _, tracking) => {
       case Receive    => Received(context)
-      case ReportLost => Lost(tracking)
+      case ReportLost =>
+        emit(Event.Lost(payment))
+        Lost(tracking)
     }
   }
 
   override val invariants = List(
-    onState("a packed delivery has parcels") { case Packed(parcels) => parcels > 0 },
+    onState("a packed delivery has parcels") { case Packed(_, parcels) => parcels > 0 },
     onCommand("a received delivery records who received it") { case Receive => after == Received(context) }
   )
 
-  def hasArrived(order: Id): Query[Nothing, Boolean] = query(order) {
-    state match {
-      case Received(_) => true
-      case _           => false
-    }
-  }
+  def status(order: Id): Query[Nothing, State] = query(order)(state)
 }

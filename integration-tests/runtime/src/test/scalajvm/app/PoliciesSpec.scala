@@ -168,11 +168,11 @@ abstract class PoliciesSpec extends RuntimeSuite {
     val (transfers, notices) = (FakeTransfers(), FakeNotices())
     val signed               = Runtime(Signed, newStore(), transfers, notices)
     useRuntimes(signed) {
-      signed.send(Refund("ann", Ask(10)), "ann", id = "1")
+      Abort(signed.send(Refund("ann", Ask(10)), "ann", id = "1")): Unit
       eventually(notices.told.size, 1)
       assertEquals(signed.query(Refund.transfers("ann"), "bob"), List("t-ann-10"))
       // The aggregate reads no context, so another caller who sends the same command with the id gets the first reply.
-      signed.send(Refund("ann", Ask(10)), "bob", id = "1")
+      Abort(signed.send(Refund("ann", Ask(10)), "bob", id = "1")): Unit
       // The events of an instance are handled in order, so a second refund of 10 would come before this one.
       signed.send(Refund("ann", Ask(20)), "ann")
       eventually(notices.told.size, 2)
@@ -180,7 +180,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
     }
   }
 
-  test("a rerun that sends another command where the first run sent one fails its job with IdReuse, and dead-letters it at once") {
+  test("a rerun that sends another command where the first run sent one dead-letters its job at once, even if it catches the failure") {
     val shared                      = newStore()
     val (first, transfers, notices) = (shared.node(), FakeTransfers(), FakeNotices())
     val crashed                     = new AtomicBoolean(false)
@@ -193,7 +193,8 @@ abstract class PoliciesSpec extends RuntimeSuite {
     val after                       = Runtime(Doubled.Refunding, shared.node(), transfers, notices)
     useRuntimes(after) {
       eventually(after.deadLetters.map(l => (l.policy, l.instance, l.attempts)), List(("Refunds", "ann", 1)))
-      assert(after.deadLetters.forall(_.error.startsWith("crucible.runtime.IdReuse: Refund ann was already sent another command")))
+      val error = "java.lang.IllegalStateException: An earlier run sent another command, or another context, to Refund ann in the same place"
+      assert(after.deadLetters.forall(_.error.startsWith(error)))
       assertEquals(transfers.payments, List(("ann", 10), ("ann", 20)))
       assertEquals(notices.told.size, 1)
       assertEquals(after.query(Refund.transfers("ann")), List("t-ann-10"))

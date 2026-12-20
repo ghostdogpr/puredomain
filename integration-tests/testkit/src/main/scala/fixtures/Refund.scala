@@ -63,14 +63,17 @@ val Refunding = Model[Unit](Refund)(Refunds)
 val Signed = Model[String](Refund)(Refunds)
 
 /**
-  * A newer version of `Refunds`, which pays twice as much, as a deploy can change it while it pays a refund.
+  * A newer version of `Refunds`, which pays twice as much and catches what fails, as a deploy can change it while it pays a refund.
   */
 object Doubled {
   object Refunds extends Policy[(Transfers, Notices)] {
     val on = from(Refund) {
       case (refund, Refund.Event.Asked(amount)) =>
-        send(Refund(refund, Refund.Command.Settle(Transfers.transfer(refund, amount * 2))))
-        Notices.tell(refund, s"refunded ${amount * 2}")
+        val transfer = Transfers.transfer(refund, amount * 2)
+        try {
+          send(Refund(refund, Refund.Command.Settle(transfer)))
+          Notices.tell(refund, s"refunded ${amount * 2}")
+        } catch { case _: Exception => () }
     }
   }
 

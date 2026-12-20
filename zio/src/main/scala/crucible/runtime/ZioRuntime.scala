@@ -63,7 +63,7 @@ object ZioRuntime extends ZioSendOnce {
       * Sends `request` with `context`. It fails with the rejection of the command, or with a [[RuntimeFailure]].
       */
     def send[D <: Decider, E, A](request: Request[D, E, A], context: C)(using @unused listed: Model.Lists[G, D]): IO[E | RuntimeFailure, A] =
-      reply(runtime.engine.send(request, context, None))
+      reply(runtime.engine.send(request, context))
 
     /**
       * Sends `request` as above, once: sending it again to the same instance with the same `id` and the same context has
@@ -72,8 +72,8 @@ object ZioRuntime extends ZioSendOnce {
       */
     def send[D <: Decider, E, A](request: Request[D, E, A], context: C, id: String)(
       using @unused listed: Model.Lists[G, D]
-    ): IO[E | RuntimeFailure, A] =
-      reply(runtime.engine.send(request, context, Some(id)))
+    ): IO[E | IdReuse | RuntimeFailure, A] =
+      reply(runtime.engine.send(request, context, id))
 
     /**
       * Sends `request` as above, in a model whose context is `Unit`.
@@ -118,7 +118,9 @@ sealed trait ZioSendOnce {
     /**
       * Sends `request` once with the id `id`, in a model whose context is `Unit`.
       */
-    def send[D <: Decider, E, A](request: Request[D, E, A], id: String)(using @unused listed: Model.Lists[G, D]): IO[E | RuntimeFailure, A] =
+    def send[D <: Decider, E, A](request: Request[D, E, A], id: String)(
+      using @unused listed: Model.Lists[G, D]
+    ): IO[E | IdReuse | RuntimeFailure, A] =
       ZioRuntime.send(runtime)(request, (), id)
   }
 }

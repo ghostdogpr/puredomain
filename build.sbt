@@ -11,6 +11,8 @@ val nativeCryptoVersion   = "0.2.0"
 val postgresqlVersion     = "42.7.15"
 val purelogicVersion      = "0.4.1"
 val secureRandomVersion   = "1.0.0"
+val slf4jVersion          = "2.0.20"
+val tapirVersion          = "1.14.5"
 val testcontainersVersion = "2.0.5"
 val zioVersion            = "2.1.28"
 
@@ -119,8 +121,22 @@ def userMatrix(matrix: ProjectMatrix, row: VirtualAxis.PlatformAxis => Project =
 // It wires a runtime, so it isn't in safe mode.
 lazy val examplesApp = project
   .in(file("examples-app"))
-  .dependsOn(examples.finder(VirtualAxis.jvm)(scalaNextVersion), runtimeJvm)
-  .settings(applicationSettings, libraryDependencies += "org.scalameta" %% "munit" % munitVersion % Test)
+  .dependsOn(examples.finder(VirtualAxis.jvm)(scalaNextVersion), postgres)
+  .settings(
+    applicationSettings,
+    libraryDependencies ++= Seq(
+      "com.softwaremill.sttp.tapir" %% "tapir-jsoniter-scala"    % tapirVersion,
+      "com.softwaremill.sttp.tapir" %% "tapir-netty-server-sync" % tapirVersion,
+      "com.zaxxer"                   % "HikariCP"                % hikariVersion,
+      "org.postgresql"               % "postgresql"              % postgresqlVersion,
+      // Tapir and HikariCP log through SLF4J, which prints nothing without a logger.
+      "org.slf4j"                    % "slf4j-simple"            % slf4jVersion % Runtime,
+      "org.scalameta"               %% "munit"                   % munitVersion % Test
+    ),
+    run / fork  := true,
+    // ReadmeSpec reads README.md, so an incremental `test` wouldn't run it again when the file changes.
+    Test / test := Def.uncached((Test / testFull).value)
+  )
 
 lazy val compileTests = project
   .in(file("integration-tests/compile"))

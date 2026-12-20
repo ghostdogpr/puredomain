@@ -53,10 +53,7 @@ class CommandsSpec extends munit.FunSuite {
     val runtime = newBank()
     runtime.send(Account(alice, Command.Deposit(10)), id = "1")
     assertEquals(runtime.send(Account(bob, Command.Deposit(10)), id = "1"), Right(10))
-    assertEquals(
-      intercept[IdReuse](runtime.send(Account(alice, Command.Withdraw(5)), id = "1")).getMessage,
-      s"Account $alice was already sent another command, or another context, with the id 1. Give each command its own id."
-    )
+    assertEquals(runtime.send(Account(alice, Command.Withdraw(5)), id = "1"), Left(IdReuse("Account", "AccountId(alice)", "1")))
     assertEquals(runtime.state(Account, alice), Account.State(10, open = true))
   }
 

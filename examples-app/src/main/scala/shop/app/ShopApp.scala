@@ -1,69 +1,42 @@
 package shop.app
 
-import java.util.concurrent.ConcurrentHashMap
+import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
+import ox.{never, useCloseableInScope, Ox, OxApp}
+import shop.Shop
+import sttp.tapir.server.model.ValuedEndpointOutput
+import sttp.tapir.server.netty.sync.{NettySyncServer, NettySyncServerBinding, NettySyncServerOptions}
 
-import scala.annotation.tailrec
-import scala.util.Using
-
-import shop.*
-
-import crucible.CallKey
-import crucible.runtime.*
-
-/**
-  * A bank that charges each order once for each idempotency key, as a payment provider does.
-  */
-final class Bank {
-  private val payments = new ConcurrentHashMap[String, String]
-
-  def charge(order: String, customer: String, idempotencyKey: String): String =
-    payments.computeIfAbsent(idempotencyKey, _ => s"$customer-$order")
-}
+import crucible.postgres.PostgresStore
+import crucible.runtime.{Runtime, Store}
 
 /**
-  * The shop's payments, through the bank.
+  * The shop as an HTTP server that keeps its data in Postgres.
   */
-final class BankPayments(bank: Bank) extends Payments {
-  def charge(order: OrderId, customer: Customer)(using call: CallKey): Payment =
-    Payment.Charged(bank.charge(order.value, customer.name, idempotencyKey = call.key))
-}
+object ShopApp extends OxApp.Simple {
+  // By default, the database that compose.yaml starts.
+  private val databaseUrl      = sys.env.getOrElse("DATABASE_URL", "jdbc:postgresql://localhost:5432/shop")
+  private val databaseUser     = sys.env.getOrElse("DATABASE_USER", "shop")
+  private val databasePassword = sys.env.getOrElse("DATABASE_PASSWORD", "shop")
+  private val port             = sys.env.getOrElse("PORT", "8080").toInt
 
-/**
-  * An application that runs the shop: ann orders two teas and checks out, then Billing charges her in the background and
-  * pays her order, and the sales of tea count it.
-  */
-object ShopApp {
-  type Rejection = Inventory.InvalidQuantity | Inventory.OutOfStock | Order.NotYourOrder | Order.CheckedOut | Order.EmptyOrder | Order.InvalidQuantity
-
-  private val ann   = Customer("ann")
-  private val tea   = Sku("tea")
-  private val order = OrderId("42")
-
-  /**
-    * The status of ann's order and the sales of tea, once the order is paid.
-    */
-  def run(bank: Bank): Either[Rejection, (Order.Status, Sales.Item)] =
-    Using.resource(Runtime(Shop, Store.inMemory(), BankPayments(bank))) { shop =>
-      Abort {
-        shop.send(Inventory(tea, Inventory.Command.Restock(10)), ann)
-        shop.send(Inventory(tea, Inventory.Command.Reserve(2)), ann)
-        shop.send(Order(order, Order.Command.AddItem(tea, 2)), ann)
-        shop.send(Order(order, Order.Command.CheckOut), ann, id = "checkout-42")
-        val sales = awaitSales(shop)
-        (shop.query(Order.status(order), ann), sales)
-      }
-    }
-
-  // Billing and the views run in the background, so the sales count the order a moment after it is checked out.
-  @tailrec private def awaitSales(shop: Runtime[Shop.type], tries: Int = 500): Sales.Item = {
-    val sales    = shop.read(Sales(tea))
-    val expected = Sales.Item(reserved = 2, sold = 2)
-    if (sales == expected || tries == 0) sales
-    else {
-      Thread.sleep(10)
-      awaitSales(shop, tries - 1)
-    }
+  // When the process is stopped, the server ends its requests, then the runtime and the pool are closed.
+  def run(using Ox): Unit = {
+    val config = new HikariConfig
+    config.setJdbcUrl(databaseUrl)
+    config.setUsername(databaseUser)
+    config.setPassword(databasePassword)
+    val pool   = useCloseableInScope(new HikariDataSource(config))
+    val server = serve(PostgresStore(pool), port)
+    println(s"The shop is open on http://localhost:${server.port}")
+    never
   }
 
-  def main(args: Array[String]): Unit = println(run(new Bank))
+  def serve(store: Store, port: Int)(using Ox): NettySyncServerBinding = {
+    val shop    = useCloseableInScope(Runtime(Shop, store, BankPayments(new Bank)))
+    // The errors of Tapir, such as a missing header, are JSON too.
+    val options = NettySyncServerOptions.customiseInterceptors
+      .defaultHandlers(error => ValuedEndpointOutput(ShopRoutes.failure, error), notFoundWhenRejected = true)
+      .options
+    NettySyncServer(options).port(port).addEndpoints(ShopRoutes(shop)).start()
+  }
 }

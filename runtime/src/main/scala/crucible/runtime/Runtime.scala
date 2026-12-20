@@ -13,7 +13,7 @@ import crucible.runtime.internal.Engine
   * import crucible.runtime.*
   *
   * def serve(shop: Runtime[Shop.type]): Unit = {
-  *   val status: Either[NotYourOrder | CheckedOut | EmptyOrder, Order.Status] = Abort {
+  *   val status: Either[NotYourOrder | CheckedOut | EmptyOrder | IdReuse, Order.Status] = Abort {
   *     shop.send(Order(order, CheckOut), customer, id = requestId)
   *     shop.query(Order.status(order), customer)
   *   }
@@ -73,15 +73,18 @@ object Runtime extends SendOnce {
       * one instance at the same time, from any runtime, are each decided on the state that the ones before leave.
       */
     def send[D <: Decider, E, A](request: Request[D, E, A], context: C)(using @unused listed: Model.Lists[G, D], covers: Covers[E]): A =
-      covers(runtime.engine.send(request, context, None))
+      covers(runtime.engine.send(request, context))
 
     /**
       * Sends `request` as above, once: sending it again to the same instance with the same `id` and the same context has
       * the same outcome, without applying it again. With another command, or another context when the aggregate reads one, it
-      * throws an [[IdReuse]].
+      * is rejected with an [[IdReuse]].
       */
-    def send[D <: Decider, E, A](request: Request[D, E, A], context: C, id: String)(using @unused listed: Model.Lists[G, D], covers: Covers[E]): A =
-      covers(runtime.engine.send(request, context, Some(id)))
+    def send[D <: Decider, E, A](request: Request[D, E, A], context: C, id: String)(
+      using @unused listed: Model.Lists[G, D],
+      covers: Covers[E | IdReuse]
+    ): A =
+      covers(runtime.engine.send(request, context, id))
 
     /**
       * Sends `request` as above, in a model whose context is `Unit`.
@@ -120,7 +123,7 @@ sealed trait SendOnce {
     /**
       * Sends `request` once with the id `id`, in a model whose context is `Unit`.
       */
-    def send[D <: Decider, E, A](request: Request[D, E, A], id: String)(using @unused listed: Model.Lists[G, D], covers: Covers[E]): A =
+    def send[D <: Decider, E, A](request: Request[D, E, A], id: String)(using @unused listed: Model.Lists[G, D], covers: Covers[E | IdReuse]): A =
       Runtime.send(runtime)(request, (), id)
   }
 }

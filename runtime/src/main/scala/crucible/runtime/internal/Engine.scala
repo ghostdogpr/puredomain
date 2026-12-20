@@ -4,7 +4,7 @@ import scala.concurrent.duration.*
 
 import crucible.{Decider, Model, Query, Request, Subscriber, View}
 import crucible.internal.Members
-import crucible.runtime.{DeadLetter, Formats, Store}
+import crucible.runtime.{DeadLetter, Formats, IdReuse, Store}
 
 /**
   * Runs a model on a store: it decides commands, answers queries and reads views for callers. It folds events, fires
@@ -49,9 +49,14 @@ final private[crucible] class Engine[C, G <: Model.Member[C], W <: Subscriber](
   // Those that a step does itself.
   private val stepTasks: Map[Store.Key, Task] = tasks.filterNot(_._2.runsApart)
 
-  def send[E, A](request: Request[?, E, A], context: C, id: Option[String]): Either[E, A] = {
+  def send[E, A](request: Request[?, E, A], context: C): Either[E, A] = send(request, context, None)
+
+  def send[E, A](request: Request[?, E, A], context: C, id: String): Either[E | IdReuse, A] =
+    send(request, context, Some(CommandId(id, identity)))
+
+  private def send[E, A](request: Request[?, E, A], context: C, as: Option[CommandId[E]]): Either[E, A] = {
     val target = instancesOf(request.aggregate)
-    target.send(request, target.contextOf(context), id)
+    target.send(request, target.contextOf(context), as)
   }
 
   def query[E, A](query: Query[?, E, A], context: C): Either[E, A] = {

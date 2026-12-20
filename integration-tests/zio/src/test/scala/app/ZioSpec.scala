@@ -4,7 +4,7 @@ import fixtures.*
 import fixtures.Account.{Closed, Command, Insufficient}
 import zio.ZIO
 
-import crucible.runtime.{RuntimeFailure, Store, StoreFailure, ZioRuntime}
+import crucible.runtime.{IdReuse, RuntimeFailure, Store, StoreFailure, ZioRuntime}
 
 /**
   * A check that the runtime works with ZIO. The tests of the runtime cover its behaviour.
@@ -25,11 +25,15 @@ abstract class ZioSpec extends munit.ZSuite with Stores {
       _     <- (for {
                  left    <- pay
                  refused <- send(Account(alice, Command.Withdraw(100))).either
+                 deposit  = Account(alice, Command.Deposit(1))
+                 _       <- ZIO.serviceWithZIO[ZioRuntime[Bank.type]](_.send(deposit, (), id = "1"))
+                 reuse   <- ZIO.serviceWithZIO[ZioRuntime[Bank.type]](_.send(Account(alice, Command.Withdraw(1)), (), id = "1")).either
                  _       <- ZIO.succeed { store.before = WatchedStore.down }
-                 failed  <- send(Account(alice, Command.Deposit(1))).either
+                 failed  <- send(deposit).either
                } yield {
                  assertEquals(left, 60)
                  assertEquals(refused, Left(Insufficient(alice, 60)))
+                 assertEquals(reuse, Left(IdReuse("Account", "AccountId(alice)", "1")))
                  failed match {
                    case Left(StoreFailure(cause)) => assertEquals(cause.getMessage, "connection refused")
                    case other                     => fail(s"$other")

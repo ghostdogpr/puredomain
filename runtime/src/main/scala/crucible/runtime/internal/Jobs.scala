@@ -45,7 +45,7 @@ final private[runtime] class Jobs[C, Caps, I, Ev](
     // Whether the policy can still call and send: not once the run is over, by a function that a case kept.
     private var open     = true
     // What the runtime failed with when the policy sent a command, which fails the run even if the policy caught it.
-    private var unsent   = Option.empty[IdReuse | StoreFailure | AssertionError]
+    private var unsent   = Option.empty[IllegalStateException | StoreFailure | AssertionError]
 
     // A store that fails leaves the job to be taken again, and a send that the receipt of another command refuses means
     // that the policy changed what it sends, so retrying it would change nothing. A failed assertion or a broken invariant fails
@@ -57,7 +57,7 @@ final private[runtime] class Jobs[C, Caps, I, Ev](
       (unsent, handling) match {
         case (_, Failure(error: AssertionError)) if isTest     => throw error
         case (Some(error: (AssertionError | StoreFailure)), _) => throw error
-        case (Some(error: IdReuse), _)                         => fail(error, isLast = true)
+        case (Some(error: IllegalStateException), _)           => fail(error, isLast = true)
         case (None, Success(_))                                => turn.finish()
         case (None, Failure(error))                            => fail(error, isLast = attempt >= retries.attempts)
       }
@@ -70,14 +70,24 @@ final private[runtime] class Jobs[C, Caps, I, Ev](
     }
 
     def send[E, A](request: Request[?, E, A], context: request.aggregate.Context): Either[E, A] = {
-      val as = key()
+      val as = CommandId(key(), refuse)
       try engine.instancesOf(request.aggregate).send(request, context, Some(as))
       catch {
-        case error: AssertionError if !isTest                 => throw error
-        case error: (IdReuse | StoreFailure | AssertionError) =>
-          unsent = Some(error)
-          throw error
+        case error: AssertionError if !isTest       => throw error
+        case error: (StoreFailure | AssertionError) => stop(error)
       }
+    }
+
+    private def refuse(reuse: IdReuse): Nothing = stop(
+      new IllegalStateException(
+        s"An earlier run sent another command, or another context, to ${reuse.aggregate} ${reuse.instance} in the same place, with the key " +
+          s"${reuse.id}. A policy must send the same commands in the same order each time that it handles an event."
+      )
+    )
+
+    private def stop(error: IllegalStateException | StoreFailure | AssertionError): Nothing = {
+      unsent = Some(error)
+      throw error
     }
 
     def call(): CallKey = new CallKey(key())

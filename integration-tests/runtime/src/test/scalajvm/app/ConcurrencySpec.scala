@@ -108,7 +108,7 @@ abstract class ConcurrencySpec extends RuntimeSuite {
       a.send(weigh("1.0"))
       a.send(weigh("1.00"))
       assertEquals(texts, List("1.00", "1.00"))
-      a.send(weigh("1.000"), id = "1")
+      Abort(a.send(weigh("1.000"), id = "1")): Unit
       assertEquals(texts, List("1.000", "1.000"))
     }
   }

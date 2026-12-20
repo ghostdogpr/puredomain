@@ -3,7 +3,7 @@ package crucible.testkit
 import scala.annotation.{tailrec, unused}
 
 import crucible.{Decider, Duration, Model, Query, Request, Subscriber, View}
-import crucible.runtime.{DeadLetter, Formats, InMemoryStore, Store}
+import crucible.runtime.{DeadLetter, Formats, IdReuse, InMemoryStore, Store}
 import crucible.runtime.internal.Engine
 
 /**
@@ -100,15 +100,15 @@ object TestRuntime extends SendOnce {
       * then handled the events it emitted, unless a policy waits to try an earlier event of the same instance again.
       */
     def send[D <: Decider, E, A](request: Request[D, E, A], context: C)(using @unused listed: Model.Lists[G, D]): Either[E, A] =
-      runtime.settle(runtime.engine.send(request, context, None))
+      runtime.settle(runtime.engine.send(request, context))
 
     /**
       * Sends `request` as above, once: sending it again to the same instance with the same `id` and the same context has the
       * same outcome, without applying it again. With another command, or another context when the aggregate reads one, it
-      * throws an [[crucible.runtime.IdReuse]].
+      * is rejected with an [[crucible.runtime.IdReuse]].
       */
-    def send[D <: Decider, E, A](request: Request[D, E, A], context: C, id: String)(using @unused listed: Model.Lists[G, D]): Either[E, A] =
-      runtime.settle(runtime.engine.send(request, context, Some(id)))
+    def send[D <: Decider, E, A](request: Request[D, E, A], context: C, id: String)(using @unused listed: Model.Lists[G, D]): Either[E | IdReuse, A] =
+      runtime.settle(runtime.engine.send(request, context, id))
 
     /**
       * Sends `request` as above, in a model whose context is `Unit`.
@@ -174,7 +174,7 @@ sealed trait SendOnce {
     /**
       * Sends `request` once with the id `id`, in a model whose context is `Unit`.
       */
-    def send[D <: Decider, E, A](request: Request[D, E, A], id: String)(using @unused listed: Model.Lists[G, D]): Either[E, A] =
+    def send[D <: Decider, E, A](request: Request[D, E, A], id: String)(using @unused listed: Model.Lists[G, D]): Either[E | IdReuse, A] =
       TestRuntime.send(runtime)(request, (), id)
   }
 }

@@ -18,7 +18,7 @@ The library is built on Scala 3.9 (`scala3Version`) with capture checking. User 
 - `integration-tests/zio` (`zioTests`, JVM): a ZIO application whose tests, written with munit-zio on the stores of `runtimeTests`, cover only what depends on ZIO.
 - `integration-tests/compile` (`compileTests`, JVM): the compile harness. It compiles snippets of user code as a user project compiles its main code, against `core`, `testkit` and `runtime`, and asserts their errors. The code of an application, which wires a runtime, isn't in safe mode.
 - `examples` (`examples`, JVM, JS and Native): a user project with a full domain, a small shop. Its tests are stories that use the domain through the test runtime. Each behaviour is tested once, in `testkitTests`, so the stories show how the parts work together.
-- `examples-app` (`examplesApp`, JVM): a small direct-style application that runs the shop of `examples` on the runtime, with a test that runs it. It wires a runtime, so it isn't in safe mode.
+- `examples-app` (`examplesApp`, JVM): the HTTP server of the shop of `examples`, in direct style with Tapir, on Postgres, which `compose.yaml` starts. It wires a runtime, so it isn't in safe mode. Its tests run it on the store in memory and make the calls of `README.md`, so change both together. They also check that the diagram in `README.md` is the one of `Delivery`.
 
 User code should be short and read like the business's rules:
 
