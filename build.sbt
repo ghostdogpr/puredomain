@@ -9,10 +9,12 @@ val magnumVersion         = "2.0.0"
 val munitVersion          = "1.3.7"
 val munitZioVersion       = "0.4.1"
 val nativeCryptoVersion   = "0.2.0"
+val nativeSqliteVersion   = "0.0.7"
 val postgresqlVersion     = "42.7.15"
 val purelogicVersion      = "0.4.1"
 val secureRandomVersion   = "1.0.0"
 val slf4jVersion          = "2.0.20"
+val sqliteJdbcVersion     = "3.55.0.0"
 val tapirVersion          = "1.14.5"
 val testcontainersVersion = "2.0.5"
 val zioVersion            = "2.1.28"
@@ -70,15 +72,26 @@ lazy val zio = jvmLibrary(project in file("zio"), "crucible-zio", "dev.zio" %% "
 
 lazy val postgres = jvmLibrary(project in file("postgres"), "crucible-postgres", "com.augustnagro" %% "magnum" % magnumVersion)
 
+lazy val sqlite = (projectMatrix in file("sqlite"))
+  .dependsOn(runtime)
+  .settings(name := "crucible-sqlite", commonSettings, librarySettings)
+  .jvmPlatform(Seq(scala3Version), runtimeSettings :+ (libraryDependencies += "org.xerial" % "sqlite-jdbc" % sqliteJdbcVersion))
+  .nativePlatform(
+    Seq(scala3Version),
+    nativeSettings :+ (libraryDependencies += "com.github.lolgab" %% "scala-native-jdbc-sqlite" % nativeSqliteVersion)
+  )
+
 // A module on the runtime that only runs on the JVM.
 def jvmLibrary(module: Project, artifact: String, dependency: ModuleID): Project =
   module.dependsOn(runtimeJvm).settings(name := artifact, commonSettings, librarySettings, runtimeSettings, libraryDependencies += dependency)
 
 // A user's application, which runs the models of testkitTests. On the JVM, its tests run them on each store, with Postgres
-// in Docker, and a smaller one runs on every platform.
+// in Docker. Native runs those of the SQLite store itself, and a smaller one runs on every platform.
 lazy val runtimeTests = userMatrix(
   projectMatrix in file("integration-tests/runtime"),
-  platform => _.dependsOn(runtime.finder(platform)(scala3Version), testkitTests.finder(platform)(scalaNextVersion)),
+  platform =>
+    _.dependsOn(runtime.finder(platform)(scala3Version), testkitTests.finder(platform)(scalaNextVersion))
+      .configure(if (platform == VirtualAxis.js) identity else withSQLite(platform)),
   _.dependsOn(postgres).settings(
     runtimeSettings,
     libraryDependencies ++= Seq(
@@ -88,6 +101,10 @@ lazy val runtimeTests = userMatrix(
     )
   )
 )
+
+def withSQLite(platform: VirtualAxis.PlatformAxis): Project => Project =
+  _.dependsOn(sqlite.finder(platform)(scala3Version))
+    .settings(Test / unmanagedSourceDirectories += (Test / sourceDirectory).value / "scalajvm-native")
 
 // A ZIO application, whose tests cover what depends on ZIO, on the stores of runtimeTests.
 lazy val zioTests = project

@@ -137,7 +137,7 @@ object BankApp {
 }
 ```
 
-`crucible-core`, `crucible-testkit` and `crucible-runtime` are also built for Scala.js and Scala Native. `crucible-postgres` only runs on the JVM.
+`crucible-core`, `crucible-testkit` and `crucible-runtime` are also built for Scala.js and Scala Native. `crucible-sqlite` runs on the JVM and Scala Native, and `crucible-postgres` only on the JVM.
 
 ## Concepts
 
@@ -373,6 +373,16 @@ Several runtimes, on one node or on many, can share a store. Each does a part of
 ### Store
 
 A store is where runtimes keep their data. `Store.inMemory()` is for tests and for trying a model. `PostgresStore(dataSource)` keeps it in Postgres, and creates its own tables. The application opens the pool of connections, and closes it after the runtime.
+
+`SQLiteStore(path)` keeps it in a SQLite file, which it creates. It comes with `crucible-sqlite`, which brings its driver. The application closes the store after its runtimes:
+
+```scala
+Using.resource(SQLiteStore("bank.db")) { store =>
+  Using.resource(Runtime(Bank, store))(serve)
+}
+```
+
+Several processes can share the file, as long as they are on the same machine. It can't be on a network drive. While it is open, two other files are beside it, `bank.db-wal` and `bank.db-shm`, which belong to it. They stay after a crash, and `bank.db-wal` can hold the last writes, so never delete it or copy `bank.db` without it.
 
 The values are kept as JSON. Their codecs are derived where the runtime is created, so your domain has no code for it.
 

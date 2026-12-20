@@ -1,6 +1,8 @@
 package app
 
 import scala.annotation.tailrec
+import scala.concurrent.{Await, ExecutionContext, Future}
+import scala.concurrent.duration.Duration
 import scala.util.Using
 
 abstract class RuntimeSuite extends munit.FunSuite with Stores {
@@ -26,8 +28,12 @@ abstract class RuntimeSuite extends munit.FunSuite with Stores {
   /**
     * Runs `tasks` at the same time, and returns their results.
     */
-  protected def runTogether[A](tasks: Seq[() => A]): Seq[A] =
-    Using.resource(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) { threads =>
-      tasks.map(task => threads.submit(() => task())).map(_.get())
-    }
+  protected def runTogether[A](tasks: Seq[() => A]): Seq[A] = {
+    // Each on its own thread. Native has no virtual ones.
+    val threads = ExecutionContext.fromExecutor(task => new Thread(task).start())
+    val results = tasks.map(task => Future(task())(using threads))
+    // All of them end before a failure does the test, which then closes what they use.
+    results.foreach(Await.ready(_, Duration.Inf))
+    results.map(Await.result(_, Duration.Inf))
+  }
 }
