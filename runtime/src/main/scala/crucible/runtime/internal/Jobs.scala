@@ -14,10 +14,10 @@ import crucible.runtime.internal.Records.{Job, Letter, LetterId}
   * Runs the jobs of `bound`'s policy for the events of `source`, each from the start after a failure or a crash, with the same keys.
   * The later events of its instance wait until a failed job is retried.
   */
-final private[runtime] class Jobs[C, Caps, I, Ev](
+final private[runtime] class Jobs[Caps, I, Ev](
   bound: Policy.Bound[Caps],
-  source: Formats.Aggregate[C, ?, I, ?, Ev, ?],
-  engine: Engine[C, ?, ?],
+  source: Formats.Aggregate[?, I, ?, Ev, ?],
+  engine: Engine[?, ?],
   letters: DeadLetters,
   background: Background,
   isTest: Boolean

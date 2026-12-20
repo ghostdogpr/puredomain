@@ -119,4 +119,4 @@ object BoxOffice extends Policy[(Payments, Mail)] {
   }
 }
 
-val Cinema = Model[Unit](Seat, Booking)(BoxOffice)
+val Cinema = Model(Seat, Booking)(BoxOffice)

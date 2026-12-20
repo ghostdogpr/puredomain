@@ -37,4 +37,4 @@ object Basket extends Aggregate[String, Unit] {
   def contents(id: Id): Query[Nothing, State] = query(id)(state)
 }
 
-val Baskets = Model[Unit](Basket)
+val Baskets = Model(Basket)

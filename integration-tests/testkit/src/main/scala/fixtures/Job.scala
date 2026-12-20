@@ -45,4 +45,4 @@ object Job extends StateMachine[String, Unit] {
   }
 }
 
-val Jobs = Model[Unit](Job)
+val Jobs = Model(Job)

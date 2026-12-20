@@ -44,4 +44,4 @@ object Gift extends StateMachine[String, Unit] {
   )
 }
 
-val Wallet = Model[Unit](Stock, Gift)
+val Wallet = Model(Stock, Gift)

@@ -55,15 +55,19 @@ object Order extends Aggregate[OrderId, Customer] {
   final case class AlreadyPaid(order: OrderId)
   final case class InvalidQuantity(sku: Sku, quantity: Int)
 
+  type EditError     = NotYourOrder | CheckedOut
+  type CheckoutError = EditError | EmptyOrder
+  type PaymentError  = NotYourOrder | NotPlaced | AlreadyPaid
+
   final case class Receipt(order: OrderId, customer: Customer, items: Map[Sku, Line], total: Money)
   final case class Summary(items: Map[Sku, Line], total: Money, status: Status)
 
   enum Command[+E, +A] {
-    case AddItem(sku: Sku, quantity: Int, price: Money) extends Command[NotYourOrder | CheckedOut | InvalidQuantity, Int]
-    case RemoveItem(sku: Sku)                           extends Command[NotYourOrder | CheckedOut, Unit]
-    case CheckOut                                       extends Command[NotYourOrder | CheckedOut | EmptyOrder, Receipt]
-    case Pay(payment: String)                           extends Command[NotYourOrder | NotPlaced | AlreadyPaid, Unit]
-    case Cancel(reason: String)                         extends Command[NotYourOrder | NotPlaced | AlreadyPaid, Unit]
+    case AddItem(sku: Sku, quantity: Int, price: Money) extends Command[EditError | InvalidQuantity, Int]
+    case RemoveItem(sku: Sku)                           extends Command[EditError, Unit]
+    case CheckOut                                       extends Command[CheckoutError, Receipt]
+    case Pay(payment: String)                           extends Command[PaymentError, Unit]
+    case Cancel(reason: String)                         extends Command[PaymentError, Unit]
   }
 
   def initial: State = State(None, Map.empty, Status.Open)
@@ -106,7 +110,7 @@ object Order extends Aggregate[OrderId, Customer] {
     state.status
   }
 
-  private def checkOut(): Decide[NotYourOrder | CheckedOut | EmptyOrder, Receipt] = {
+  private def checkOut(): Decide[CheckoutError, Receipt] = {
     mustBeOpenToCustomer
     ensure(state.items.nonEmpty, EmptyOrder(id))
     update(_.checkOut)
@@ -118,7 +122,7 @@ object Order extends Aggregate[OrderId, Customer] {
   private def mustBeCustomer: Rule[NotYourOrder] =
     ensure(state.customer.forall(_ == context), NotYourOrder(id))
 
-  private def mustBeOpenToCustomer: Rule[NotYourOrder | CheckedOut] = {
+  private def mustBeOpenToCustomer: Rule[EditError] = {
     mustBeCustomer
     ensureNot(state.isCheckedOut, CheckedOut(id))
   }
@@ -129,7 +133,7 @@ object Order extends Aggregate[OrderId, Customer] {
     ensure(quantity > 0 && quantity <= MaxQuantity - state.quantityOf(sku), InvalidQuantity(sku, quantity))
 
   // An order that is cancelled isn't placed any more.
-  private def mustBeUnpaid: Rule[NotYourOrder | NotPlaced | AlreadyPaid] = {
+  private def mustBeUnpaid: Rule[PaymentError] = {
     mustBeCustomer
     ensureNot(state.isPaid, AlreadyPaid(id))
     ensure(state.status == Status.Placed, NotPlaced(id))

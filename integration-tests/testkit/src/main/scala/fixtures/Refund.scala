@@ -55,12 +55,7 @@ object Refunds extends Policy[(Transfers, Notices)] {
   }
 }
 
-val Refunding = Model[Unit](Refund)(Refunds)
-
-/**
-  * `Refunding` in a model whose commands come with the name of their sender, which `Refund` doesn't read.
-  */
-val Signed = Model[String](Refund)(Refunds)
+val Refunding = Model(Refund)(Refunds)
 
 /**
   * A newer version of `Refunds`, which pays twice as much and catches what fails, as a deploy can change it while it pays a refund.
@@ -77,7 +72,7 @@ object Doubled {
     }
   }
 
-  val Refunding = Model[Unit](Refund)(Refunds)
+  val Refunding = Model(Refund)(Refunds)
 }
 
 /**
@@ -89,4 +84,4 @@ object Hasty extends Policy[Unit] {
   val on = from(Refund) { case _ => () }
 }
 
-val Hastily = Model[Unit](Refund)(Hasty)
+val Hastily = Model(Refund)(Hasty)

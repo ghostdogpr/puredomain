@@ -39,4 +39,4 @@ object Cell extends Aggregate[String, Unit] {
   def content(id: Id): Query[Nothing, State] = query(id)(state)
 }
 
-val Cells = Model[Unit](Cell)
+val Cells = Model(Cell)

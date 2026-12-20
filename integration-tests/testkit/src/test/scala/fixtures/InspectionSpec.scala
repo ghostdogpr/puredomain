@@ -46,7 +46,7 @@ class InspectionSpec extends munit.FunSuite {
     assertEquals(runtime.read(Activity("ann")), Nil)
   }
 
-  test("inspect sends the command with a context in a model that has one") {
+  test("inspect sends the command with a context to an aggregate that reads one") {
     val runtime = TestRuntime(Wiki)
     assertEquals(
       runtime.inspect(Document("home", Document.Command.Edit), Editor("ann", admin = false)),

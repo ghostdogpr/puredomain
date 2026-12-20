@@ -23,7 +23,7 @@ private[crucible] object Members {
     * The policies of `model`, each with its name in `nameOf` and the first of `capabilities` that implements each capability that it
     * needs, or what keeps a runtime from running `model` with them, one message each.
     */
-  def bind(model: Model[?, ?, ?], capabilities: Seq[Any])(nameOf: Policy[?] => String): Either[List[String], List[Policy.Bound[?]]] = {
+  def bind(model: Model[?, ?], capabilities: Seq[Any])(nameOf: Policy[?] => String): Either[List[String], List[Policy.Bound[?]]] = {
     def bindPolicy[Caps](policy: Policy[Caps]): Either[List[String], Policy.Bound[Caps]] =
       policy.needs
         .provide(capabilities)
@@ -78,12 +78,9 @@ private[crucible] object Members {
   def objects(using q: Quotes)(members: q.reflect.TypeRepr)(unknown: String => Nothing): List[q.reflect.Symbol] = {
     import q.reflect.*
     def in(t: TypeRepr): List[Symbol] = union(t).flatMap {
-      case AndType(a, b)                                                                      => in(a) ++ in(b)
       // An object that a model lists comes as its module class.
-      case one if one.typeSymbol.flags.is(Flags.Module)                                       => List(one.typeSymbol.companionModule)
-      // The bound Model.Member[C] that a model adds to the union, and not a value of that type.
-      case bound if bound.typeSymbol == TypeRepr.of[Decider].typeSymbol && !bound.isSingleton => Nil
-      case other                                                                              => unknown(other.show(using Printer.TypeReprShortCode))
+      case one if one.typeSymbol.flags.is(Flags.Module) => List(one.typeSymbol.companionModule)
+      case other                                        => unknown(other.show(using Printer.TypeReprShortCode))
     }
     in(members)
   }

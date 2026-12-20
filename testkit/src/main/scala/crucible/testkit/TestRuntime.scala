@@ -23,7 +23,7 @@ import crucible.runtime.internal.Engine
   * what a view or a scheduled command throws, fail the call too, and are tried again once `advance` has moved the time by 30
   * seconds.
   */
-final class TestRuntime[M <: Model[?, ?, ?]] private (open: (Store, () -> Long) -> Engine.ForModel[M]) {
+final class TestRuntime[M <: Model[?, ?]] private (open: (Store, () -> Long) -> Engine.ForModel[M]) {
   // The time, and the one that the runtime goes to, in milliseconds since it was created.
   private var time      = 0L
   private var end       = 0L
@@ -80,7 +80,7 @@ final class TestRuntime[M <: Model[?, ?, ?]] private (open: (Store, () -> Long) 
   }
 }
 
-object TestRuntime extends SendOnce {
+object TestRuntime {
 
   /**
     * A runtime for `model`, in which no instance has accepted a command yet, and whose policies call `capabilities`, each
@@ -88,45 +88,68 @@ object TestRuntime extends SendOnce {
     * each type of the model is derived, unless a `JsonValueCodec` is given here. It fails, naming each problem, when the
     * model can't run with them.
     */
-  def apply[C, G <: Model.Member[C], W <: Subscriber](model: Model[C, G, W], capabilities: Any*)(
-    using formats: Formats[C, G, W]
+  def apply[G <: Decider, W <: Subscriber](model: Model[G, W], capabilities: Any*)(
+    using formats: Formats[G, W]
   ): TestRuntime[model.type] =
     new TestRuntime[model.type]((store, clock) => new Engine(model, store, formats, capabilities, clock, isTest = true))
 
-  extension [C, G <: Model.Member[C], W <: Subscriber](runtime: TestRuntime[? <: Model[C, G, W]]) {
+  extension [G <: Decider, W <: Subscriber](runtime: TestRuntime[? <: Model[G, W]]) {
 
     /**
       * Sends `request` with `context`, and returns its rejection or its reply once nothing is due. The views and the policies have
       * then handled the events it emitted, unless a policy waits to try an earlier event of the same instance again.
       */
-    def send[D <: Decider, E, A](request: Request[D, E, A], context: C)(using @unused listed: Model.Lists[G, D]): Either[E, A] =
-      runtime.settle(runtime.engine.send(request, context))
+    def send[D <: Decider, E, A, C](request: Request[D, E, A], context: C)(
+      using @unused listed: Model.Lists[G, D],
+      reads: Model.Reads[request.aggregate.Context, C]
+    ): Either[E, A] =
+      runtime.settle(runtime.engine.send(request, reads.context(context)))
 
     /**
       * Sends `request` as above, once: sending it again to the same instance with the same `id` and the same context has the
-      * same outcome, without applying it again. With another command, or another context when the aggregate reads one, it
-      * is rejected with an [[crucible.runtime.IdReuse]].
+      * same outcome, without applying it again. With another command or another context, it is rejected with an
+      * [[crucible.runtime.IdReuse]].
       */
-    def send[D <: Decider, E, A](request: Request[D, E, A], context: C, id: String)(using @unused listed: Model.Lists[G, D]): Either[E | IdReuse, A] =
-      runtime.settle(runtime.engine.send(request, context, id))
+    def send[D <: Decider, E, A, C](request: Request[D, E, A], context: C, id: String)(
+      using @unused listed: Model.Lists[G, D],
+      reads: Model.Reads[request.aggregate.Context, C]
+    ): Either[E | IdReuse, A] =
+      runtime.settle(runtime.engine.send(request, reads.context(context), id))
 
     /**
-      * Sends `request` as above, in a model whose context is `Unit`.
+      * Sends `request` to an aggregate or a state machine that reads no context.
       */
-    def send[D <: Decider, E, A](request: Request[D, E, A])(using none: Model.NoContext[C], @unused listed: Model.Lists[G, D]): Either[E, A] =
-      runtime.send(request, none.context)
+    def send[D <: Decider, E, A](request: Request[D, E, A])(
+      using @unused listed: Model.Lists[G, D],
+      reads: Model.Reads[request.aggregate.Context, Unit]
+    ): Either[E, A] =
+      runtime.send(request, ())
+
+    /**
+      * Sends `request` once with the id `id`, to an aggregate or a state machine that reads no context.
+      */
+    def send[D <: Decider { type Context = Unit }, E, A](request: Request[D, E, A], id: String)(
+      using @unused listed: Model.Lists[G, D]
+    ): Either[E | IdReuse, A] =
+      runtime.send(request, (), id)
 
     /**
       * Asks `query` with `context`, returning its rejection or its reply.
       */
-    def query[D <: Decider, E, A](query: Query[D, E, A], context: C)(using @unused listed: Model.Lists[G, D]): Either[E, A] =
-      runtime.engine.query(query, context)
+    def query[D <: Decider, E, A, C](query: Query[D, E, A], context: C)(
+      using @unused listed: Model.Lists[G, D],
+      reads: Model.Reads[query.aggregate.Context, C]
+    ): Either[E, A] =
+      runtime.engine.query(query, reads.context(context))
 
     /**
-      * Asks `query` as above, in a model whose context is `Unit`.
+      * Asks `query` as above, to an aggregate or a state machine that reads no context.
       */
-    def query[D <: Decider, E, A](query: Query[D, E, A])(using none: Model.NoContext[C], @unused listed: Model.Lists[G, D]): Either[E, A] =
-      runtime.query(query, none.context)
+    def query[D <: Decider, E, A](query: Query[D, E, A])(
+      using @unused listed: Model.Lists[G, D],
+      reads: Model.Reads[query.aggregate.Context, Unit]
+    ): Either[E, A] =
+      runtime.query(query, ())
 
     /**
       * The value of a key of a view, as in `read(Sales(tea))`. It is the view's initial value until an event changes it.
@@ -137,23 +160,24 @@ object TestRuntime extends SendOnce {
       * Decides `request` with `context` as `send` does, without checking the invariants or keeping the state it leaves:
       * the state before, the rejection or the reply, the state after and the events emitted. The runtime is unchanged.
       */
-    def inspect[D <: Decider, E, A](request: Request[D, E, A], context: C)(
-      using @unused listed: Model.Lists[G, D]
+    def inspect[D <: Decider, E, A, C](request: Request[D, E, A], context: C)(
+      using @unused listed: Model.Lists[G, D],
+      reads: Model.Reads[request.aggregate.Context, C]
     ): Inspection[request.aggregate.State, E, A, request.aggregate.Event] = {
       val target   = runtime.engine.instancesOf(request.aggregate)
       val before   = target.state(request.id)
-      val decision = request.aggregate.run(before, target.contextOf(context), request.id)(request.decide)
+      val decision = request.aggregate.run(before, reads.context(context), request.id)(request.decide)
       Inspection(before, decision.outcome, decision.after, decision.events)
     }
 
     /**
-      * Inspects `request` as above, in a model whose context is `Unit`.
+      * Inspects `request` as above, for an aggregate or a state machine that reads no context.
       */
     def inspect[D <: Decider, E, A](request: Request[D, E, A])(
-      using none: Model.NoContext[C],
-      @unused listed: Model.Lists[G, D]
+      using @unused listed: Model.Lists[G, D],
+      reads: Model.Reads[request.aggregate.Context, Unit]
     ): Inspection[request.aggregate.State, E, A, request.aggregate.Event] =
-      runtime.inspect(request, none.context)
+      runtime.inspect(request, ())
 
     /**
       * The current state of the instance of `aggregate` whose id is `id`. It is the aggregate's initial state until the
@@ -161,20 +185,5 @@ object TestRuntime extends SendOnce {
       */
     def state[D <: Decider](aggregate: D, id: aggregate.Id)(using @unused listed: Model.Lists[G, D]): aggregate.State =
       runtime.engine.instancesOf(aggregate).state(id)
-  }
-}
-
-/**
-  * The methods that have a lower priority than those of [[TestRuntime]]: in a model whose context is a `String`,
-  * `send(request, "ann")` sends with a context.
-  */
-sealed trait SendOnce {
-  extension [G <: Model.Member[Unit], W <: Subscriber](runtime: TestRuntime[? <: Model[Unit, G, W]]) {
-
-    /**
-      * Sends `request` once with the id `id`, in a model whose context is `Unit`.
-      */
-    def send[D <: Decider, E, A](request: Request[D, E, A], id: String)(using @unused listed: Model.Lists[G, D]): Either[E | IdReuse, A] =
-      TestRuntime.send(runtime)(request, (), id)
   }
 }

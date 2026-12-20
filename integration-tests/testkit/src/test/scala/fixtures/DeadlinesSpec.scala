@@ -7,7 +7,7 @@ class DeadlinesSpec extends munit.FunSuite {
   import Reminder.Command.Start
 
   test("a scheduled command is sent when its time comes, and not before") {
-    val runtime = TestRuntime(Model[Unit](Booking))
+    val runtime = TestRuntime(Model(Booking))
     runtime.send(Booking("ann", Booking.Command.Request(7)))
     runtime.advance(9.minutes)
     assertEquals(runtime.state(Booking, "ann"), Booking.State.Requested(7))
@@ -106,4 +106,4 @@ object Silence extends Policy[Unit] {
   val on = from(Alarm) { case (alarm, Alarm.Event.Repeated) => send(Alarm(alarm, Alarm.Command.Stop)) }
 }
 
-val Alarms = Model[Unit](Alarm)(Silence)
+val Alarms = Model(Alarm)(Silence)

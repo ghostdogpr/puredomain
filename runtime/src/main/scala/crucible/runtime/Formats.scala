@@ -2,35 +2,34 @@ package crucible.runtime
 
 import scala.annotation.publicInBinary
 
-import crucible.{Model, Subscriber}
+import crucible.{Decider, Subscriber}
 import crucible.runtime.internal.FormatsMacro
 
 /**
-  * How the types of a model with the context `C`, the aggregates `G` and the views and policies `W` are encoded. It is derived
+  * How the types of a model with the aggregates `G` and the views and policies `W` are encoded. It is derived
   * where the runtime is created, from the given [[Json]] of each type.
   */
-final class Formats[C, G, W] @publicInBinary private[runtime] (
-  private[runtime] val aggregates: List[Formats.Aggregate[C, ?, ?, ?, ?, ?]],
+final class Formats[G, W] @publicInBinary private[runtime] (
+  private[runtime] val aggregates: List[Formats.Aggregate[?, ?, ?, ?, ?]],
   private[runtime] val views: List[Formats.View[?, ?]],
   private[runtime] val policies: List[Formats.Policy]
 )
 
 object Formats {
 
-  inline given derived: [C, G <: Model.Member[C], W <: Subscriber] => Formats[C, G, W] = ${ FormatsMacro.derive[C, G, W] }
+  inline given derived: [G <: Decider, W <: Subscriber] => Formats[G, W] = ${ FormatsMacro.derive[G, W] }
 
   /**
     * The formats of `aggregate`, an aggregate or a state machine named `name`, whose ids are of type `I`, and so on.
     * `state` is what gives the state from the events, which the runtime keeps in its place for an event-sourced aggregate, or the
     * format of the state. `outcomes` gives the formats of the outcomes of a command.
     */
-  final class Aggregate[C, X, I, S, Ev, Cmd] @publicInBinary private[runtime] (
-    private[runtime] val aggregate: Model.Member[C] {
-      type Context = X; type Id = I; type State = S; type Event = Ev; type AnyCommand = Cmd
+  final class Aggregate[C, I, S, Ev, Cmd] @publicInBinary private[runtime] (
+    private[runtime] val aggregate: Decider {
+      type Context = C; type Id = I; type State = S; type Event = Ev; type AnyCommand = Cmd
     },
     private[runtime] val name: String,
-    private[runtime] val context: Json[X],
-    private[runtime] val contextOf: C -> X,
+    private[runtime] val context: Json[C],
     private[runtime] val id: Json[I],
     private[runtime] val state: Either[(S, Ev) -> S, Json[S]],
     private[runtime] val event: Json[Ev],

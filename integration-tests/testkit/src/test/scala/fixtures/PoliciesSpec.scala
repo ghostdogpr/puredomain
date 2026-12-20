@@ -68,7 +68,7 @@ class PoliciesSpec extends munit.FunSuite {
 
   test("each call in a method that a policy's cases share has its own key") {
     val (transfers, notices) = (new FakeTransfers, new FakeNotices)
-    val runtime              = TestRuntime(Model[Unit](Refund)(Halves), transfers, notices)
+    val runtime              = TestRuntime(Model(Refund)(Halves), transfers, notices)
     runtime.send(Refund("ann", Refund.Command.Ask(5)))
     assertEquals(transfers.calls.map(_.amount).toList, List(2, 3))
     assertEquals((transfers.calls.map(_.key) ++ notices.keys).toSet.size, 4)
@@ -103,18 +103,18 @@ class PoliciesSpec extends munit.FunSuite {
 
   test("the policies of an aggregate whose names differ by what comes before a space each handle its events") {
     val mail    = new FakeMail
-    val runtime = TestRuntime(Model[Unit](Task)(`Add mail`, `Count mail`), mail)
+    val runtime = TestRuntime(Model(Task)(`Add mail`, `Count mail`), mail)
     runtime.send(Task("a", Task.Command.Add))
     assertEquals(mail.written.toList.sorted, List("a" -> "added", "a" -> "counted"))
     assertEquals(
-      intercept[IllegalArgumentException](TestRuntime(Model[Unit](Task)(`Add mail`, `Count mail`))).getMessage,
+      intercept[IllegalArgumentException](TestRuntime(Model(Task)(`Add mail`, `Count mail`))).getMessage,
       "Add mail needs a Mail. Give the runtime one.\nCount mail needs a Mail. Give the runtime one."
     )
   }
 
   test("a policy that names a capability and another one that extends it calls the implementation of each") {
     val (mail, fast) = (new FakeMail, new FakeMail with FastMail)
-    val runtime      = TestRuntime(Model[Unit](Task)(Express), mail, fast)
+    val runtime      = TestRuntime(Model(Task)(Express), mail, fast)
     runtime.send(Task("a", Task.Command.Add))
     assertEquals((mail.written.toList, fast.written.toList), (List("a" -> "added"), List("a" -> "added fast")))
   }
@@ -230,20 +230,20 @@ class PoliciesSpec extends munit.FunSuite {
     val invalid = "Hasty's retries are invalid: attempts is 0, and must be at least 1, max is shorter than first."
     assertEquals(intercept[IllegalArgumentException](TestRuntime(Hastily)).getMessage, invalid)
     assertEquals(
-      intercept[IllegalArgumentException](TestRuntime(Model[Unit](Points)(Hasty))).getMessage,
+      intercept[IllegalArgumentException](TestRuntime(Model(Points)(Hasty))).getMessage,
       s"Hasty reads events from Refund. Add Refund to this model.\n$invalid"
     )
   }
 
   test("a runtime fails when a policy reads the events of an aggregate that its model doesn't list") {
     assertEquals(
-      intercept[IllegalArgumentException](TestRuntime(Model[Unit](Points)(Bonus))).getMessage,
+      intercept[IllegalArgumentException](TestRuntime(Model(Points)(Bonus))).getMessage,
       "Bonus reads events from Referral. Add Referral to this model."
     )
   }
 
   test("a policy that sends a command to an aggregate that the model doesn't list fails to handle its event") {
-    val runtime = TestRuntime(Model[Unit](Referral)(Bonus))
+    val runtime = TestRuntime(Model(Referral)(Bonus))
     runtime.send(Referral("ann", Referral.Command.Refer(List("bob"))))
     runtime.advance(1.hour)
     assertEquals(runtime.deadLetters.map(_.error), List("java.lang.IllegalArgumentException: Points isn't listed by the model."))
@@ -258,7 +258,7 @@ class PoliciesSpec extends munit.FunSuite {
           if (isDown) throw new IllegalStateException("down")
         }
       }
-      val runtime = TestRuntime(Model[Unit](Task)(Keeper), later)
+      val runtime = TestRuntime(Model(Task)(Keeper), later)
       runtime.send(Task("a", Task.Command.Add))
       assertEquals(
         kept.map(send => intercept[IllegalStateException](send()).getMessage),
@@ -273,7 +273,7 @@ class PoliciesSpec extends munit.FunSuite {
     var call    = () => ()
     var during  = List.empty[(String, String)]
     val later   = new Later { def keep(send: () => Unit)(using CallKey): Unit = call() }
-    val runtime = TestRuntime(Model[Unit](Task)(Keeper, Journal), later, mail)
+    val runtime = TestRuntime(Model(Task)(Keeper, Journal), later, mail)
     call = () => {
       call = () => ()
       runtime.send(Task("b", Task.Command.Add)): Unit

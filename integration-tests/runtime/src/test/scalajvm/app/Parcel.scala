@@ -53,4 +53,4 @@ object Letters extends Policy[Mailbox] {
   val on = from(Parcel) { case (id, _) => Mailbox.write(id) }
 }
 
-val Parcels = Model[Unit](Parcel)(Tracking, Shipping, Letters)
+val Parcels = Model(Parcel)(Tracking, Shipping, Letters)

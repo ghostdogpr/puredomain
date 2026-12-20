@@ -83,4 +83,4 @@ object Order extends StateMachine[String, Unit] {
   }
 }
 
-val Orders = Model[Unit](Order)
+val Orders = Model(Order)

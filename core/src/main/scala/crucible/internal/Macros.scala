@@ -17,26 +17,6 @@ object Macros {
   )(using Quotes): Expr[Machine[S, C, E, Ev, Ctx, Id]] = new MachineReader.Reader[S, C, E]().states(initial, cases)
 
   /**
-    * The model with the context `C` that lists `aggregates`, or an error with a line for each that reads neither `C` nor
-    * `Unit`.
-    */
-  def modelOf[C: Type, G <: Decider: Type](aggregates: Expr[Seq[G]])(using Quotes): Expr[Model[C, G & Model.Member[C], Nothing]] = {
-    import quotes.reflect.*
-    def show(t: TypeRepr): String    = t.show(using Printer.TypeReprShortCode)
-    // The context of an abstract type is shown by its upper bound.
-    def context(t: TypeRepr): String = t.memberType(t.typeSymbol.typeMember("Context")) match {
-      case TypeBounds(_, upper) => show(upper.dealias)
-      case alias                => show(alias.dealias)
-    }
-    val wrongs                       = Members.union(TypeRepr.of[G]).filterNot(_ <:< TypeRepr.of[Model.Member[C]]).map { t =>
-      val name = if (t.termSymbol.exists) t.termSymbol.name else show(t)
-      s"$name reads ${Members.article(context(t))}. An aggregate reads the model's context, ${show(TypeRepr.of[C])}, or none, with Unit."
-    }
-    if (wrongs.nonEmpty) report.errorAndAbort(wrongs.distinct.mkString("\n"))
-    '{ Model.fromAggregates[C, G & Model.Member[C]](${ aggregates.asExprOf[Seq[G & Model.Member[C]]] }.toList) }
-  }
-
-  /**
     * The evidence that `D` is one of the members `G` of a model, or an error that names `D`.
     */
   def lists[G: Type, D: Type](using Quotes): Expr[Model.Lists[G, D]] = {
@@ -47,6 +27,25 @@ object Macros {
       report.errorAndAbort(s"$name isn't listed by the model of this runtime. Add it to the model.")
     }
     '{ new Model.Lists[G, D]() }
+  }
+
+  /**
+    * The evidence that an `X` is the context `C` that an aggregate reads, or an error that names `C`. `Unit` is no context.
+    */
+  def reads[C: Type, X: Type](using Quotes): Expr[Model.Reads[C, X]] = {
+    import quotes.reflect.*
+    def isNone(t: TypeRepr): Boolean = t =:= TypeRepr.of[Unit]
+    def name(t: TypeRepr): String    = Members.article(t.dealias.widen.show(using Printer.TypeReprShortCode))
+    Expr.summon[X <:< C] match {
+      case Some(context) => '{ new Model.Reads[C, X]($context) }
+      case None          =>
+        val (read, sent) = (TypeRepr.of[C], TypeRepr.of[X])
+        report.errorAndAbort(
+          if (isNone(read)) "The aggregate or state machine reads no context, so send this without one."
+          else if (isNone(sent)) s"The aggregate or state machine reads ${name(read)} as its context, so send this with one."
+          else s"The aggregate or state machine reads ${name(read)} as its context, and this is ${name(sent)}."
+        )
+    }
   }
 
   /**

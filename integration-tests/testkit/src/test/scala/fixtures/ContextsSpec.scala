@@ -38,34 +38,17 @@ class ContextsSpec extends munit.FunSuite {
     assertEquals(runtime.query(Document.hasEdited("home"), bob), Right(false))
   }
 
-  test("an aggregate that doesn't read the context is sent commands with one in a model that has one") {
+  test("an aggregate that reads no context is sent commands without one, in a model whose other aggregate reads one") {
     val runtime = newWiki()
-    assertEquals(runtime.send(Account(AccountId("alice"), Account.Command.Deposit(10)), ann), Right(10))
-    assertEquals(runtime.query(Account.balance(AccountId("alice")), bob), Right(10))
-    // So another caller who sends the same command with the same id gets the first reply.
-    assertEquals(runtime.send(Account(AccountId("alice"), Account.Command.Deposit(5)), ann, id = "1"), Right(15))
-    assertEquals(runtime.send(Account(AccountId("alice"), Account.Command.Deposit(5)), bob, id = "1"), Right(15))
-    assertEquals(runtime.query(Account.balance(AccountId("alice")), bob), Right(15))
+    assertEquals(runtime.send(Account(AccountId("alice"), Account.Command.Deposit(10))), Right(10))
+    assertEquals(runtime.send(Account(AccountId("alice"), Account.Command.Deposit(5)), id = "1"), Right(15))
+    assertEquals(runtime.query(Account.balance(AccountId("alice"))), Right(15))
   }
 
-  test("an aggregate that doesn't read the context decides without the caller's, when a sequence lists it") {
+  test("a model lists the aggregates of a sequence, whatever the contexts that they read") {
     val listed: List[Stock.type | Room.type] = List(Stock, Room)
-    assertNoDiff(
-      intercept[AssertionError](TestRuntime(Model[Guest](listed*)).send(Stock("tea", Stock.Command.Restock(-1)), Guest("ann"))).getMessage,
-      """|Stock tea broke "the stock is never negative" with Restock(-1):
-         |  before: State(0)
-         |  after:  State(-1)
-         |""".stripMargin
-    )
-  }
-
-  test("a model with a context is sent each command and query with one") {
-    assertNoDiff(
-      compileErrors("""TestRuntime(Wiki).send(Document("home", Command.Edit))"""),
-      """|error: The model's context is of type fixtures.Editor, so each command and query is sent with one.
-         |TestRuntime(Wiki).send(Document("home", Command.Edit))
-         |                                                      ^
-         |""".stripMargin
-    )
+    val runtime                              = TestRuntime(Model(listed*))
+    assertEquals(runtime.send(Stock("tea", Stock.Command.Restock(1))).isRight, true)
+    assertEquals(runtime.send(Room(1, Room.Command.Book), Guest("ann")).isRight, true)
   }
 }

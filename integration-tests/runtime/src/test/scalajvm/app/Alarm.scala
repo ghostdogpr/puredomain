@@ -37,4 +37,4 @@ object Rings extends View[String, List[String]] {
   val on = from(Alarm) { case (id, Alarm.Event.Rang(setBy)) => at(id)(_ :+ setBy) }
 }
 
-val Alarms = Model[String](Alarm)(Rings)
+val Alarms = Model(Alarm)(Rings)

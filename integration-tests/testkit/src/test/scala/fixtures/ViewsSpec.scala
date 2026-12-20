@@ -31,7 +31,7 @@ class ViewsSpec extends munit.FunSuite {
   }
 
   test("a view that throws fails the test that sends the command") {
-    val runtime = TestRuntime(crucible.Model[Unit](Task)(Tally))
+    val runtime = TestRuntime(crucible.Model(Task)(Tally))
     assertEquals(intercept[IllegalStateException](runtime.send(Task("a", Task.Command.Add))).getMessage, "a broken tally")
   }
 
@@ -44,7 +44,7 @@ class ViewsSpec extends munit.FunSuite {
 
   test("a runtime fails when a view reads the events of an aggregate that its model doesn't list, naming each") {
     assertNoDiff(
-      intercept[IllegalArgumentException](TestRuntime(crucible.Model[Unit](Referral)(Earnings, Activity))).getMessage,
+      intercept[IllegalArgumentException](TestRuntime(crucible.Model(Referral)(Earnings, Activity))).getMessage,
       """|Earnings reads events from Points. Add Points to this model.
          |Activity reads events from Points. Add Points to this model.
          |Activity reads events from Card. Add Card to this model.
@@ -53,7 +53,7 @@ class ViewsSpec extends munit.FunSuite {
   }
 
   test("a view that the model's type allows but the runtime doesn't hold is reported when it is read") {
-    def loyalty(full: Boolean) = crucible.Model[Unit](Points, Referral, Card)(if (full) Activity else Earnings)
+    def loyalty(full: Boolean) = crucible.Model(Points, Referral, Card)(if (full) Activity else Earnings)
     val runtime                = TestRuntime(loyalty(full = false))
     assertEquals(intercept[IllegalArgumentException](runtime.read(Activity("ann"))).getMessage, "Activity isn't listed by the model.")
   }

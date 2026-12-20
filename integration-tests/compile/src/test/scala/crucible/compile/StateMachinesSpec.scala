@@ -44,7 +44,7 @@ class StateMachinesSpec extends CompileSuite {
     val state = machine(transitions = """case Idle               => { case Stop => Done }
                                         |    case Idle | Playing(_) => { case Pause => state }""".stripMargin)
     assertErrors(state, graphError(state, "case Playing(at: Int)" -> "Playing can't be reached from the initial state."))
-    val owned = s"${state.replace("object Player", "object Owner { class Player").replace("val Players = Model[Unit](Player)", "}")}"
+    val owned = s"${state.replace("object Player", "object Owner { class Player").replace("val Players = Model(Player)", "}")}"
     assertErrors(owned, graphError(owned, "case Playing(at: Int)" -> "Playing can't be reached from the initial state."))
   }
 
@@ -394,7 +394,7 @@ class StateMachinesSpec extends CompileSuite {
     val code    = machine(
       transitions = "case Idle => { case Start => emit(Event.Started); Playing(0) }\n    case Playing(at) => { case Stop => Done }",
       members = "enum Event { case Started }"
-    ).replace("\nval Players = Model[Unit](Player)\n", "")
+    ).replace("\nval Players = Model(Player)\n", "")
     val start   = code.indexOf("object Player")
     val imports = code.take(start)
     val player  = code.drop(start)
@@ -558,7 +558,7 @@ class StateMachinesSpec extends CompileSuite {
        |  }
        |}
        |
-       |val Helpdesk = Model[Agent](Ticket)
+       |val Helpdesk = Model(Ticket)
        |""".stripMargin
 
   test("the fall-through and the rejection of the StateMachine Scaladoc compile, and a case after the rejection never applies") {

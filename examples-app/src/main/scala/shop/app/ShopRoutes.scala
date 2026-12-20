@@ -16,14 +16,14 @@ object ShopRoutes {
   import Body.{amount, given}
 
   def apply(shop: Runtime[Shop.type]): List[ServerEndpoint[Any, Identity]] = List(
-    route.post.in("items" / path[String] / "restock").in(jsonBody[Body.Restock]).out(jsonBody[Body.Item]).answer { (customer, sku, body) =>
+    route.post.in("items" / path[String] / "restock").in(jsonBody[Body.Restock]).out(jsonBody[Body.Item]).answer { (_, sku, body) =>
       val product = find(sku)
-      val stock   = shop.send(Inventory(product.sku, Inventory.Command.Restock(body.quantity)), customer)
+      val stock   = shop.send(Inventory(product.sku, Inventory.Command.Restock(body.quantity)))
       Body.Item(sku, amount(product.price), stock)
     },
-    route.get.in("items" / path[String]).out(jsonBody[Body.Item]).answer { (customer, sku) =>
+    route.get.in("items" / path[String]).out(jsonBody[Body.Item]).answer { (_, sku) =>
       val product = find(sku)
-      Body.Item(sku, amount(product.price), shop.query(Inventory.stock(product.sku), customer))
+      Body.Item(sku, amount(product.price), shop.query(Inventory.stock(product.sku)))
     },
     route.get.in("items" / path[String] / "sales").out(jsonBody[Sales.Item]).answer { (_, sku) =>
       shop.read(Sales(find(sku).sku))
@@ -58,8 +58,8 @@ object ShopRoutes {
   final case class UnknownItem(sku: String)
   final case class UnknownOrder(order: OrderId)
 
-  type Rejection = UnknownItem | UnknownOrder | Inventory.InvalidQuantity | Order.InvalidQuantity | Order.NotYourOrder | Order.CheckedOut |
-    Order.EmptyOrder | Delivery.NotAllowed | Delivery.Error | IdReuse
+  type Rejection = UnknownItem | UnknownOrder | Inventory.InvalidQuantity | Order.InvalidQuantity | Order.CheckoutError | Delivery.NotAllowed |
+    Delivery.Error | IdReuse
 
   // A real shop would find the customer from a session or a token.
   private val route = endpoint.in(header[String]("Customer").map(Customer(_))(_.name)).errorOut(statusCode.and(failure))

@@ -115,7 +115,7 @@ abstract class IsolationSpec extends RuntimeSuite {
     val (store, open) = (newStore(), new CountDownLatch(1))
     val (slow, other) = (store.node(), store.node())
     val carrier       = FakeCarrier(open.await())
-    val model         = crucible.Model[Unit](Points, Referral, Card, Parcel)(Activity, Shipping)
+    val model         = crucible.Model(Points, Referral, Card, Parcel)(Activity, Shipping)
     val sender        = Runtime(model, store, carrier)
     sender.close()
     useRuntimes(Runtime.withLease(1.second)(model, slow, carrier)) {

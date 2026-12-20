@@ -169,7 +169,7 @@ abstract class SendingSpec extends RuntimeSuite {
 
   test("a runtime refuses a view of an aggregate that its model doesn't list") {
     assertEquals(
-      intercept[IllegalArgumentException](Runtime(crucible.Model[Unit](Points)(Activity), newStore())).getMessage,
+      intercept[IllegalArgumentException](Runtime(crucible.Model(Points)(Activity), newStore())).getMessage,
       "Activity reads events from Referral. Add Referral to this model.\nActivity reads events from Card. Add Card to this model."
     )
   }

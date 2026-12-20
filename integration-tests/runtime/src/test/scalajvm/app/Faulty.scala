@@ -54,4 +54,4 @@ object Solid extends View[String, List[Int]] {
   val on = from(Fault) { case (id, Fault.Event.Divided(result)) => at(id)(_ :+ result) }
 }
 
-val Faulty = Model[Unit](Fault)(Fragile, Solid)
+val Faulty = Model(Fault)(Fragile, Solid)

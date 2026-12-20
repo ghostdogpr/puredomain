@@ -31,8 +31,8 @@ class ShopStories extends munit.FunSuite {
 
   private def openShop(payments: Payments = FakePayments()) = {
     val shop = TestRuntime(Shop, payments)
-    shop.send(Inventory(tea, Inventory.Command.Restock(20)), ann)
-    shop.send(Inventory(mug, Inventory.Command.Restock(5)), ann)
+    shop.send(Inventory(tea, Inventory.Command.Restock(20)))
+    shop.send(Inventory(mug, Inventory.Command.Restock(5)))
     shop
   }
 
@@ -114,8 +114,8 @@ class ShopStories extends munit.FunSuite {
     shop.send(Order(order, CheckOut), bob)
     assertEquals(shop.query(Order.status(order), bob), Right(Order.Status.Cancelled("mug is out of stock")))
     assertEquals(payments.charges, Nil)
-    assertEquals(shop.query(Inventory.stock(tea), bob), Right(20))
-    assertEquals(shop.query(Inventory.stock(mug), bob), Right(5))
+    assertEquals(shop.query(Inventory.stock(tea)), Right(20))
+    assertEquals(shop.query(Inventory.stock(mug)), Right(5))
   }
 
   test(
@@ -124,20 +124,20 @@ class ShopStories extends munit.FunSuite {
     import Inventory.Command.{Reserve, Restock}
     val shop = openShop()
     assertEquals(
-      shop.inspect(Inventory(mug, Reserve(order, 5)), ann),
+      shop.inspect(Inventory(mug, Reserve(order, 5))),
       Inspection(Inventory.State(5, Map.empty), Right(0), Inventory.State(0, Map(order -> 5)), Vector(Inventory.Event.Reserved(order, 5)))
     )
-    assertEquals(shop.query(Inventory.stock(mug), ann), Right(5))
-    assertEquals(shop.send(Inventory(mug, Reserve(order, -1)), ann), Left(Inventory.InvalidQuantity(mug, -1)))
+    assertEquals(shop.query(Inventory.stock(mug)), Right(5))
+    assertEquals(shop.send(Inventory(mug, Reserve(order, -1))), Left(Inventory.InvalidQuantity(mug, -1)))
 
-    assertEquals(shop.send(Inventory(mug, Reserve(order, 5)), ann), Right(0))
-    assertEquals(shop.send(Inventory(mug, Restock(10_001)), ann), Left(Inventory.InvalidQuantity(mug, 10_001)))
-    (1 to 9).foreach(_ => shop.send(Inventory(mug, Restock(10_000)), ann))
+    assertEquals(shop.send(Inventory(mug, Reserve(order, 5))), Right(0))
+    assertEquals(shop.send(Inventory(mug, Restock(10_001))), Left(Inventory.InvalidQuantity(mug, 10_001)))
+    (1 to 9).foreach(_ => shop.send(Inventory(mug, Restock(10_000))))
     // The 5 mugs that are reserved count too.
-    assertEquals(shop.send(Inventory(mug, Restock(9_996)), ann), Left(Inventory.InvalidQuantity(mug, 9_996)))
-    assertEquals(shop.send(Inventory(mug, Restock(9_995)), ann), Right(99_995))
-    shop.send(Inventory(mug, Inventory.Command.Release(order)), ann)
-    assertEquals(shop.query(Inventory.stock(mug), ann), Right(100_000))
+    assertEquals(shop.send(Inventory(mug, Restock(9_996))), Left(Inventory.InvalidQuantity(mug, 9_996)))
+    assertEquals(shop.send(Inventory(mug, Restock(9_995))), Right(99_995))
+    shop.send(Inventory(mug, Inventory.Command.Release(order)))
+    assertEquals(shop.query(Inventory.stock(mug)), Right(100_000))
   }
 
   test("ann's order is paid when she checks it out, so it isn't cancelled later, and a command she sends twice with the same id counts once") {
@@ -183,7 +183,7 @@ class ShopStories extends munit.FunSuite {
     val payments = FakePayments()
     val shop     = openShop(payments)
     def status   = shop.query(Order.status(order), ann)
-    def stock    = shop.query(Inventory.stock(tea), ann)
+    def stock    = shop.query(Inventory.stock(tea))
     shop.send(Order(order, AddItem(tea, 3, teaPrice)), ann)
     payments.isDown = true
     shop.send(Order(order, CheckOut), ann)
@@ -257,6 +257,6 @@ class ShopStories extends munit.FunSuite {
     assertEquals(payments.refunds, List("pay-42", "pay-43", "pay-44"))
 
     orders.foreach(order => assertEquals(shop.query(Order.status(order), ann), Right(Order.Status.Paid(s"pay-${order.value}"))))
-    assertEquals(shop.query(Inventory.stock(tea), ann), Right(14))
+    assertEquals(shop.query(Inventory.stock(tea)), Right(14))
   }
 }

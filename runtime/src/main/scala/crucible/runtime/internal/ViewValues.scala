@@ -21,7 +21,7 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
     * Folds the events of `source`, and tells those that a fold matches. Its task is named after both, so that a runtime whose version of
     * the view doesn't read this aggregate leaves its events to the others.
     */
-  def task[I, Ev](source: Formats.Aggregate[?, ?, I, ?, Ev, ?]): (task: Task, matches: ((I, Ev)) -> Boolean) = {
+  def task[I, Ev](source: Formats.Aggregate[?, I, ?, Ev, ?]): (task: Task, matches: ((I, Ev)) -> Boolean) = {
     val folds = source.handlers(view.on)
     val task  =
       new Task(List("events", formats.name, source.name), runsApart = false)(id => s"Folding the events of ${source.name} $id into ${formats.name}")(
@@ -34,7 +34,7 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
     * Folds the events of `turn`, each with the first of `folds` that matches it. It stops at the first key that another runtime
     * changes meanwhile, and the turn is released.
     */
-  private def fold[I, Ev](source: Formats.Aggregate[?, ?, I, ?, Ev, ?], folds: List[Fold[I, Ev]], turn: Task.Turn): Unit = {
+  private def fold[I, Ev](source: Formats.Aggregate[?, I, ?, Ev, ?], folds: List[Fold[I, Ev]], turn: Task.Turn): Unit = {
     val id       = source.id.decode(turn.partition.id)
     val events   = turn.entries.flatMap(entry => Records.events.decode(entry.text).map(event => (entry.position, source.event.decode(event))))
     val changes  = events.flatMap { (position, event) =>

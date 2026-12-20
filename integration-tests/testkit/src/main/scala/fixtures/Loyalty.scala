@@ -155,7 +155,7 @@ object LastChange extends View[String, String] {
   }
 }
 
-val Loyalty = Model[Unit](Points, Referral, Card)(Activity, Earnings, LastChange)
+val Loyalty = Model(Points, Referral, Card)(Activity, Earnings, LastChange)
 
 /**
   * Gives each member two bonuses for each friend they refer.
@@ -168,4 +168,4 @@ object Bonus extends Policy[Unit] {
   }
 }
 
-val Bonuses = Model[Unit](Points, Referral)(Earnings, Bonus)
+val Bonuses = Model(Points, Referral)(Earnings, Bonus)

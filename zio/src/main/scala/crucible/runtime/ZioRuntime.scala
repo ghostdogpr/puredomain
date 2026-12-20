@@ -12,7 +12,7 @@ import crucible.runtime.internal.Engine
   * Its effects wait for the store on ZIO's threads for blocking, and fail with a [[RuntimeFailure]] when the store fails.
   * Those that take the types of the model are extensions, which find these types from `M`.
   */
-final class ZioRuntime[M <: Model[?, ?, ?]] private (private val engine: Engine.ForModel[M]) {
+final class ZioRuntime[M <: Model[?, ?]] private (private val engine: Engine.ForModel[M]) {
 
   /**
     * The events that the policies failed to handle, by any runtime that shares the store.
@@ -32,7 +32,7 @@ final class ZioRuntime[M <: Model[?, ?, ?]] private (private val engine: Engine.
   def drop(letter: DeadLetter): IO[RuntimeFailure, Boolean] = ZioRuntime.attempt(engine.drop(letter))
 }
 
-object ZioRuntime extends ZioSendOnce {
+object ZioRuntime {
 
   /**
     * Runs `model` on `store`, until the scope of the layer is closed. Its policies call `capabilities`, each found by the
@@ -41,8 +41,8 @@ object ZioRuntime extends ZioSendOnce {
     * model is derived, unless a `JsonValueCodec` is given here, and a type that has neither is a compile error. The layer
     * dies, naming each problem, when the model can't run with them.
     */
-  def layer[C, G <: Model.Member[C], W <: Subscriber](model: Model[C, G, W], store: Store, capabilities: Any*)(
-    using formats: Formats[C, G, W],
+  def layer[G <: Decider, W <: Subscriber](model: Model[G, W], store: Store, capabilities: Any*)(
+    using formats: Formats[G, W],
     tag: Tag[ZioRuntime[model.type]]
   ): ZLayer[Any, RuntimeFailure, ZioRuntime[model.type]] =
     ZLayer.scoped {
@@ -57,45 +57,61 @@ object ZioRuntime extends ZioSendOnce {
 
   private def attempt[A](run: => A): IO[RuntimeFailure, A] = ZIO.attemptBlockingInterrupt(run).refineToOrDie[RuntimeFailure]
 
-  extension [C, G <: Model.Member[C], W <: Subscriber](runtime: ZioRuntime[? <: Model[C, G, W]]) {
+  extension [G <: Decider, W <: Subscriber](runtime: ZioRuntime[? <: Model[G, W]]) {
 
     /**
       * Sends `request` with `context`. It fails with the rejection of the command, or with a [[RuntimeFailure]].
       */
-    def send[D <: Decider, E, A](request: Request[D, E, A], context: C)(using @unused listed: Model.Lists[G, D]): IO[E | RuntimeFailure, A] =
-      reply(runtime.engine.send(request, context))
+    def send[D <: Decider, E, A, C](request: Request[D, E, A], context: C)(
+      using @unused listed: Model.Lists[G, D],
+      reads: Model.Reads[request.aggregate.Context, C]
+    ): IO[E | RuntimeFailure, A] =
+      reply(runtime.engine.send(request, reads.context(context)))
 
     /**
       * Sends `request` as above, once: sending it again to the same instance with the same `id` and the same context has
-      * the same outcome, without applying it again. With another command, or another context when the aggregate reads one, it
-      * fails with an [[IdReuse]].
+      * the same outcome, without applying it again. With another command or another context, it fails with an [[IdReuse]].
       */
-    def send[D <: Decider, E, A](request: Request[D, E, A], context: C, id: String)(
-      using @unused listed: Model.Lists[G, D]
+    def send[D <: Decider, E, A, C](request: Request[D, E, A], context: C, id: String)(
+      using @unused listed: Model.Lists[G, D],
+      reads: Model.Reads[request.aggregate.Context, C]
     ): IO[E | IdReuse | RuntimeFailure, A] =
-      reply(runtime.engine.send(request, context, id))
+      reply(runtime.engine.send(request, reads.context(context), id))
 
     /**
-      * Sends `request` as above, in a model whose context is `Unit`.
+      * Sends `request` to an aggregate or a state machine that reads no context.
       */
-    def send[D <: Decider, E, A](
-      request: Request[D, E, A]
-    )(using none: Model.NoContext[C], @unused listed: Model.Lists[G, D]): IO[E | RuntimeFailure, A] =
-      runtime.send(request, none.context)
+    def send[D <: Decider, E, A](request: Request[D, E, A])(
+      using @unused listed: Model.Lists[G, D],
+      reads: Model.Reads[request.aggregate.Context, Unit]
+    ): IO[E | RuntimeFailure, A] =
+      runtime.send(request, ())
+
+    /**
+      * Sends `request` once with the id `id`, to an aggregate or a state machine that reads no context.
+      */
+    def send[D <: Decider { type Context = Unit }, E, A](request: Request[D, E, A], id: String)(
+      using @unused listed: Model.Lists[G, D]
+    ): IO[E | IdReuse | RuntimeFailure, A] =
+      runtime.send(request, (), id)
 
     /**
       * Asks `query` with `context`. It reads the stored state, so it sees every command sent before, by any runtime.
       */
-    def query[D <: Decider, E, A](query: Query[D, E, A], context: C)(using @unused listed: Model.Lists[G, D]): IO[E | RuntimeFailure, A] =
-      reply(runtime.engine.query(query, context))
+    def query[D <: Decider, E, A, C](query: Query[D, E, A], context: C)(
+      using @unused listed: Model.Lists[G, D],
+      reads: Model.Reads[query.aggregate.Context, C]
+    ): IO[E | RuntimeFailure, A] =
+      reply(runtime.engine.query(query, reads.context(context)))
 
     /**
-      * Asks `query` as above, in a model whose context is `Unit`.
+      * Asks `query` as above, to an aggregate or a state machine that reads no context.
       */
-    def query[D <: Decider, E, A](
-      query: Query[D, E, A]
-    )(using none: Model.NoContext[C], @unused listed: Model.Lists[G, D]): IO[E | RuntimeFailure, A] =
-      runtime.query(query, none.context)
+    def query[D <: Decider, E, A](query: Query[D, E, A])(
+      using @unused listed: Model.Lists[G, D],
+      reads: Model.Reads[query.aggregate.Context, Unit]
+    ): IO[E | RuntimeFailure, A] =
+      runtime.query(query, ())
 
     /**
       * The value of a key of a view, as in `read(Sales(tea))`. The events are folded in the background, so it may not show the
@@ -106,21 +122,4 @@ object ZioRuntime extends ZioSendOnce {
   }
 
   private def reply[E, A](outcome: => Either[E, A]): IO[E | RuntimeFailure, A] = attempt(outcome).flatMap(ZIO.fromEither(_))
-}
-
-/**
-  * The methods that have a lower priority than those of [[ZioRuntime]]: in a model whose context is a `String`,
-  * `send(request, "ann")` sends with a context.
-  */
-sealed trait ZioSendOnce {
-  extension [G <: Model.Member[Unit], W <: Subscriber](runtime: ZioRuntime[? <: Model[Unit, G, W]]) {
-
-    /**
-      * Sends `request` once with the id `id`, in a model whose context is `Unit`.
-      */
-    def send[D <: Decider, E, A](request: Request[D, E, A], id: String)(
-      using @unused listed: Model.Lists[G, D]
-    ): IO[E | IdReuse | RuntimeFailure, A] =
-      ZioRuntime.send(runtime)(request, (), id)
-  }
 }

@@ -4,12 +4,11 @@ import Snippets.{aggregate, lineOf, Error}
 
 class PoliciesSpec extends CompileSuite {
 
-  private def policy(react: String, caps: String = "Payments", members: String = "", context: String = "Unit", model: String = "Unit"): String =
+  private def policy(react: String, caps: String = "Payments", members: String = "", context: String = "Unit"): String =
     aggregate(
       decide = "emit(Event.Added(amount)); state.value",
       members = "enum Event { case Added(amount: Int) }",
-      context = context,
-      model = model
+      context = context
     ) +
       s"""
          |trait Payments { def charge(counter: String)(using CallKey): Int }
@@ -25,7 +24,7 @@ class PoliciesSpec extends CompileSuite {
          |  }
          |}
          |
-         |val Billed = Model[$model](Counter)(Billing)
+         |val Billed = Model(Counter)(Billing)
          |""".stripMargin
 
   test("a policy calls the capabilities that its header names, and sends commands whose rejections it matches") {
@@ -110,14 +109,13 @@ class PoliciesSpec extends CompileSuite {
     )
   }
 
-  test("a policy sends a command without a context only when its aggregate reads none, with Unit, even in a model that has one") {
+  test("a policy sends a command without a context only when its aggregate reads none, with Unit") {
     val add      = "send(Counter(counter, Counter.Command.Add(1)))"
     assertCompiles(policy(add))
-    assertCompiles(policy(add, model = "Customer"))
-    val customer = policy(add, context = "Customer", model = "Customer")
+    val customer = policy(add, context = "Customer")
     assertErrors(
       customer,
-      Error(lineOf(customer, add), "The aggregate or state machine of this command reads a context, so send the command with one.")
+      Error(lineOf(customer, add), "The aggregate or state machine reads a Customer as its context, so send this with one.")
     )
   }
 

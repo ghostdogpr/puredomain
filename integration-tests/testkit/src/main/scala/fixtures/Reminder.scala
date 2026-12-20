@@ -53,4 +53,4 @@ object Reminded extends View[String, List[String]] {
   }
 }
 
-val Reminders = Model[String](Reminder)(Reminded)
+val Reminders = Model(Reminder)(Reminded)

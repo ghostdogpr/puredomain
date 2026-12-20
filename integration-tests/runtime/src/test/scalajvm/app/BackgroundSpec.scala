@@ -63,7 +63,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
 
   test("closing a runtime stops it before it finishes again a task that was given more to do, even if the store swallowed the interruption") {
     val store  = newStore()
-    val model  = crucible.Model[Unit](Points, Referral, Card)(Activity)
+    val model  = crucible.Model(Points, Referral, Card)(Activity)
     val sender = Runtime(model, store.node())
     sender.close()
     sender.send(Points("ann", Earn(1))): Unit
@@ -204,7 +204,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
   for ((what, at) <- List(("before it reads the values to fold events into", Call.Get), ("between reading a value and writing it", Call.Write)))
     testLate(what, at) { (slow, shared, gate) =>
       // With one view, so that the late one holds the events of the view that is read.
-      val model  = crucible.Model[Unit](Points, Referral, Card)(Activity)
+      val model  = crucible.Model(Points, Referral, Card)(Activity)
       val other  = Runtime(model, shared.node())
       other.close()
       def values = other.read(Activity("ann"))
@@ -342,5 +342,5 @@ object Before {
     def initial = Nil
     val on      = from(Points) { case (member, Points.Event.Earned(points)) => at(member)(_ :+ s"earned $points") }
   }
-  val Loyalty = crucible.Model[Unit](Points, Card)(Activity)
+  val Loyalty = crucible.Model(Points, Card)(Activity)
 }

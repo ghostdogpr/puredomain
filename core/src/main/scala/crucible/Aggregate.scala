@@ -35,9 +35,8 @@ import purelogic.{Abort, Reader, Writer}
   * An instance reads its id with `id`. Only its current state is kept. A caller sends a command as a [[Request]], such
   * as `Account(alice, Withdraw(20))`, and asks a query that a method builds, such as `Account.balance(alice)`.
   *
-  * Each command and query comes with the model's context, such as who sends it, and the aggregate reads it with
-  * `context`. A model only lists the aggregate if the model's context is of type `C`, or if `C` is `Unit`, as for an
-  * aggregate that reads no context.
+  * Each command and query comes with a context of type `C`, such as who sends it, and the aggregate reads it with
+  * `context`. An aggregate that reads no context names `Unit`, and its commands and queries are sent without one.
   *
   * A command can emit events of its `Event` type with `emit`, which the views of the model fold once the command is
   * accepted. It can also send a command to its own instance later with `schedule`. A rejected command emits and schedules

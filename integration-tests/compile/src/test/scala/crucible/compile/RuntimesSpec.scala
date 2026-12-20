@@ -44,22 +44,28 @@ class RuntimesSpec extends CompileSuite {
     assertApplicationErrors(once, Error(lineOf(once, "def serve"), errorOf("IdReuse")))
   }
 
-  test("a command is sent with the context of the model, whatever its type") {
-    val code = aggregate(context = "Unit", model = "Customer") +
-      application("def serve(counters: Runtime[Counters.type])(using Abort[Any]) = counters.send(Counter(\"a\", Counter.Command.Add(1)))")
-    assertApplicationErrors(
-      code,
-      Error(lineOf(code, "def serve"), "The model's context is of type snippet.Customer, so each command and query is sent with one.")
-    )
-    // The second argument is the context, and not an id.
-    assertApplicationErrors(
-      aggregate(model = "String") +
-        application("def serve(counters: Runtime[Counters.type])(using Abort[Any]) = counters.send(Counter(\"a\", Counter.Command.Add(1)), \"ann\")")
-    )
+  test("commands and queries are sent with the context that their aggregate reads, which an error names, by the test runtime too") {
+    def serve(runtime: String, context: String, calls: String) =
+      aggregate(members = query("state.value", error = "Nothing"), context = context) +
+        application(s"import crucible.testkit.*\n  def serve(counters: $runtime[Counters.type])(using Abort[Any]) = {\n$calls\n}")
+    val add                                                    = """counters.send(Counter("a", Counter.Command.Add(1))"""
+    val value                                                  = """counters.query(Counter.value("a")"""
+    for (runtime <- List("Runtime", "TestRuntime")) {
+      def check(context: String, arguments: String, error: String) = {
+        val code = serve(runtime, context, s"$add$arguments)\n$value$arguments)")
+        assertApplicationErrors(code, Error(lineOf(code, add), error), Error(lineOf(code, value), error))
+      }
+      check("Customer", "", "The aggregate or state machine reads a Customer as its context, so send this with one.")
+      check("Customer", ", 5", "The aggregate or state machine reads a Customer as its context, and this is an Int.")
+      check("Unit", ", Customer(\"ann\")", "The aggregate or state machine reads no context, so send this without one.")
+      assertApplicationErrors(serve(runtime, "Person", s"$add, Customer(\"ann\"))\n$value, User(\"bob\"))"))
+      // The second argument is the context, and not an id.
+      assertApplicationErrors(serve(runtime, "String", s"$add, \"ann\")\n$value, \"ann\")"))
+    }
   }
 
-  test("what a model doesn't list, and a context of another type, are named where they are used, by the test runtime too") {
-    val code = aggregate(members = query("state.value", error = "Nothing"), model = "Customer").replace("(Counter)\n", "(Counter)(Sums)\n") +
+  test("what a model doesn't list is named where it is used, by the test runtime too") {
+    val code = aggregate(members = query("state.value", error = "Nothing")).replace("(Counter)\n", "(Counter)(Sums)\n") +
       """object Tally extends Aggregate[String, Unit] {
         |  case class State(value: Int)
         |  enum Command[+E, +A] { case Up extends Command[Nothing, Int] }
@@ -68,14 +74,14 @@ class RuntimesSpec extends CompileSuite {
         |}
         |object Sums extends View[String, Int] { def initial = 0; val on = from(Counter) { case _ => () } }
         |object Ups extends View[String, Int] { def initial = 0; val on = from(Tally) { case _ => () } }
-        |val Tallies = Model[Customer](Tally)(Ups)
+        |val Tallies = Model(Tally)(Ups)
         |""".stripMargin
     // An aggregate or a view that the model doesn't list is reported once the code has no other errors.
     for (runtime <- List("Runtime", "TestRuntime")) {
       // Only the test runtime reads the state of an instance.
       val state    = if (runtime == "TestRuntime") "\n  def look(r: TestRuntime[Counters.type]) = r.state(Tally, \"a\")" else ""
       val unlisted = code + application(s"""import crucible.testkit.*
-                                           |  def up(r: $runtime[Counters.type])(using Abort[Any]) = r.send(Tally("a", Tally.Command.Up), Customer("ann"))
+                                           |  def up(r: $runtime[Counters.type])(using Abort[Any]) = r.send(Tally("a", Tally.Command.Up))
                                            |  def ups(r: $runtime[Counters.type]) = r.read(Ups("a"))$state""".stripMargin)
       val tally    = "Tally isn't listed by the model of this runtime. Add it to the model."
       assertApplicationErrors(
@@ -85,14 +91,6 @@ class RuntimesSpec extends CompileSuite {
           Error(lineOf(unlisted, "def ups("), "Ups isn't listed by the model of this runtime. Add it to the model.")
         ) ++
           Option.when(state.nonEmpty)(Error(lineOf(unlisted, "def look("), tally))*
-      )
-      val mistyped = code + application(s"""import crucible.testkit.*
-                                           |  def send(r: $runtime[Counters.type])(using Abort[Any]) = r.send(Counter("a", Counter.Command.Add(1)), 5)
-                                           |  def ask(r: $runtime[Counters.type])(using Abort[Any]) = r.query(Counter.value("a"), 5)""".stripMargin)
-      assertApplicationErrors(
-        mistyped,
-        Error(lineOf(mistyped, "def send("), "Found:    (5 : Int)\nRequired: snippet.Customer"),
-        Error(lineOf(mistyped, "def ask("), "Found:    (5 : Int)\nRequired: snippet.Customer")
       )
     }
   }
@@ -118,7 +116,7 @@ class RuntimesSpec extends CompileSuite {
         |  def initial = identity
         |  val on = from(Booking) { case _ => () }
         |}
-        |val Cinema = Model[Seat](Booking)(Bookings)
+        |val Cinema = Model(Booking)(Bookings)
         |""".stripMargin
     val memory                                             = "def memory = Runtime(Cinema, Store.inMemory())"
     val code                                               = model + application(memory)
@@ -131,7 +129,7 @@ class RuntimesSpec extends CompileSuite {
       Error(
         lineOf(code, "def memory"),
         storageErrors(
-          problem("the context", "Seat", privateField),
+          problem("Booking's context", "Seat", privateField),
           problem("Booking's Id", "Seat", privateField),
           problem("Booking's State", "State", functionBase("Boolean")),
           problem("Booking's Event", "Note", privateField),
@@ -145,19 +143,6 @@ class RuntimesSpec extends CompileSuite {
     )
     assertApplicationErrors(
       model + application(s"given codec: [A] => com.github.plokhotnyuk.jsoniter_scala.core.JsonValueCodec[A] = ???\n  $memory")
-    )
-  }
-
-  test("a context whose codec can't be derived is reported even if no aggregate reads it") {
-    val code = aggregate(model = "Ticket") + "final class Ticket(row: Int)\n" + application("def memory = Runtime(Counters, Store.inMemory())")
-    assertApplicationErrors(
-      code,
-      Error(
-        lineOf(code, "def memory"),
-        storageErrors(
-          "the context, Ticket: Getter or field 'row' of 'snippet.Ticket' is private. It should be defined as 'val' or 'var' in the primary constructor."
-        )
-      )
     )
   }
 
@@ -197,7 +182,7 @@ class RuntimesSpec extends CompileSuite {
 
   test("a model with two members of the same name, a view or a policy too, is refused where the runtime is created") {
     for (member <- List("View[Int, Int] { def initial = 0", "Policy[Unit] {")) {
-      val same = aggregate().replace("Model[Unit](Counter)", "Model[Unit](Counter)(Other.Counter)") +
+      val same = aggregate().replace("Model(Counter)", "Model(Counter)(Other.Counter)") +
         s"object Other { object Counter extends $member; val on = from(snippet.Counter) { case _ => () } } }" +
         application("def memory = Runtime(Counters, Store.inMemory())")
       assertApplicationErrors(
@@ -226,7 +211,7 @@ class RuntimesSpec extends CompileSuite {
   }
 
   test("a runtime of a model with policies is given the capabilities that they call") {
-    val code = aggregate().replace("Model[Unit](Counter)", "Model[Unit](Counter)(Billing)") +
+    val code = aggregate().replace("Model(Counter)", "Model(Counter)(Billing)") +
       """trait Payments { def charge(counter: String)(using CallKey): Int }
         |object Payments extends Capability[Payments]
         |object Billing extends Policy[Payments] { val on = from(Counter) { case _ => () } }
@@ -238,12 +223,12 @@ class RuntimesSpec extends CompileSuite {
 
   test("a runtime needs the own type of its model") {
     val code = domain +
-      application("def runAnyModel[G <: Model.Member[Unit]](model: Model[Unit, G, Nothing]) = Runtime(model, Store.inMemory())")
+      application("def runAnyModel[G <: Decider](model: Model[G, Nothing]) = Runtime(model, Store.inMemory())")
     assertApplicationErrors(
       code,
       Error(
         lineOf(code, "def runAnyModel"),
-        "The members of the model are unknown here, since its type lists G, which isn't an object. Declare the model as a val whose type lists its objects, such as val Shop = Model[Customer](Order)."
+        "The members of the model are unknown here, since its type lists G, which isn't an object. Declare the model as a val whose type lists its objects, such as val Shop = Model(Order)."
       )
     )
   }

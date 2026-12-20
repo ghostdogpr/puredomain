@@ -52,4 +52,4 @@ object Ticket extends StateMachine[Int, Agent] {
   }
 }
 
-val Helpdesk = Model[Agent](Ticket)
+val Helpdesk = Model(Ticket)

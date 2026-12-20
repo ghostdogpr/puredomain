@@ -164,22 +164,6 @@ abstract class PoliciesSpec extends RuntimeSuite {
     }
   }
 
-  test("a policy sends a command without a context to an aggregate that reads none, in a model that has one") {
-    val (transfers, notices) = (FakeTransfers(), FakeNotices())
-    val signed               = Runtime(Signed, newStore(), transfers, notices)
-    useRuntimes(signed) {
-      Abort(signed.send(Refund("ann", Ask(10)), "ann", id = "1")): Unit
-      eventually(notices.told.size, 1)
-      assertEquals(signed.query(Refund.transfers("ann"), "bob"), List("t-ann-10"))
-      // The aggregate reads no context, so another caller who sends the same command with the id gets the first reply.
-      Abort(signed.send(Refund("ann", Ask(10)), "bob", id = "1")): Unit
-      // The events of an instance are handled in order, so a second refund of 10 would come before this one.
-      signed.send(Refund("ann", Ask(20)), "ann")
-      eventually(notices.told.size, 2)
-      assertEquals(transfers.payments, List(("ann", 10), ("ann", 20)))
-    }
-  }
-
   test("a rerun that sends another command where the first run sent one dead-letters its job at once, even if it catches the failure") {
     val shared                      = newStore()
     val (first, transfers, notices) = (shared.node(), FakeTransfers(), FakeNotices())
@@ -358,7 +342,7 @@ object Careful {
         catch { case _: Exception => Notices.tell(refund, "not refunded") }
     }
   }
-  val Refunding = crucible.Model[Unit](Refund)(Refunds)
+  val Refunding = crucible.Model(Refund)(Refunds)
 }
 
 /**
@@ -368,5 +352,5 @@ object Moved {
   object Refunds extends crucible.Policy[Unit] {
     val on = from(Points) { case _ => () }
   }
-  val Refunding = crucible.Model[Unit](Refund, Points)(Refunds)
+  val Refunding = crucible.Model(Refund, Points)(Refunds)
 }

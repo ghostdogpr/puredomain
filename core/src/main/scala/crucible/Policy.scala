@@ -31,7 +31,7 @@ import scala.reflect.ClassTag
   *
   * `from` and `orElse` match events as they do in a [[View]]. A guard only decides whether a case applies: a command that
   * it sends is sent even when the case doesn't apply. A model lists its policies with its views, as in
-  * `Model[Customer](Inventory, Order)(Sales, Billing)`.
+  * `Model(Inventory, Order)(Sales, Billing)`.
   *
   * A runtime can run the handling of an event again from the start, after a failure as `retries` says, or after a
   * restart. Its calls and its sends get keys in the order they run, so each run makes them in the same order. A
@@ -70,18 +70,18 @@ trait Policy[Caps](using private[crucible] val needs: Policy.Needs[Policy.Listed
   /**
     * Sends `request` with `context`, and returns its rejection or its reply.
     */
-  final protected def send[E, A](request: Request[?, E, A], context: request.aggregate.Context)(
-    using @implicitNotFound("send can only be called inside a policy.") job: Policy.Job
-  ): Either[E, A] = job.send(request, context)
+  final protected def send[E, A, C](request: Request[?, E, A], context: C)(
+    using @implicitNotFound("send can only be called inside a policy.") job: Policy.Job,
+    reads: Model.Reads[request.aggregate.Context, C]
+  ): Either[E, A] = job.send(request, reads.context(context))
 
   /**
-    * Sends `request` as above, to an aggregate or a state machine that reads none, with `Unit`.
+    * Sends `request` as above, to an aggregate or a state machine that reads no context.
     */
   final protected def send[E, A](request: Request[?, E, A])(
     using @implicitNotFound("send can only be called inside a policy.") job: Policy.Job,
-    @implicitNotFound("The aggregate or state machine of this command reads a context, so send the command with one.")
-    none: Unit =:= request.aggregate.Context
-  ): Either[E, A] = send(request, none(()))
+    reads: Model.Reads[request.aggregate.Context, Unit]
+  ): Either[E, A] = send(request, ())
 }
 
 object Policy {

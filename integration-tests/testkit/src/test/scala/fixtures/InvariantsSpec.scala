@@ -6,7 +6,7 @@ import crucible.*
 import crucible.testkit.*
 
 class InvariantsSpec extends munit.FunSuite {
-  private val Tasks  = Model[Unit](Task)(Keeper)
+  private val Tasks  = Model(Task)(Keeper)
   private val report =
     """|Task a broke "a task never counts less than nothing" with Remove(3):
        |  before: 1
@@ -61,7 +61,7 @@ class InvariantsSpec extends munit.FunSuite {
   }
 
   test("a scheduled command that breaks an invariant isn't saved and fails the test that advances to its time") {
-    val runtime = TestRuntime(Model[Unit](Task))
+    val runtime = TestRuntime(Model(Task))
     runtime.send(Task("a", Task.Command.Add))
     runtime.send(Task("a", Task.Command.RemoveLater(3)))
     runtime.advance(59.minutes)
@@ -100,7 +100,7 @@ class InvariantsSpec extends munit.FunSuite {
   }
 
   test("a rule that throws an error that isn't an exception is named too") {
-    val error = intercept[AssertionError](TestRuntime(Model[Unit](Broken)).send(Broken("a", Broken.Command.Break)))
+    val error = intercept[AssertionError](TestRuntime(Model(Broken)).send(Broken("a", Broken.Command.Break)))
     assertNoDiff(
       error.getMessage,
       """|Broken a broke "the sum is computed" (java.lang.StackOverflowError) with Break:

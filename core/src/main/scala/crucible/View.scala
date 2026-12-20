@@ -28,7 +28,7 @@ import purelogic.Writer
   * `from` matches the events of one aggregate with the id of the instance that emitted each, and ignores the events
   * that it doesn't match. When several folds combined with `orElse` match an event, only the first one folds it. An
   * event can change several keys, with a call of `at` for each. A model lists its views after its aggregates, as in
-  * `Model[Customer](Inventory, Order)(Sales)`, and a caller reads the value of a key as `Sales(tea)`.
+  * `Model(Inventory, Order)(Sales)`, and a caller reads the value of a key as `Sales(tea)`.
   *
   * A runtime folds the events of each instance in the order the instance emitted them. A view must not rely on the order
   * of the events of different instances, which a runtime doesn't keep. A view that needs such an order keeps its own

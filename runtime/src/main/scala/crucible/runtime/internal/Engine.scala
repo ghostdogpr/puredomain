@@ -14,10 +14,10 @@ import crucible.runtime.{DeadLetter, Formats, IdReuse, Store}
   * lets an `AssertionError` in the handling of a policy reach the caller of `runNext`. Creating one fails, naming each problem, when
   * the model can't run.
   */
-final private[crucible] class Engine[C, G <: Model.Member[C], W <: Subscriber](
-  model: Model[C, G, W],
+final private[crucible] class Engine[G <: Decider, W <: Subscriber](
+  model: Model[G, W],
   store: Store,
-  formats: Formats[C, G, W],
+  formats: Formats[G, W],
   capabilities: Seq[Any],
   clock: () -> Long = () => System.currentTimeMillis(),
   lease: FiniteDuration = Engine.Lease,
@@ -38,35 +38,31 @@ final private[crucible] class Engine[C, G <: Model.Member[C], W <: Subscriber](
   private val instances  = model.aggregates.map(aggregate => openInstances(entryOf(formats.aggregates)(_.aggregate, aggregate)))
 
   // Its type parameters name the types of the member.
-  private def openInstances[X, I, S, Ev, Cmd](one: Formats.Aggregate[C, X, I, S, Ev, Cmd]): Instances[C, ?] = {
+  private def openInstances[C, I, S, Ev, Cmd](one: Formats.Aggregate[C, I, S, Ev, Cmd]): Instances[?] = {
     def reads(subscriber: Subscriber) = subscriber.on.all.exists(_.aggregate eq one.aggregate)
     val folds                         = values.filter(value => reads(value.view)).map(_.task(one))
     val jobs                          = policies.filter(bound => reads(bound.policy)).map(new Jobs(_, one, this, letters, background, isTest).task)
-    new Instances[C, one.aggregate.type](one.aggregate)(store, one, folds, jobs, clock, isTest)
+    new Instances[one.aggregate.type](one.aggregate)(store, one, folds, jobs, clock, isTest)
   }
 
   private val tasks: Map[Store.Key, Task]     = instances.flatMap(_.tasks).map(task => task.key -> task).toMap
   // Those that a step does itself.
   private val stepTasks: Map[Store.Key, Task] = tasks.filterNot(_._2.runsApart)
 
-  def send[E, A](request: Request[?, E, A], context: C): Either[E, A] = send(request, context, None)
+  def send[E, A](request: Request[?, E, A], context: request.aggregate.Context): Either[E, A] = send(request, context, None)
 
-  def send[E, A](request: Request[?, E, A], context: C, id: String): Either[E | IdReuse, A] =
+  def send[E, A](request: Request[?, E, A], context: request.aggregate.Context, id: String): Either[E | IdReuse, A] =
     send(request, context, Some(CommandId(id, identity)))
 
-  private def send[E, A](request: Request[?, E, A], context: C, as: Option[CommandId[E]]): Either[E, A] = {
-    val target = instancesOf(request.aggregate)
-    target.send(request, target.contextOf(context), as)
-  }
+  private def send[E, A](request: Request[?, E, A], context: request.aggregate.Context, as: Option[CommandId[E]]): Either[E, A] =
+    instancesOf(request.aggregate).send(request, context, as)
 
-  def query[E, A](query: Query[?, E, A], context: C): Either[E, A] = {
-    val target = instancesOf(query.aggregate)
-    query.aggregate.answer(target.state(query.id), target.contextOf(context), query.id)(query.read)
-  }
+  def query[E, A](query: Query[?, E, A], context: query.aggregate.Context): Either[E, A] =
+    query.aggregate.answer(instancesOf(query.aggregate).state(query.id), context, query.id)(query.read)
 
   // The instances are those of the aggregate found, but the compiler can't tell.
-  def instancesOf(aggregate: Decider): Instances[C, aggregate.type] =
-    entryOf(instances)(_.aggregate, aggregate).asInstanceOf[Instances[C, aggregate.type]]
+  def instancesOf(aggregate: Decider): Instances[aggregate.type] =
+    entryOf(instances)(_.aggregate, aggregate).asInstanceOf[Instances[aggregate.type]]
 
   // The values are those of the view found, but the compiler can't tell.
   def read(entry: View.Entry[View[?, ?]]): entry.view.Value =
@@ -140,10 +136,10 @@ final private[crucible] class Engine[C, G <: Model.Member[C], W <: Subscriber](
 private[crucible] object Engine {
 
   /**
-    * The engine of the model `M`, whose context is all that its type tells.
+    * The engine of the model `M`.
     */
-  type ForModel[M <: Model[?, ?, ?]] = M match {
-    case Model[c, g, w] => Engine[c, g, w]
+  type ForModel[M <: Model[?, ?]] = M match {
+    case Model[g, w] => Engine[g, w]
   }
 
   // How long a runtime has a task that it takes, unless it renews its lease. A task that fails, or whose runtime stops, is taken

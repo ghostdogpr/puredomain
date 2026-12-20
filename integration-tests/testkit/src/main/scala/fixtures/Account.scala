@@ -50,4 +50,4 @@ object Account extends Aggregate[AccountId, Unit] {
   }
 }
 
-val Bank = Model[Unit](Account)
+val Bank = Model(Account)

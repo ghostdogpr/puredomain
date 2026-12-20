@@ -41,4 +41,4 @@ object Document extends Aggregate[String, Editor] {
 /**
   * The wiki also lists Account, which reads no context.
   */
-val Wiki = Model[Editor](Document, Account)
+val Wiki = Model(Document, Account)

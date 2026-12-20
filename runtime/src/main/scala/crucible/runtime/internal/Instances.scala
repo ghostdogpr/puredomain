@@ -18,9 +18,9 @@ import crucible.runtime.internal.Records.{Deadline, Job, Receipt}
   * Their events go to the tasks of the views that match them, `folds`, and to those of policies, `jobs`. The time of their deadlines is
   * that of `clock`, in milliseconds. The invariants are only checked in a test.
   */
-final private[crucible] class Instances[C, D <: Decider](val aggregate: D)(
+final private[crucible] class Instances[D <: Decider](val aggregate: D)(
   store: Store,
-  formats: Formats.Aggregate[C, aggregate.Context, aggregate.Id, aggregate.State, aggregate.Event, aggregate.AnyCommand],
+  formats: Formats.Aggregate[aggregate.Context, aggregate.Id, aggregate.State, aggregate.Event, aggregate.AnyCommand],
   folds: List[(task: Task, matches: ((aggregate.Id, aggregate.Event)) -> Boolean)],
   jobs: List[Task],
   clock: () -> Long,
@@ -82,11 +82,6 @@ final private[crucible] class Instances[C, D <: Decider](val aggregate: D)(
   // The time until the first of `deadlines` is due, if there is any.
   private def delayTo(deadlines: Vector[Deadline]): Option[FiniteDuration] =
     deadlines.minByOption(_.due).map(first => Task.delay(first.due - clock()))
-
-  /**
-    * What `aggregate` reads of the model's `context`, which is `()` if it reads none.
-    */
-  def contextOf(context: C): aggregate.Context = formats.contextOf(context)
 
   def state(id: aggregate.Id): aggregate.State = readLatest(instanceOf(id)).state
 

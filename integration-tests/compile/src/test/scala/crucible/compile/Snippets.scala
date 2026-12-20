@@ -53,7 +53,6 @@ object Snippets {
     decide: String = "set(state.add(amount)); state.value",
     members: String = "",
     context: String = "Unit",
-    model: String = "Unit",
     parent: String = "Aggregate"
   ): String =
     s"""package snippet
@@ -83,7 +82,7 @@ object Snippets {
        |  }
        |}
        |
-       |val Counters = Model[$model](Counter)
+       |val Counters = Model(Counter)
        |""".stripMargin
 
   def query(answer: String, error: String = "Closed"): String =
@@ -128,7 +127,7 @@ object Snippets {
        |  }
        |}
        |
-       |val Players = Model[Unit](Player)
+       |val Players = Model(Player)
        |""".stripMargin
 
   /**

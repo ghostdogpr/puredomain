@@ -48,7 +48,7 @@ object Account extends Aggregate[AccountId, Unit] {
   private def mustBePositive(amount: Int): Rule[InvalidAmount] = ensure(amount > 0, InvalidAmount(amount))
 }
 
-val Bank = Model[Unit](Account)
+val Bank = Model(Account)
 ```
 
 A test runs it in memory. `Bank.check()` goes through the states that short sequences of sample commands reach, and fails if one of them breaks the rule:
@@ -148,7 +148,7 @@ The examples below come from the shop in [`examples`](examples/src/main/scala/sh
 A model lists the parts of one domain: its aggregates and state machines first, then its views and policies. A runtime only reaches what its model lists.
 
 ```scala
-val Shop = Model[Customer](Inventory, Order, Delivery)(Sales, Fulfillment)
+val Shop = Model(Inventory, Order, Delivery)(Sales, Fulfillment)
 ```
 
 ### Aggregate
@@ -177,7 +177,10 @@ A `StateMachine` is an aggregate that is always in one of a few named states. Yo
 A command asks one instance for a change. Its type says why it can be refused and what it replies when it is accepted:
 
 ```scala
-case CheckOut extends Command[NotYourOrder | CheckedOut | EmptyOrder, Receipt]
+type EditError     = NotYourOrder | CheckedOut
+type CheckoutError = EditError | EmptyOrder
+
+case CheckOut extends Command[CheckoutError, Receipt]
 ```
 
 `ensure` refuses the command with a rejection unless its condition holds. A refused command changes nothing: it leaves the state as it was and emits no event. The commands of a state machine reply nothing, so they are a simple enum. A command that the current state doesn't accept is refused with `NotAllowed`, and the other rejections are in one `Error` type.
@@ -199,7 +202,7 @@ An event says that something happened, such as `Order.Event.Placed`. A command e
 
 ### Context
 
-The context is what a command or a query knows about who sent it. Each model has one type of context, here `Customer`, and the application passes one to every `send` and `query`. The code reads it with `context`. An aggregate that doesn't need it, such as `Inventory`, names `Unit` instead, and a policy sends commands to it without one.
+The context is what a command or a query knows about who sent it. Each aggregate names the type of the context it reads, such as `Customer` for `Order`, and reads it with `context`. The application passes one with each command and query, and a policy with each command: `shop.send(Order(order, CheckOut), ann)`. An aggregate that doesn't need one, such as `Inventory`, names `Unit` instead, and its commands and queries are sent without one: `shop.query(Inventory.stock(tea))`.
 
 ### Rule
 
@@ -330,7 +333,7 @@ Using.resource(Runtime(Shop, store, BankPayments(bank))) { shop =>
 }
 ```
 
-A rejection ends the `Abort` block, which returns an `Either` with all the rejections that its calls can have. A command that is sent again to the same instance with the same `id` and the same context isn't applied again, and has the same outcome, so a client can safely retry a request. Another command with this `id`, or the same one with another context when the aggregate reads it, is rejected with `IdReuse`. The compiler makes the application handle it, as it does for any other rejection.
+A rejection ends the `Abort` block, which returns an `Either` with all the rejections that its calls can have. A command that is sent again to the same instance with the same `id` and the same context isn't applied again, and has the same outcome, so a client can safely retry a request. Another command with this `id`, or the same one with another context, is rejected with `IdReuse`. The compiler makes the application handle it, as it does for any other rejection.
 
 Several runtimes, on one node or on many, can share a store. Each does a part of the background work: views, policies and deadlines. When one stops, the others take over its work.
 
@@ -431,7 +434,7 @@ def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
   case Command.CheckOut => checkOut()
 }
 
-private def checkOut(): Decide[NotYourOrder | CheckedOut | EmptyOrder, Receipt] = {
+private def checkOut(): Decide[CheckoutError, Receipt] = {
   mustBeOpenToCustomer
   ensure(state.items.nonEmpty, EmptyOrder(id))
   update(_.checkOut)
@@ -444,7 +447,7 @@ private def checkOut(): Decide[NotYourOrder | CheckedOut | EmptyOrder, Receipt] 
 `handle` is easier to read, and so are the compile errors. Suppose that the code ends with `state.items` instead of the receipt. Inside `handle`, the compiler only knows the reply as `A`:
 
 ```
-86 |      state.items
+90 |      state.items
    |      ^^^^^^^^^^^
    |Found:    (shop.Order.State#items : Map[shop.Sku, shop.Order.Line])
    |Required: A
@@ -455,7 +458,7 @@ private def checkOut(): Decide[NotYourOrder | CheckedOut | EmptyOrder, Receipt] 
 In the method, it names the type that you need:
 
 ```
-115 |    state.items
+119 |    state.items
     |    ^^^^^^^^^^^
     |   Found:    (shop.Order.State#items : Map[shop.Sku, shop.Order.Line])
     |   Required: shop.Order.Receipt

@@ -28,4 +28,4 @@ object Room extends Aggregate[Int, Guest] {
   )
 }
 
-val Hotel = Model[Guest](Room)
+val Hotel = Model(Room)
