@@ -16,7 +16,8 @@ abstract class StoreSpec extends RuntimeSuite {
   private def take(store: Store, keys: Key*)(lease: FiniteDuration = 1.minute) = store.take(keys.map(_.name).toSet, lease)
   private def wake(store: Store, key: Key, wake: Wake): Unit                   = assert(store.write(Map(key -> Change(wake = Some(wake)))))
 
-  // A store may take a key some time after its wake time, so a take that must find one is tried again for a while.
+  // A store may take a key some time after its wake time, by its own clock, and nothing tells when, so a take that must find one is
+  // tried again for a while.
   private def takeSoon(take: => Option[Claim]): Claim =
     Iterator.fill(500)(take.orElse { Thread.sleep(10); None }).flatten.nextOption().getOrElse(fail("nothing was taken"))
 
@@ -28,10 +29,13 @@ abstract class StoreSpec extends RuntimeSuite {
 
   test("writes to the same keys at the same time only conflict when they expect another version") {
     val connect = open()
+    val nodes   = List.fill(8)(connect())
     val changes = Map(one -> Change(put = Some("1")), many -> Change(append = Vector("2")), two -> Change(wake = Some(Wake.Start)))
-    assertEquals(runTogether(List.fill(20)(() => connect().write(changes))).distinct, List(true))
-    assertEquals(connect().get(Set(one)), Map(one -> Value(20L, Some("1"))))
-    assertEquals(read(connect(), 0, limit = 30).map(_.position), (1L to 20L).toVector)
+    assertEquals(runTogether(nodes.map(node => () => node.write(changes))).distinct, List(true))
+    nodes.foreach { node =>
+      assertEquals(node.get(Set(one)), Map(one -> Value(8L, Some("1"))))
+      assertEquals(read(node, 0).map(_.position), (1L to 8L).toVector)
+    }
   }
 
   test("the changes of a write are made all or not at all") {
@@ -128,54 +132,55 @@ abstract class StoreSpec extends RuntimeSuite {
 
   test("a key is taken once when many nodes look for it at the same time, and changing its wake time keeps its version") {
     val connect = open()
-    wake(connect(), one, Wake.Start)
-    val claims  = runTogether(List.fill(20)(() => take(connect(), one)())).flatten
+    val store   = connect()
+    val nodes   = List.fill(8)(connect())
+    wake(store, one, Wake.Start)
+    val claims  = runTogether(nodes.map(node => () => take(node, one)())).flatten
     assert(claims.size <= 1)
-    val claim   = claims.headOption.getOrElse(takeSoon(take(connect(), one)()))
+    val claim   = claims.headOption.getOrElse(takeSoon(take(store, one)()))
     assertEquals(claim, Claim(one, Value(1L, None)))
     val renewal = Map(one -> Change(expect = Some(1L), wake = Some(Wake.Set(Some(1.minute)))))
-    assertEquals(List.fill(2)(connect().write(renewal)), List(true, true))
+    assertEquals(nodes.take(2).map(_.write(renewal)), List(true, true))
   }
 
   test("only the keys that are asked for are taken, by one node at a time, until the end of the lease") {
-    val connect = open()
-    val store   = connect()
-    val node    = connect()
+    val connect        = open()
+    val store          = connect()
+    val node           = connect()
+    val (short, after) = (key("short"), key("after"))
     wake(store, one, Wake.Start)
     assertEquals(take(store, two)(), None)
-    val first   = takeSoon(take(store, two, one)(500.millis))
-    assertEquals((first.key, first.value.version), (one, 1L))
+    assertEquals(takeSoon(take(store, two, one)()), Claim(one, Value(1L, None)))
     assertEquals(take(node, one)(), None)
     wake(store, two, Wake.Start)
     assertEquals(takeSoon(take(node, one, two)()).key, two)
-    Thread.sleep(550)
+    wake(store, short, Wake.Start)
+    assertEquals(takeSoon(take(store, short)(100.millis)).value.version, 1L)
+    // It is taken once the lease is over, by the clock of the store.
+    wake(store, after, Wake.Set(Some(100.millis)))
+    assertEquals(takeSoon(take(store, after)()).key, after)
     // It can still write after its lease, until another node takes the key.
-    assert(store.write(Map(one -> Change(expect = Some(1L)))))
-    assertEquals(takeSoon(take(node, one)()).value.version, 2L)
-    assert(!store.write(Map(one -> Change(expect = Some(1L), wake = Some(Wake.Set(None))))))
-    assertEquals(take(store, one)(), None)
-    assert(node.write(Map(one -> Change(expect = Some(2L), put = Some("1"), wake = Some(Wake.Set(Some(Duration.Zero)))))))
-    assertEquals(takeSoon(take(store, one)()), Claim(one, Value(4L, Some("1"))))
-    assert(store.write(Map(one -> Change(wake = Some(Wake.Set(None))))))
-    assertEquals(take(store, one)(1.milli), None)
+    assert(store.write(Map(short -> Change(expect = Some(1L)))))
+    assertEquals(takeSoon(take(node, short)()).value.version, 2L)
+    assert(!store.write(Map(short -> Change(expect = Some(1L), wake = Some(Wake.Set(None))))))
+    assertEquals(take(store, short)(), None)
+    assert(node.write(Map(short -> Change(expect = Some(2L), put = Some("1"), wake = Some(Wake.Set(Some(Duration.Zero)))))))
+    assertEquals(takeSoon(take(store, short)()), Claim(short, Value(4L, Some("1"))))
   }
 
   test("a key is taken once its wake time has come, which starting it keeps and which can be made sooner, replaced or removed") {
-    val store   = open()()
-    def takeOne = take(store, one)(1.milli)
-    wake(store, one, Wake.Advance(1.second))
-    wake(store, one, Wake.Start)
-    wake(store, one, Wake.Advance(1.minute))
+    val store            = open()()
+    def takeOne          = take(store, one)()
+    def set(time: Wake*) = time.foreach(wake(store, one, _))
+    set(Wake.Advance(1.hour), Wake.Start)
     assertEquals(takeOne, None)
-    Thread.sleep(1050)
+    set(Wake.Advance(100.millis), Wake.Start, Wake.Advance(1.hour))
     assertEquals(takeSoon(takeOne).key, one)
-    wake(store, one, Wake.Set(Some(1.minute)))
-    Thread.sleep(20)
+    set(Wake.Set(Some(Duration.Zero)), Wake.Set(Some(1.hour)))
     assertEquals(takeOne, None)
-    wake(store, one, Wake.Advance(Duration.Zero))
+    set(Wake.Advance(Duration.Zero))
     assertEquals(takeSoon(takeOne).key, one)
-    wake(store, one, Wake.Set(None))
-    Thread.sleep(20)
+    set(Wake.Set(Some(Duration.Zero)), Wake.Set(None))
     assertEquals(takeOne, None)
     // The key whose time came first isn't left behind.
     wake(store, one, Wake.Start)

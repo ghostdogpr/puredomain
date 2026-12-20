@@ -102,7 +102,8 @@ class StateMachinesSpec extends munit.FunSuite {
     val runtime = TestRuntime(Jobs)
     assertEquals(runtime.send(Job("a", Pause)), Right(()))
     assertEquals(runtime.state(Job, "a"), Queued)
-    List(Start, Advance(10), Pause, Pause).foreach(command => runtime.send(Job("b", command)))
+    List(Start, Advance(10), Pause).foreach(command => runtime.send(Job("b", command)))
+    assertEquals(runtime.send(Job("b", Pause)), Right(()))
     assertEquals(runtime.state(Job, "b"), Paused(10))
     assert(Job.mermaid.linesIterator.contains("  Paused --> Paused : Pause"))
   }
@@ -164,7 +165,7 @@ class StateMachinesSpec extends munit.FunSuite {
     val switch     = crucible.Graph.Transition("Off", "Switch", List("On"), Nil, conditions)
     val label      =
       "Switch [a#59; b#58; #35;1, f(#95;) #42; 2, #96;owner#96;, Set[Int#93;(1), #34;ann#64;acme.com#34;, #34;#36;#36;#126;a#126;#36;#36;#34;, direction#32;LR]"
-    assertEquals(crucible.Graph("Off", List("Off", "On"), List(switch)).mermaid.linesIterator.drop(3).next(), s"  Off --> On : $label")
+    assertEquals(crucible.Graph("Off", List("Off", "On"), List(switch)).mermaid.linesIterator.toList.lift(3), Some(s"  Off --> On : $label"))
   }
 
   test("a state whose name is a word or an id of Mermaid is declared with an id") {

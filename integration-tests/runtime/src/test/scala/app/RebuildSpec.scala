@@ -4,8 +4,6 @@ import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit.SECONDS
 
-import scala.concurrent.duration.DurationInt
-
 import fixtures.*
 
 import crucible.{Model, Subscriber, View}
@@ -30,16 +28,16 @@ abstract class RebuildSpec extends RuntimeSuite {
   private def earned(points: Range): List[String] = points.map(n => s"earned $n").toList
 
   test("a view that is added to a model is filled from the history, and can't be read before") {
-    val (store, open) = (newStore(), new CountDownLatch(1))
+    val (store, gate) = (newStore(), new Gate)
     val before        = Runtime(NoView, store.node())
-    earn(before, "ann", 1 to 250)
+    earn(before, "ann", 1 to 120)
     earn(before, "bob", 1 to 3)
-    store.before = { case Call.Take => open.await() }
+    store.before = { case Call.Take => gate.pass() }
     val after         = Runtime(First, store)
     useRuntimes(before, after) {
       assertEquals(intercept[RebuildInProgress](after.read(Earnings("ann"))).view, "Earnings")
-      open.countDown()
-      eventually(filled(after.read(Earnings("ann"))), Some((1 to 250).sum))
+      gate.open()
+      eventually(filled(after.read(Earnings("ann"))), Some((1 to 120).sum))
       assertEquals(after.read(Earnings("bob")), 6)
       earn(after, "bob", 4 to 4)
       eventually(after.read(Earnings("bob")), 10)
@@ -61,7 +59,8 @@ abstract class RebuildSpec extends RuntimeSuite {
         stuck.countDown()
         throw new IOException("crash")
     }
-    useRuntimes(Runtime.withLease(100.millis)(Newer.Model, a))(assert(stuck.await(10, SECONDS)))
+    useRuntimes(Runtime(Newer.Model, a))(assert(stuck.await(10, SECONDS)))
+    a.endLeases()
     val after   = Runtime(Newer.Model, b)
     useRuntimes(after) {
       eventually(members.map(member => filled(after.read(Newer.Earnings(member)))).distinct, List(Some(earned(1 to 5))))
@@ -72,15 +71,20 @@ abstract class RebuildSpec extends RuntimeSuite {
     val store   = newStore()
     val before  = Runtime(NoView, store)
     before.close()
-    val members = (1 to 10).map(n => s"member $n").toList
+    val members = (1 to 3).map(n => s"member $n").toList
     val quiet   = members.map(member => s"quiet $member")
     quiet.zip(members).foreach { (one, other) =>
       earn(before, one, 1 to 20)
       earn(before, other, 1 to 120)
     }
-    val nodes   = List.fill(4)(Runtime(Newer.Model, store.node()))
+    val stores  = List.fill(4)(store.node())
+    // The rebuild starts with the commands.
+    val gate    = new Gate
+    stores.foreach(_.before = { case Call.Take => gate.pass() })
+    val nodes   = stores.map(Runtime(Newer.Model, _))
     useRuntimes(nodes*) {
-      runTogether((members :+ "new").zipWithIndex.map((member, n) => () => earn(nodes(n % 4), member, 121 to 150))): Unit
+      val sends = (members :+ "new").zip(nodes).map((member, node) => () => earn(node, member, 121 to 150))
+      runTogether(sends :+ (() => gate.open())): Unit
       eventually(members.map(member => filled(nodes.head.read(Newer.Earnings(member)))).distinct, List(Some(earned(1 to 150))))
       eventually(nodes.head.read(Newer.Earnings("new")), earned(121 to 150))
       // Only the rebuild folds these, and it changes the same key as the others.
@@ -96,21 +100,16 @@ abstract class RebuildSpec extends RuntimeSuite {
     val shared       = newStore()
     val sender       = Runtime(First, shared)
     sender.close()
-    val slow         = shared.node()
-    val (held, open) = (new CountDownLatch(1), new CountDownLatch(1))
-    slow.before = {
-      case Call.Finish(_) if open.getCount > 0 =>
-        held.countDown()
-        open.await()
-    }
+    val (slow, gate) = (shared.node(), new Gate)
+    slow.before = { case Call.Finish(_) => gate.pass() }
     useRuntimes(Runtime(First, slow)) {
       earn(sender, "ann", 1 to 1)
-      assert(held.await(10, SECONDS))
+      gate.waitUntilReached()
       shared.endHour()
       useRuntimes(Runtime(First, shared.node())) {
         eventually(sender.read(Earnings("ann")), 1)
         earn(sender, "ann", 2 to 2)
-        open.countDown()
+        gate.open()
         // Before the end of the lease of the one that is late.
         eventually(sender.read(Earnings("ann")), 3)
       }

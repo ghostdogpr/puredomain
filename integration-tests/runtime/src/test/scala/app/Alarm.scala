@@ -6,7 +6,7 @@ import crucible.*
   * An alarm that rings after a delay, after a first try that is rejected if it is set `early`.
   */
 object Alarm extends Aggregate[String, String] {
-  final case class State(tries: Int)
+  type State = Unit
 
   case object TooEarly
 
@@ -20,7 +20,7 @@ object Alarm extends Aggregate[String, String] {
     case Ring                                             extends Command[Nothing, Unit]
   }
 
-  def initial: State = State(0)
+  def initial: State = ()
 
   def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
     case Command.Set(early, after) =>

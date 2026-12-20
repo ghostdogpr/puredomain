@@ -18,7 +18,7 @@ object Mailbox extends Capability[Mailbox]
   * A parcel whose events go to a view and to two policies, and which schedules a command.
   */
 object Parcel extends Aggregate[String, Unit] {
-  final case class State(isLate: Boolean)
+  type State = Unit
 
   enum Event {
     case Sent, Delayed
@@ -29,7 +29,7 @@ object Parcel extends Aggregate[String, Unit] {
     case Delay                    extends Command[Nothing, Unit]
   }
 
-  def initial: State = State(false)
+  def initial: State = ()
 
   def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
     case Command.Send(deadline) =>

@@ -384,8 +384,10 @@ class StateMachinesSpec extends CompileSuite {
     )
     val stopping                              = "{ case Stop => emit(Event.Started); Done }"
     List(s"val own: PartialFunction[Command, State] = $stopping", s"val own = ($stopping: PartialFunction[Command, State])").foreach { own =>
-      val code = startingMachine(own)
-      assertEquals(Snippets.compile(code).map(_.line).distinct, List(lineOf(code, "val own")))
+      val code   = startingMachine(own)
+      val errors = Snippets.compile(code)
+      assertEquals(errors.map(_.line).distinct, List(lineOf(code, "val own")))
+      assert(errors.forall(_.message.contains("Note that capability `events` cannot flow into capture set {}.")), errors)
     }
     assertFails(startingMachine("id match { case _: Null => (); case _ => () }"), "class Null cannot be used in runtime type tests")
   }

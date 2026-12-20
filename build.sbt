@@ -87,7 +87,7 @@ lazy val runtimeTests = project
     )
   )
 
-// A ZIO application, whose tests cover what depends on ZIO, on the stores of runtimeTests.
+// A ZIO application, whose tests cover what depends on ZIO, with the fixtures of runtimeTests.
 lazy val zioTests = project
   .in(file("integration-tests/zio"))
   .dependsOn(zio, runtimeTests % "test->test")

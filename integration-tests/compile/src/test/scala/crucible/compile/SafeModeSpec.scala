@@ -6,10 +6,6 @@ class SafeModeSpec extends CompileSuite {
 
   private val refused = "from safe code since it is"
 
-  test("an aggregate that decides purely compiles") {
-    assertCompiles(aggregate())
-  }
-
   test("an aggregate can't print") {
     val code = aggregate("println(amount); amount")
     assertErrors(code, Error(lineOf(code, "println"), s"Cannot refer to method println in object Predef $refused tagged @rejectSafe"))

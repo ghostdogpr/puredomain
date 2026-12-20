@@ -58,9 +58,11 @@ trait Postgres extends munit.FunSuite with Stores {
 }
 
 object Postgres {
-  // One for the whole run, which Testcontainers stops when the JVM exits.
+  // One for each test JVM, which Testcontainers stops when the JVM exits.
   private lazy val container: PostgreSQLContainer = {
     val container = new PostgreSQLContainer("postgres:19-alpine")
+      // It takes most of the time to start otherwise.
+      .withEnv("POSTGRES_INITDB_ARGS", "--no-sync")
       .withCommand("postgres", "-c", "max_connections=500", "-c", "fsync=off", "-c", "synchronous_commit=off")
     container.start()
     container

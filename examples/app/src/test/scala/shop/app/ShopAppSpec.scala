@@ -2,6 +2,7 @@ package shop.app
 
 import java.net.URI
 import java.net.http.{HttpClient, HttpRequest, HttpResponse}
+import java.time.Duration
 
 import scala.annotation.tailrec
 
@@ -24,6 +25,7 @@ class ShopAppSpec extends munit.FunSuite {
       val request  = HttpRequest
         .newBuilder(URI.create(s"http://localhost:$port$path"))
         .method(method, HttpRequest.BodyPublishers.ofString(body))
+        .timeout(Duration.ofSeconds(10))
         .header("Customer", customer)
         .header("Idempotency-Key", key)
       val response = http.send(request.build(), HttpResponse.BodyHandlers.ofString())
@@ -119,31 +121,31 @@ class ShopAppSpec extends munit.FunSuite {
   }
 
   test("the warehouse cancels one of ann's deliveries and the carrier loses another, and her orders stay paid") {
+    def paid(order: String, delivery: String) =
+      s"""{"order":"$order","status":"paid","payment":"pay-$order","items":[{"sku":"tea","quantity":1,"price":4.50}],"total":4.50,"delivery":"$delivery"}"""
     withShop { shop =>
       shop.post("/items/tea/restock", """{"quantity":20}""", customer = "warehouse")
       List("44", "45").foreach { order =>
         shop.post(s"/orders/$order/items", """{"sku":"tea","quantity":1}""")
         shop.post(s"/orders/$order/checkout", "", key = s"checkout-$order")
-        eventually(shop.patch(s"/orders/$order/delivery", """{"status":"packed","parcels":1}""", customer = "warehouse"), (204, ""))
+        eventually(shop.get(s"/orders/$order"), (200, paid(order, "ready")))
+        assertEquals(shop.patch(s"/orders/$order/delivery", """{"status":"packed","parcels":1}""", customer = "warehouse"), (204, ""))
       }
       assertEquals(shop.patch("/orders/44/delivery", """{"status":"cancelled","reason":"broken"}""", customer = "warehouse"), (204, ""))
       assertEquals(shop.patch("/orders/45/delivery", """{"status":"shipped","tracking":"XY124"}""", customer = "warehouse"), (204, ""))
       assertEquals(shop.patch("/orders/45/delivery", """{"status":"lost"}""", customer = "warehouse"), (204, ""))
       List("44" -> "cancelled", "45" -> "lost").foreach { (order, delivery) =>
-        assertEquals(
-          shop.get(s"/orders/$order"),
-          (
-            200,
-            s"""{"order":"$order","status":"paid","payment":"pay-$order","items":[{"sku":"tea","quantity":1,"price":4.50}],"total":4.50,"delivery":"$delivery"}"""
-          )
-        )
+        assertEquals(shop.get(s"/orders/$order"), (200, paid(order, delivery)))
       }
     }
   }
 
   test("a request that Tapir refuses gets a JSON error too") {
     withShop { shop =>
-      assertEquals(shop.post("/items/tea/restock", "{}")._1, 400)
+      assertEquals(
+        shop.post("/items/tea/restock", "{}"),
+        (400, """{"error":"Invalid value for: body (missing required field \"quantity\", offset: 0x00000001)"}""")
+      )
       assertEquals(shop.get("/nothing"), (404, """{"error":"Not Found"}"""))
     }
   }

@@ -58,24 +58,6 @@ object Refunds extends Policy[(Transfers, Notices)] {
 val Refunding = Model(Refund)(Refunds)
 
 /**
-  * A newer version of `Refunds`, which pays twice as much and catches what fails, as a deploy can change it while it pays a refund.
-  */
-object Doubled {
-  object Refunds extends Policy[(Transfers, Notices)] {
-    val on = from(Refund) {
-      case (refund, Refund.Event.Asked(amount)) =>
-        val transfer = Transfers.transfer(refund, amount * 2)
-        try {
-          send(Refund(refund, Refund.Command.Settle(transfer)))
-          Notices.tell(refund, s"refunded ${amount * 2}")
-        } catch { case _: Exception => () }
-    }
-  }
-
-  val Refunding = Model(Refund)(Refunds)
-}
-
-/**
   * Deliberately makes no attempt, and waits less the more it fails.
   */
 object Hasty extends Policy[Unit] {

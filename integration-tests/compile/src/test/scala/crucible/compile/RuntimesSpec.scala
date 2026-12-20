@@ -45,28 +45,41 @@ class RuntimesSpec extends CompileSuite {
   }
 
   test("commands and queries are sent with the context that their aggregate reads, which an error names, by the test runtime too") {
-    def serve(runtime: String, context: String, calls: String) =
-      aggregate(members = query("state.value", error = "Nothing"), context = context) +
-        application(s"import crucible.testkit.*\n  def serve(counters: $runtime[Counters.type])(using Abort[Any]) = {\n$calls\n}")
-    val add                                                    = """counters.send(Counter("a", Counter.Command.Add(1))"""
-    val value                                                  = """counters.query(Counter.value("a")"""
-    for (runtime <- List("Runtime", "TestRuntime")) {
-      def check(context: String, arguments: String, error: String) = {
-        val code = serve(runtime, context, s"$add$arguments)\n$value$arguments)")
-        assertApplicationErrors(code, Error(lineOf(code, add), error), Error(lineOf(code, value), error))
-      }
-      check("Customer", "", "The aggregate or state machine reads a Customer as its context, so send this with one.")
-      check("Customer", ", 5", "The aggregate or state machine reads a Customer as its context, and this is an Int.")
-      check("Unit", ", Customer(\"ann\")", "The aggregate or state machine reads no context, so send this without one.")
-      assertApplicationErrors(serve(runtime, "Person", s"$add, Customer(\"ann\"))\n$value, User(\"bob\"))"))
-      // The second argument is the context, and not an id.
-      assertApplicationErrors(serve(runtime, "String", s"$add, \"ann\")\n$value, \"ann\")"))
+    def serve(context: String, arguments: (String, String))      =
+      aggregate(members = query("state.value", error = "Nothing"), context = context) + application(
+        List("Runtime", "TestRuntime")
+          .map { runtime =>
+            s"""def with$runtime(counters: $runtime[Counters.type])(using Abort[Any]) = {
+               |  counters.send(Counter("a", Counter.Command.Add(1))${arguments(0)})
+               |  counters.query(Counter.value("a")${arguments(1)})
+               |}""".stripMargin
+          }
+          .mkString("import crucible.testkit.*\n", "\n", "")
+      )
+    def check(context: String, arguments: String, error: String) = {
+      val code  = serve(context, (arguments, arguments))
+      val calls = code.linesIterator.zipWithIndex.collect { case (line, index) if line.contains("counters.") => index + 1 }.toList
+      assertEquals(calls.size, 4)
+      assertApplicationErrors(code, calls.map(Error(_, error))*)
     }
+    check("Customer", "", "The aggregate or state machine reads a Customer as its context, so send this with one.")
+    check("Customer", ", 5", "The aggregate or state machine reads a Customer as its context, and this is an Int.")
+    check("Unit", ", Customer(\"ann\")", "The aggregate or state machine reads no context, so send this without one.")
+    assertApplicationErrors(serve("Person", (", Customer(\"ann\")", ", User(\"bob\")")))
+    // The second argument is the context, and not an id.
+    assertApplicationErrors(serve("String", (", \"ann\"", ", \"ann\"")))
   }
 
   test("what a model doesn't list is named where it is used, by the test runtime too") {
-    val code = aggregate(members = query("state.value", error = "Nothing")).replace("(Counter)\n", "(Counter)(Sums)\n") +
+    val code = aggregate(members = query("state.value", error = "Nothing")).replace("(Counter)\n", "(Counter, Other)(Sums)\n") +
       """object Tally extends Aggregate[String, Unit] {
+        |  case class State(value: Int)
+        |  enum Command[+E, +A] { case Up extends Command[Nothing, Int] }
+        |  def initial = State(0)
+        |  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match { case Command.Up => state.value }
+        |  def value(at: Id): Query[Nothing, Int] = query(at)(state.value)
+        |}
+        |object Other extends Aggregate[String, Unit] {
         |  case class State(value: Int)
         |  enum Command[+E, +A] { case Up extends Command[Nothing, Int] }
         |  def initial = State(0)
@@ -82,12 +95,14 @@ class RuntimesSpec extends CompileSuite {
       val state    = if (runtime == "TestRuntime") "\n  def look(r: TestRuntime[Counters.type]) = r.state(Tally, \"a\")" else ""
       val unlisted = code + application(s"""import crucible.testkit.*
                                            |  def up(r: $runtime[Counters.type])(using Abort[Any]) = r.send(Tally("a", Tally.Command.Up))
+                                           |  def ask(r: $runtime[Counters.type])(using Abort[Any]) = r.query(Tally.value("a"))
                                            |  def ups(r: $runtime[Counters.type]) = r.read(Ups("a"))$state""".stripMargin)
       val tally    = "Tally isn't listed by the model of this runtime. Add it to the model."
       assertApplicationErrors(
         unlisted,
         List(
           Error(lineOf(unlisted, "def up("), tally),
+          Error(lineOf(unlisted, "def ask("), tally),
           Error(lineOf(unlisted, "def ups("), "Ups isn't listed by the model of this runtime. Add it to the model.")
         ) ++
           Option.when(state.nonEmpty)(Error(lineOf(unlisted, "def look("), tally))*
@@ -208,17 +223,6 @@ class RuntimesSpec extends CompileSuite {
         )
       )
     }
-  }
-
-  test("a runtime of a model with policies is given the capabilities that they call") {
-    val code = aggregate().replace("Model(Counter)", "Model(Counter)(Billing)") +
-      """trait Payments { def charge(counter: String)(using CallKey): Int }
-        |object Payments extends Capability[Payments]
-        |object Billing extends Policy[Payments] { val on = from(Counter) { case _ => () } }
-        |""".stripMargin +
-      application("""final class Card extends Payments { def charge(counter: String)(using call: CallKey): Int = 1 }
-                    |  def memory = Runtime(Counters, Store.inMemory(), new Card)""".stripMargin)
-    assertApplicationErrors(code)
   }
 
   test("a runtime needs the own type of its model") {

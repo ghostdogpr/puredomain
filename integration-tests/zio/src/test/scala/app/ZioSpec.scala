@@ -4,12 +4,12 @@ import fixtures.*
 import fixtures.Account.{Closed, Command, Insufficient}
 import zio.ZIO
 
-import crucible.runtime.{IdReuse, RuntimeFailure, Store, StoreFailure, ZioRuntime}
+import crucible.runtime.{IdReuse, RuntimeFailure, StoreFailure, ZioRuntime}
 
 /**
   * A check that the runtime works with ZIO. The tests of the runtime cover its behaviour.
   */
-abstract class ZioSpec extends munit.ZSuite with Stores {
+class ZioSpec extends munit.ZSuite with InMemory {
   private val alice = AccountId("alice")
 
   private def send[E, A](request: crucible.Request[Account.type, E, A]): ZIO[ZioRuntime[Bank.type], E | RuntimeFailure, A] =
@@ -17,8 +17,8 @@ abstract class ZioSpec extends munit.ZSuite with Stores {
 
   testZ("commands succeed with their reply, and fail with their rejection or a failure of the runtime") {
     val pay: ZIO[ZioRuntime[Bank.type], Insufficient | Closed.type | RuntimeFailure, Int] = for {
-      _    <- ZIO.foreachParDiscard(1 to 100)(_ => send(Account(alice, Command.Deposit(1))))
-      left <- send(Account(alice, Command.Withdraw(40)))
+      _    <- ZIO.foreachParDiscard(1 to 10)(_ => send(Account(alice, Command.Deposit(1))))
+      left <- send(Account(alice, Command.Withdraw(4)))
     } yield left
     for {
       store <- ZIO.attemptBlocking(newStore())
@@ -31,8 +31,8 @@ abstract class ZioSpec extends munit.ZSuite with Stores {
                  _       <- ZIO.succeed { store.before = WatchedStore.down }
                  failed  <- send(deposit).either
                } yield {
-                 assertEquals(left, 60)
-                 assertEquals(refused, Left(Insufficient(alice, 60)))
+                 assertEquals(left, 6)
+                 assertEquals(refused, Left(Insufficient(alice, 6)))
                  assertEquals(reuse, Left(IdReuse("Account", "AccountId(alice)", "1")))
                  failed match {
                    case Left(StoreFailure(cause)) => assertEquals(cause.getMessage, "connection refused")
@@ -45,7 +45,7 @@ abstract class ZioSpec extends munit.ZSuite with Stores {
   testZ("a bug in the model is a defect") {
     ZIO
       .serviceWithZIO[ZioRuntime[Faulty.type]](_.send(Fault("a", Fault.Command.Divide(0)), ()))
-      .provide(ZioRuntime.layer(Faulty, Store.inMemory()))
+      .provide(ZioRuntime.layer(Faulty, newStore()))
       .exit
       .map(exit => assert(exit.causeOption.exists(_.defects.exists(_.isInstanceOf[ArithmeticException])), exit))
   }

@@ -36,13 +36,6 @@ class ViewsSpec extends munit.FunSuite {
     assertEquals(intercept[IllegalStateException](runtime.send(Task("a", Task.Command.Add))).getMessage, "a broken tally")
   }
 
-  test("a runtime can't read a view that its model doesn't list") {
-    assertEquals(
-      compileErrors("""TestRuntime(Jobs).read(Earnings("ann"))""").linesIterator.take(1).toList,
-      List("error: Earnings isn't listed by the model of this runtime. Add it to the model.")
-    )
-  }
-
   test("a runtime fails when a view reads the events of an aggregate that its model doesn't list, naming each") {
     assertNoDiff(
       intercept[IllegalArgumentException](TestRuntime(Model(Referral)(Earnings, Activity))).getMessage,

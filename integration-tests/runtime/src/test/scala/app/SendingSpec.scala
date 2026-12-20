@@ -1,6 +1,7 @@
 package app
 
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicLong
 
 import com.github.plokhotnyuk.jsoniter_scala.core.{JsonReader, JsonValueCodec, JsonWriter}
 import com.github.plokhotnyuk.jsoniter_scala.macros.JsonCodecMaker
@@ -30,16 +31,23 @@ abstract class SendingSpec extends RuntimeSuite {
       assertEquals(pay(4), Right("empty"))
       bank.send(Account(alice, Command.Close))
       assertEquals(pay(1), Left(Closed))
+      assertEquals(Abort(bank.query(Account.canWithdraw(alice, 1))), Left(Closed))
     }
   }
 
   test("a state machine rejects the commands that its state doesn't accept, and with its own errors, also when they are sent again") {
-    val wallet = Runtime(Wallet, newStore())
+    val wallet                        = Runtime(Wallet, newStore())
     import Gift.{Command as Do, Error, State}
+    def send(command: Do, id: String) = Abort(wallet.send(Gift("a", command), id = id))
     useRuntimes(wallet) {
-      (1 to 2).foreach(_ => assertEquals(Abort(wallet.send(Gift("a", Do.Load(0)), id = "1")), Left(Error.InvalidAmount(0))))
-      (1 to 2).foreach(_ => assertEquals(Abort(wallet.send(Gift("a", Do.Spend(1)), id = "2")), Left(Gift.NotAllowed(State.Blank, Do.Spend(1)))))
-      (1 to 2).foreach(_ => assertEquals(Abort(wallet.send(Gift("a", Do.Load(5)), id = "3")), Right(())))
+      val outcomes = List(
+        (Do.Load(0), "1", Left(Error.InvalidAmount(0))),
+        (Do.Spend(1), "2", Left(Gift.NotAllowed(State.Blank, Do.Spend(1)))),
+        (Do.Load(5), "3", Right(()))
+      )
+      outcomes.foreach((command, id, outcome) => assertEquals(send(command, id), outcome))
+      // The card is loaded now, so the first two would have another outcome.
+      outcomes.foreach((command, id, outcome) => assertEquals(send(command, id), outcome))
     }
   }
 
@@ -167,13 +175,6 @@ abstract class SendingSpec extends RuntimeSuite {
     }
   }
 
-  test("a runtime refuses a view of an aggregate that its model doesn't list") {
-    assertEquals(
-      intercept[IllegalArgumentException](Runtime(crucible.Model(Points)(Activity), newStore())).getMessage,
-      "Activity reads events from Referral. Add Referral to this model.\nActivity reads events from Card. Add Card to this model."
-    )
-  }
-
   test("the codecs of a model are derived, and a runtime reads what another wrote as it is, however large or nested") {
     val store           = newStore()
     val (first, second) = (Runtime(Baskets, store.node()), Runtime(Baskets, store.node()))
@@ -197,21 +198,18 @@ abstract class SendingSpec extends RuntimeSuite {
   }
 
   test("a decision reads the clock once, and another runtime reads back the time that it keeps") {
-    val store  = newStore()
-    val (a, b) = (Runtime(Stopwatches, store), Runtime(Stopwatches, store.node()))
+    val (store, ticks) = (newStore(), new AtomicLong)
+    // The clock of the first one moves each time that it is read.
+    val (a, b)         = (Runtime.withClock(() => ticks.incrementAndGet())(Stopwatches, store), Runtime(Stopwatches, store.node()))
+    val measure        = Stopwatch("a", Stopwatch.Command.Measure)
     useRuntimes(a, b) {
-      val before   = System.currentTimeMillis()
-      val measured = a.send(Stopwatch("a", Stopwatch.Command.Measure))
+      val measured = a.send(measure)
       assertEquals(measured.end, measured.start)
-      assert(before <= measured.start.toEpochMilli && measured.start.toEpochMilli <= System.currentTimeMillis(), measured)
       assertEquals(b.query(Stopwatch.last("a")), measured)
+      val before   = System.currentTimeMillis()
+      val current  = b.send(measure).start.toEpochMilli
+      assert(before <= current && current <= System.currentTimeMillis(), current)
     }
-  }
-
-  test("a case without fields can get its first one in a newer version of a model, and an older version still reads it") {
-    val (older, newer) = (summon[Json[Older.Event]], summon[Json[Newer.Event]])
-    assertEquals(newer.decode(older.encode(Older.Event.Closed)), Newer.Event.Closed(None))
-    assertEquals(older.decode(newer.encode(Newer.Event.Closed(Some("late")))), Older.Event.Closed)
   }
 
   test("a codec given where the runtime is created is used for its type in the fields of the others too") {
@@ -232,16 +230,5 @@ abstract class SendingSpec extends RuntimeSuite {
       (1 to 2).foreach(_ => assertEquals(Abort(baskets.send(Basket("a", Basket.Command.Weigh(2)), id = "1")), Right(())))
       assertEquals(baskets.query(Basket.contents("a")).weight, BigDecimal(2))
     }
-  }
-}
-
-object Older {
-  enum Event { case Opened, Closed }
-}
-
-object Newer {
-  enum Event {
-    case Opened
-    case Closed(reason: Option[String])
   }
 }

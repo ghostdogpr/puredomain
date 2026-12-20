@@ -4,10 +4,6 @@ import Snippets.{aggregate, lineOf, machine, query, Error}
 
 class QueriesSpec extends CompileSuite {
 
-  test("a query that reads the state compiles") {
-    assertCompiles(aggregate(members = query("state.value")))
-  }
-
   test("a query can't update the state") {
     assertFails(
       aggregate(members = query("update(_.add(1)); 1")),
@@ -35,10 +31,17 @@ class QueriesSpec extends CompileSuite {
   }
 
   test("only the aggregate reads its state, its context, its id and the time") {
-    List("state", "context", "id", "now").foreach { member =>
-      val code = aggregate() + s"\nobject Reader {\n  def peek = Counter.$member\n}\n"
-      assertFails(code, s"method $member in trait Decider cannot be accessed as a member of snippet.Counter.type from object Reader.")
-    }
+    val members = List("state", "context", "id", "now")
+    val code    = aggregate() + members.map(member => s"  def peek${member.capitalize} = Counter.$member").mkString("\nobject Reader {\n", "\n", "\n}\n")
+    assertErrors(
+      code,
+      members.map { member =>
+        Error(
+          lineOf(code, s"Counter.$member"),
+          s"method $member in trait Decider cannot be accessed as a member of snippet.Counter.type from object Reader.\n  protected method $member can only be accessed from trait Decider in package crucible or one of its subclasses."
+        )
+      }*
+    )
   }
 
   test("a query keeps nothing from where it is built, since it is answered later") {

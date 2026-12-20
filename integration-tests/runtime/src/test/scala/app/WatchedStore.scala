@@ -1,7 +1,7 @@
 package app
 
 import java.io.IOException
-import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.{ConcurrentHashMap, ConcurrentLinkedQueue, Semaphore}
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
 
 import scala.concurrent.duration.*
@@ -13,9 +13,9 @@ import crucible.runtime.Store.*
 
 /**
   * One node's connection to a store that it shares with others, which `open` opens. A test counts its calls, and makes it fail
-  * or wait.
+  * or wait. `activity` gets a permit after each write and each take.
   */
-class WatchedStore(open: () => Store) extends Store {
+class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
   import WatchedStore.Call
 
   private val shared = open()
@@ -26,7 +26,7 @@ class WatchedStore(open: () => Store) extends Store {
   /**
     * The connection of another node to the same store.
     */
-  def node(): WatchedStore = new WatchedStore(open)
+  def node(): WatchedStore = new WatchedStore(open, activity)
 
   def calls(which: PartialFunction[Call, Any]): Int = made.asScala.count(which.isDefinedAt)
 
@@ -55,22 +55,58 @@ class WatchedStore(open: () => Store) extends Store {
     } finally active.decrementAndGet(): Unit
   }
 
-  // The keys that were given a delay of an hour.
-  private val waits = new ConcurrentLinkedQueue[Key]
+  // The keys that were given a delay of an hour, and those that were taken and not released since.
+  private val waits  = ConcurrentHashMap.newKeySet[Key]
+  private val leases = ConcurrentHashMap.newKeySet[Key]
 
   /**
-    * Ends each delay of an hour that was given here, so that a test doesn't wait for it.
+    * Whether this node has taken something that it hasn't released since.
     */
-  def endHour(): Unit = shared.write(waits.asScala.map(_ -> Change(wake = Some(Wake.Set(Some(Duration.Zero))))).toMap): Unit
+  def isHolding: Boolean = !leases.isEmpty
 
-  def get(keys: Set[Key]): Map[Key, Value]                           = reach(callOn(keys, Call.Get))(shared.get(keys))
-  def read(stream: Key, after: Long, limit: Int): Vector[Entry]      = reach(callOn(Set(stream), Call.Read))(shared.read(stream, after, limit))
-  def write(changes: Map[Key, Change]): Boolean                      = {
-    val isDone = reach(callOn(changes.keySet, callOf(changes)))(shared.write(changes))
-    if (isDone) changes.foreach((key, change) => if (change.wake.contains(Wake.Set(Some(1.hour)))) waits.add(key): Unit)
-    isDone
-  }
-  def take(names: Set[String], lease: FiniteDuration): Option[Claim] = reach(Call.Take)(shared.take(names, lease))
+  /**
+    * Ends each delay of an hour that was given here, so that a test doesn't wait for it. A test calls it once, since
+    * a second call would also end what others have given to the same keys since.
+    */
+  def endHour(): Unit = wake(waits)
+
+  /**
+    * Ends the lease of what this node holds, so that any node can take it, as when this one has crashed or is late. A test
+    * calls it once, since a second call would also end the leases that others have had of the same keys since.
+    */
+  def endLeases(): Unit = wake(leases)
+
+  private def wake(keys: java.util.Set[Key]): Unit =
+    shared.write(keys.asScala.map(_ -> Change(wake = Some(Wake.Set(Some(Duration.Zero))))).toMap): Unit
+
+  def get(keys: Set[Key]): Map[Key, Value] = reach(callOn(keys, Call.Get))(shared.get(keys))
+
+  def read(stream: Key, after: Long, limit: Int): Vector[Entry] = reach(callOn(Set(stream), Call.Read))(shared.read(stream, after, limit))
+
+  def write(changes: Map[Key, Change]): Boolean =
+    try {
+      val call = callOf(changes)
+      reach(callOn(changes.keySet, call)) {
+        val isDone = shared.write(changes)
+        if (isDone && call != Call.Renew)
+          changes.foreach {
+            case (key, Change(wake = Some(Wake.Set(delay)))) =>
+              leases.remove(key): Unit
+              if (delay.contains(1.hour)) waits.add(key): Unit
+            case _                                           => ()
+          }
+        isDone
+      }
+    } finally activity.release()
+
+  def take(names: Set[String], lease: FiniteDuration): Option[Claim] =
+    try
+      reach(Call.Take) {
+        val claim = shared.take(names, lease)
+        claim.foreach(claim => leases.add(claim.key): Unit)
+        claim
+      }
+    finally activity.release()
 
   private def callOn(keys: Set[Key], call: Call): Call =
     if (keys.forall(key => WatchedStore.ofRebuilds.exists(key.name.startsWith))) Call.Directory else call
@@ -78,14 +114,14 @@ class WatchedStore(open: () => Store) extends Store {
   // What a runtime did sets the wake time of a key with its progress, and only what releases it does so at once without an entry less.
   private def callOf(changes: Map[Key, Change]): Call = {
     val all      = changes.values
-    val trims    = changes.collect { case (stream, Change(trim = Some(position))) => stream -> position }
+    val trims    = all.flatMap(_.trim)
     val isFinish = all.exists {
       case Change(put = Some(_), wake = Some(Wake.Set(delay))) => trims.nonEmpty || !delay.contains(Duration.Zero)
       case _                                                   => false
     }
     if (all.forall { case Change(put = None, append = Vector(), wake = Some(Wake.Set(_))) => true; case _ => false }) Call.Renew
     else if (!isFinish) Call.Write
-    else Call.Finish(trims.map((stream, position) => shared.read(stream, 0, Int.MaxValue).count(_.position <= position)).sum)
+    else Call.Finish(trims.maxOption.getOrElse(0L))
   }
 }
 
@@ -107,10 +143,10 @@ object WatchedStore {
     case Renew
 
     /**
-      * The write of what a runtime did in the background, and not the one that releases what it took. `count` is the number
-      * of entries that it removes, none when it tries the first one again later, or when it folds a history.
+      * The write of what a runtime did in the background, and not the one that releases what it took. `last` is the position of
+      * the last entry that it removes, or 0 when it tries the first one again later, or when it folds a history.
       */
-    case Finish(count: Int)
+    case Finish(last: Long)
   }
 
   /**

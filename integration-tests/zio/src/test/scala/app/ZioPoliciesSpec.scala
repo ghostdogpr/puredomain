@@ -12,7 +12,7 @@ import crucible.runtime.*
 /**
   * Policies whose capabilities await `Task`s, which run with the ZIO runtime of the fiber that built the layer.
   */
-abstract class ZioPoliciesSpec extends munit.ZSuite with Stores {
+class ZioPoliciesSpec extends munit.ZSuite with InMemory {
 
   /**
     * Records the key of each call in `keys`, then runs `before`.
@@ -26,22 +26,24 @@ abstract class ZioPoliciesSpec extends munit.ZSuite with Stores {
   }
 
   private def refundingLayer(store: WatchedStore, transfers: Transfers, notices: ZioNotices) =
-    ZioRuntime.layer(Refunding, store, transfers, notices)
+    ZioRuntime.layer(Quick.Refunding, store, transfers, notices)
 
-  private def refunds = ZIO.service[ZioRuntime[Refunding.type]]
+  private def refunds = ZIO.service[ZioRuntime[Quick.Refunding.type]]
 
   testZ(
     "closing the layer interrupts a capability's Task, even after a blocking call in it or when the layer isn't interruptible, and stops the policy"
   ) {
     for {
-      started     <- Promise.make[Nothing, Unit]
       interrupted <- Promise.make[Nothing, Unit]
       keys        <- Ref.make(Chunk.empty[String])
       told        <- Ref.make(false)
       store       <- ZIO.attemptBlocking(newStore())
-      // The call would swallow the interruption of the policy's thread if it ran there.
-      hanging      = (started.succeed(()) *> ZIO.attempt(Thread.sleep(300)).ignore *> ZIO.never).onInterrupt(interrupted.succeed(()))
-      _           <- (refunds.flatMap(_.send(Refund("ann", Ask(10)))) *> started.await)
+      gate         = new Gate
+      waiting     <- Promise.make[Nothing, Unit]
+      // The call would swallow the interruption of the policy's thread if it ran there. It ends once the Task is interrupted.
+      blocking     = waiting.await *> ZIO.succeed(gate.passInterrupted())
+      hanging      = (blocking &> (waiting.succeed(()) *> ZIO.never).onInterrupt(ZIO.succeed(gate.open()))).onInterrupt(interrupted.succeed(()))
+      _           <- (refunds.flatMap(_.send(Refund("ann", Ask(10)))) *> ZIO.attemptBlocking(gate.waitUntilReached()))
                        .provide(refundingLayer(store, ZioTransfers(keys, hanging), ZioNotices(told.set(true))))
                        .uninterruptible
       _           <- interrupted.await

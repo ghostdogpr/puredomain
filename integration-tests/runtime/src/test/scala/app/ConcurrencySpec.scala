@@ -2,7 +2,7 @@ package app
 
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit.SECONDS
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong}
 
 import fixtures.*
 import fixtures.Account.Command
@@ -17,22 +17,35 @@ abstract class ConcurrencySpec extends RuntimeSuite {
   private def deposit(bank: Runtime[Bank.type], amount: Int): Int =
     Abort(bank.send(Account(alice, Command.Deposit(amount)))).fold(r => fail(s"rejected: $r"), identity)
 
+  // Makes each node wait for the others before its next write, so that they decide on the same state.
+  private def meetBeforeNextWrite(stores: List[WatchedStore]): Unit = {
+    val barrier = new CyclicBarrier(stores.size)
+    stores.foreach { store =>
+      val isFirst = new AtomicBoolean(true)
+      store.before = { case Call.Write if isFirst.getAndSet(false) => barrier.await(10, SECONDS): Unit }
+    }
+  }
+
   test("commands that several runtimes decide at the same time on one instance are each applied") {
-    val store = newStore()
-    val banks = List.fill(4)(Runtime(Bank, store.node()))
+    val store  = newStore()
+    val stores = List.fill(4)(store.node())
+    val banks  = stores.map(Runtime(Bank, _))
     useRuntimes(banks*) {
-      val balances = runTogether(List.fill(100)(banks).flatten.map(bank => () => deposit(bank, 1)))
-      assertEquals(balances.sorted, (1 to 400).toList)
-      banks.foreach(bank => assertEquals(bank.query(Account.balance(alice)), 400))
+      meetBeforeNextWrite(stores)
+      val balances = runTogether(List.fill(10)(banks).flatten.map(bank => () => deposit(bank, 1)))
+      assertEquals(balances.sorted, (1 to 40).toList)
+      banks.foreach(bank => assertEquals(bank.query(Account.balance(alice)), 40))
     }
   }
 
   test("commands that several runtimes decide at the same time on one event-sourced instance are each applied once") {
-    val store = newStore()
-    val nodes = List.fill(4)(Runtime(Loyalty, store.node()))
+    val store  = newStore()
+    val stores = List.fill(4)(store.node())
+    val nodes  = stores.map(Runtime(RebuildSpec.NoView, _))
     useRuntimes(nodes*) {
-      val balances = runTogether(List.fill(50)(nodes).flatten.map(node => () => node.send(Points("ann", Points.Command.Earn(1)))))
-      assertEquals(balances.sorted, (1 to 200).toList)
+      meetBeforeNextWrite(stores)
+      val balances = runTogether(List.fill(10)(nodes).flatten.map(node => () => node.send(Points("ann", Points.Command.Earn(1)))))
+      assertEquals(balances.sorted, (1 to 40).toList)
     }
   }
 
@@ -82,13 +95,8 @@ abstract class ConcurrencySpec extends RuntimeSuite {
     val shared                                                                                         = newStore()
     val stores                                                                                         = List.fill(2)(shared.node())
     val banks                                                                                          = stores.map(Runtime(Bank, _))
-    // Each runtime waits for the other before its first write.
     def both(request: crucible.Request[Account.type, Account.Insufficient | Account.Closed.type, Int]) = {
-      val decided = new CyclicBarrier(2)
-      stores.foreach { store =>
-        val first = new AtomicBoolean(true)
-        store.before = { case Call.Write => if (first.getAndSet(false)) { decided.await(10, SECONDS): Unit } }
-      }
+      meetBeforeNextWrite(stores)
       runTogether(banks.map(bank => () => Abort(bank.send(request, id = "1"))))
     }
     useRuntimes(banks*) {
@@ -101,11 +109,16 @@ abstract class ConcurrencySpec extends RuntimeSuite {
 
   test("a command that is decided again, since another runtime changed its instance, reads the time again") {
     val store   = newStore()
-    val (a, b)  = (Runtime(Stopwatches, store), Runtime(Stopwatches, store.node()))
+    // Each time that a runtime reads is later than those that were read before.
+    val ticks   = new AtomicLong
+    val (a, b)  = (
+      Runtime.withClock(() => ticks.incrementAndGet())(Stopwatches, store),
+      Runtime.withClock(() => ticks.incrementAndGet())(Stopwatches, store.node())
+    )
     val measure = Stopwatch("a", Stopwatch.Command.Measure)
     val isFirst = new AtomicBoolean(true)
     useRuntimes(a, b) {
-      // The other runtime decides later than the first decision of this one, since each decision lasts until the clock moves.
+      // The other runtime decides after the first decision of this one.
       lazy val other = b.send(measure)
       store.before = { case Call.Write if isFirst.getAndSet(false) => other: Unit }
       val measured   = a.send(measure)

@@ -32,6 +32,6 @@ object Stock extends Aggregate[String, Unit] {
 
   override val invariants = List(
     onState("the stock is never negative")(_.stock >= 0),
-    onCommand("a reservation never adds stock") { case Command.Reserve(_) => after.stock <= before.stock }
+    onCommand("a reservation takes its quantity") { case Command.Reserve(quantity) => after.stock == before.stock - quantity }
   )
 }

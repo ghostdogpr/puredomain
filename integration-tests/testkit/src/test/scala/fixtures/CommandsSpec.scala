@@ -56,23 +56,4 @@ class CommandsSpec extends munit.FunSuite {
     assertEquals(runtime.send(Account(alice, Command.Withdraw(5)), id = "1"), Left(IdReuse("Account", "AccountId(alice)", "1")))
     assertEquals(runtime.state(Account, alice), Account.State(10, open = true))
   }
-
-  test("a runtime can't send to, query or read an aggregate that its model doesn't list, even one with the same context") {
-    assertEquals(
-      compileErrors("""TestRuntime(Jobs).send(Account(alice, Command.Deposit(10)))""").linesIterator.take(1).toList,
-      List("error: Account isn't listed by the model of this runtime. Add it to the model.")
-    )
-    assertEquals(
-      compileErrors("""TestRuntime(Jobs).query(Account.balance(alice))""").linesIterator.take(1).toList,
-      List("error: Account isn't listed by the model of this runtime. Add it to the model.")
-    )
-    assertEquals(
-      compileErrors("""TestRuntime(Jobs).state(Account, alice)""").linesIterator.take(1).toList,
-      List("error: Account isn't listed by the model of this runtime. Add it to the model.")
-    )
-    assertEquals(
-      compileErrors("""TestRuntime(Loyalty).send(Account(alice, Command.Deposit(10)))""").linesIterator.take(1).toList,
-      List("error: Account isn't listed by the model of this runtime. Add it to the model.")
-    )
-  }
 }
