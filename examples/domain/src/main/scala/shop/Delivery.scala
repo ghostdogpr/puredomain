@@ -4,9 +4,6 @@ import java.time.Instant
 
 import crucible.*
 
-/**
-  * The delivery of an order.
-  */
 object Delivery extends StateMachine[OrderId, Customer] {
   enum State {
     case Waiting

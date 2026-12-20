@@ -4,9 +4,6 @@ import crucible.*
 
 final case class Editor(name: String, admin: Boolean)
 
-/**
-  * A document that records who edits it, and that only an admin can lock.
-  */
 object Document extends Aggregate[String, Editor] {
   case class State(editors: List[String], locked: Boolean) {
     def edit(by: String): State = copy(editors = editors :+ by)
@@ -38,7 +35,5 @@ object Document extends Aggregate[String, Editor] {
   }
 }
 
-/**
-  * The wiki also lists Account, which reads no context.
-  */
+// Document reads a context, and Account reads none.
 val Wiki = Model(Document, Account)

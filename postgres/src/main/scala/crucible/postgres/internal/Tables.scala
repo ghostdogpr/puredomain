@@ -2,16 +2,12 @@ package crucible.postgres.internal
 
 import com.augustnagro.magnum.{sql, DbTx}
 
-/**
-  * The tables of the store. A key has a row in `crucible_keys` from its first write, with its wake time in
-  * milliseconds, and the entries of its stream are in `crucible_stream_entries`. Both find it by its `place`.
-  */
+// A key has a row in `crucible_keys`, and the entries of its stream are in `crucible_stream_entries`. `wake` is in
+// milliseconds, and `place` is a hash of the key.
 private[postgres] object Tables {
 
-  /**
-    * Creates the tables unless they exist. It looks for the last one first, so that a role that can't create tables can use them,
-    * and only where it would create it, since the tables in another schema that the connection searches are those of another store.
-    */
+  // Looks for the last table first, so that a role that can't create tables can use them. It only looks in the schema
+  // where it would create them, since those in another schema belong to another store.
   def create()(using DbTx): Unit =
     if (
       sql"SELECT tablename FROM pg_tables WHERE schemaname = current_schema() AND tablename = 'crucible_stream_entries'"

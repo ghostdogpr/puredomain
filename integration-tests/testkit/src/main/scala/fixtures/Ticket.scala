@@ -4,10 +4,7 @@ import crucible.*
 
 final case class Agent(name: String)
 
-/**
-  * A support ticket that only its assigned agent can close. Close is shared by both states through a case that names
-  * them both, and checks the agent with a rule.
-  */
+// Only the agent that a ticket is assigned to can close it.
 object Ticket extends StateMachine[Int, Agent] {
   enum State {
     case Open
@@ -45,7 +42,7 @@ object Ticket extends StateMachine[Int, Agent] {
     }
   }
 
-  // An enum case has the enum's type, so a rule that rejects with one case names the case's type.
+  // An enum case has the type of the enum, so a rule that rejects with one case names the type of the case.
   private def mustBeAssignee: Rule[NotAssignee] = state match {
     case Assigned(agent) => ensure[NotAssignee](agent == context.name, NotAssignee(id, context.name))
     case _               => ()

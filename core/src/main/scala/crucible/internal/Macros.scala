@@ -4,11 +4,7 @@ import scala.quoted.*
 
 import crucible.*
 
-/**
-  * Implements the macros. `states` takes a state machine's initial state and transitions and returns the code that
-  * builds its `Machine`. This object is public because a package-private macro implementation makes the compiler warn
-  * "mocking up superclass".
-  */
+// This object is public because a package-private macro implementation makes the compiler warn "mocking up superclass".
 object Macros {
 
   def states[S: Type, C: Type, E: Type, Ev: Type, Ctx: Type, Id: Type](
@@ -16,9 +12,6 @@ object Macros {
     cases: Expr[Transitions[S, C, E, Ev, Ctx, Id]]
   )(using Quotes): Expr[Machine[S, C, E, Ev, Ctx, Id]] = new MachineReader.Reader[S, C, E]().states(initial, cases)
 
-  /**
-    * The evidence that `D` is one of the members `G` of a model, or an error that names `D`.
-    */
   def lists[G: Type, D: Type](using Quotes): Expr[Model.Lists[G, D]] = {
     import quotes.reflect.*
     if (Expr.summon[D <:< G].isEmpty) {
@@ -29,9 +22,6 @@ object Macros {
     '{ new Model.Lists[G, D]() }
   }
 
-  /**
-    * The evidence that an `X` is the context `C` that an aggregate reads, or an error that names `C`. `Unit` is no context.
-    */
   def reads[C: Type, X: Type](using Quotes): Expr[Model.Reads[C, X]] = {
     import quotes.reflect.*
     def isNone(t: TypeRepr): Boolean = t =:= TypeRepr.of[Unit]
@@ -48,10 +38,6 @@ object Macros {
     }
   }
 
-  /**
-    * The capability `T` that the cases of a policy are given, or an error at the call that uses it. A runtime finds an
-    * implementation by its class, which doesn't tell type arguments apart.
-    */
   def capability[T: Type](using Quotes): Expr[T] = {
     import quotes.reflect.*
     TypeRepr.of[T].dealias match {
@@ -61,8 +47,8 @@ object Macros {
         )
       case _                    => ()
     }
-    // The cases are given each capability of the header, and one can extend another, so the one of this type comes first.
-    // A runtime finds an implementation of one side only of a header such as Policy[Payments & Mail], so that one gives none.
+    // One capability can extend another, so one whose type is exactly T comes first. A header such as Policy[Payments &
+    // Mail] gives none, since a runtime would only find an implementation of one of the two.
     def find(ignored: List[Symbol]): Option[Expr[T]] =
       Expr.summonIgnoring[T](ignored*).filterNot(one => ignored.contains(one.asTerm.symbol)).flatMap { one =>
         one.asTerm.tpe.widen.dealias match {

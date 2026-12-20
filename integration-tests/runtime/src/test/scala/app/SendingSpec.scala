@@ -24,7 +24,6 @@ abstract class SendingSpec extends RuntimeSuite {
       if (bank.query(Account.canWithdraw(alice, 1))) bank.query(Account.statement(alice)) else "empty"
     }
     useRuntimes(bank) {
-      // A command that is never rejected, or an Abort that covers more, needs nothing else.
       assertEquals(Abort[Closed.type, Int](bank.send(Account(alice, Command.Deposit(10)))), Right(10))
       assertEquals(pay(6), Right("alice: 4"))
       assertEquals(pay(6), Left(Insufficient(alice, 4)))
@@ -63,7 +62,7 @@ abstract class SendingSpec extends RuntimeSuite {
       assertEquals(withdraw(b), Left(Insufficient(alice, 0)))
       assertEquals(withdraw(a), Left(Insufficient(alice, 0)))
       assertEquals(b.query(Account.balance(alice)), 10)
-      // The id of another instance is another id.
+      // The same id can be used for another instance.
       assertEquals(Abort(a.send(Account(AccountId("bob"), Command.Deposit(1)), id = "2")), Right(1))
       a.send(Account(alice, Command.Close))
       assertEquals(List(a, b).map(bank => Abort(bank.send(Account(alice, Command.Withdraw(1)), id = "3"))), List.fill(2)(Left(Closed)))
@@ -77,7 +76,7 @@ abstract class SendingSpec extends RuntimeSuite {
     useRuntimes(a, b) {
       assertEquals(List(a, b, a).map(sendFirst(2, "1")), List.fill(3)(Right(50)))
       assertEquals(sendFirst(4, "1")(b), Left(IdReuse("Fault", "a", "1")))
-      // It isn't an exception, which `intercept` lets through.
+      // This error isn't an exception, and `intercept` doesn't catch it.
       val error =
         try sendFirst(2, "2")(a)
         catch { case error: ExceptionInInitializerError => error.getMessage }
@@ -91,7 +90,7 @@ abstract class SendingSpec extends RuntimeSuite {
     val first  = Cell("a", Cell.Command.Set(Text("first")))
     Abort(a.send(first, id = "1")): Unit
     Abort(a.send(Cell("a", Cell.Command.Set(ReadFailure)), id = "2")): Unit
-    // It has no cached state.
+    // This runtime has no cached state.
     val b      = Runtime(Cells, shared.node())
     useRuntimes(a, b) {
       assertEquals(Abort(b.send(first, id = "1")), Right(()))
@@ -165,12 +164,12 @@ abstract class SendingSpec extends RuntimeSuite {
     def set(state: Cell.State) = Cell("a", Cell.Command.Set(state))
     useRuntimes(cells) {
       intercept[CodecFailure](cells.send(set(WriteFailure))): Unit
-      // An id that was cut in the middle of a character.
+      // An id that is cut in the middle of a character.
       intercept[CodecFailure](Abort(cells.send(set(Text("one")), id = "\ud83d"))): Unit
       assertEquals(cells.query(Cell.content("a")), Text("empty"))
-      // A character that Postgres can't keep as it is.
+      // A character that Postgres can't store in a text.
       Abort(cells.send(set(Text("one")), id = "\u0000")): Unit
-      // The id was used, whatever is sent with it now.
+      // The id is already used, whatever is sent with it now.
       assertEquals(Abort(cells.send(set(WriteFailure), id = "\u0000")), Left(IdReuse("Cell", "a", "\u0000")))
     }
   }
@@ -192,14 +191,14 @@ abstract class SendingSpec extends RuntimeSuite {
       assertEquals(second.query(Basket.contents("filled")).items, many)
       assertEquals(second.query(Basket.contents("packed")).wrap, boxes)
       assertEquals(second.query(Basket.contents("weighed")).weight, weight)
-      // The second runtime compares it with what it reads in the receipt of the first one.
+      // The second runtime compares the command with the one in the receipt of the first runtime.
       List(first, second).foreach(baskets => assertEquals(Abort(baskets.send(fill, id = "1")), Right(())))
     }
   }
 
   test("a decision reads the clock once, and another runtime reads back the time that it keeps") {
     val (store, ticks) = (newStore(), new AtomicLong)
-    // The clock of the first one moves each time that it is read.
+    // The clock of the first runtime moves each time that it is read.
     val (a, b)         = (Runtime.withClock(() => ticks.incrementAndGet())(Stopwatches, store), Runtime(Stopwatches, store.node()))
     val measure        = Stopwatch("a", Stopwatch.Command.Measure)
     useRuntimes(a, b) {
@@ -223,7 +222,7 @@ abstract class SendingSpec extends RuntimeSuite {
       val start = Reminder("a", Reminder.Command.Start(crucible.hours(1)))
       assertEquals(intercept[CodecFailure](Abort(reminders.send(start, "ann", id = "1"))).cause.getMessage, "the given codec")
     }
-    // That of one case of an enum says nothing of which case it is.
+    // The codec of one case doesn't write which case it is.
     given JsonValueCodec[Basket.Command.Weigh] = JsonCodecMaker.make
     val baskets = Runtime(Baskets, newStore())
     useRuntimes(baskets) {

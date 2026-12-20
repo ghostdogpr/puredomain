@@ -5,6 +5,6 @@ import java.time.Instant
 import scala.language.experimental.safe
 
 /**
-  * The call being handled, which commands and queries read with `context`, `id` and `now`.
+  * The context, the id and the time of the command or query being handled.
   */
 class Call[+Ctx, +Id] private[crucible] (val context: Ctx, val id: Id, val now: Instant)

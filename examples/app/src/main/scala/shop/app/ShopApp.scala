@@ -9,9 +9,6 @@ import sttp.tapir.server.netty.sync.{NettySyncServer, NettySyncServerBinding, Ne
 import crucible.postgres.PostgresStore
 import crucible.runtime.{Runtime, Store}
 
-/**
-  * The shop as an HTTP server that keeps its data in Postgres.
-  */
 object ShopApp extends OxApp.Simple {
   // By default, the database that compose.yaml starts.
   private val databaseUrl      = sys.env.getOrElse("DATABASE_URL", "jdbc:postgresql://localhost:5432/shop")

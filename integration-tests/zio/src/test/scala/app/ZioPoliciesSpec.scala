@@ -9,14 +9,9 @@ import zio.{durationInt, Chunk, FiberRef, Promise, Ref, Schedule, Task, ZIO}
 import crucible.CallKey
 import crucible.runtime.*
 
-/**
-  * Policies whose capabilities await `Task`s, which run with the ZIO runtime of the fiber that built the layer.
-  */
 class ZioPoliciesSpec extends munit.ZSuite with InMemory {
 
-  /**
-    * Records the key of each call in `keys`, then runs `before`.
-    */
+  // Records the key of each call, then runs `before`.
   final private class ZioTransfers(keys: Ref[Chunk[String]], before: Task[Unit]) extends Transfers {
     def transfer(to: String, amount: Int)(using call: CallKey): String = (keys.update(_ :+ call.key) *> before.as(s"t-$to-$amount")).await
   }

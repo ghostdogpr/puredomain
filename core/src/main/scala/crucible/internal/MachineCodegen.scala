@@ -5,11 +5,8 @@ import scala.quoted.*
 import crucible.*
 import crucible.internal.TransitionTrees.{transitions, Capabilities}
 
-/**
-  * Generates a state machine's decision from the user's transitions and its final states. The generated code takes the
-  * current state and a command, and returns the next state, or `None` when no case accepts the command. A transition
-  * can still reject the command with its own error.
-  */
+// Generates the decision of a state machine: a function of the state and the command that returns the next state, or
+// None when no case accepts the command.
 private[crucible] object MachineCodegen {
 
   // Each outer case becomes a local method that calls the next one, so that each of the user's trees is used once.
@@ -32,7 +29,7 @@ private[crucible] object MachineCodegen {
         case Closure(_, _) => tree
         case _             => super.transformTerm(tree)(o)
       }
-      // A TreeMap keeps what a pattern binds as it is.
+      // A TreeMap doesn't go into what a pattern binds.
       override def transformTree(tree: Tree)(o: Symbol): Tree = tree match {
         case Bind(name, pattern) => Bind.copy(tree)(name, transformTree(pattern)(o))
         case _                   => super.transformTree(tree)(o)
@@ -65,7 +62,6 @@ private[crucible] object MachineCodegen {
     Block(tries, decision).asExprOf[Option[S]]
   }
 
-  // The pattern of a case: its singleton, or a test of its type.
   def pattern(t: Type[?])(using Quotes): quotes.reflect.Tree = {
     import quotes.reflect.*
     TypeRepr.of(using t) match {

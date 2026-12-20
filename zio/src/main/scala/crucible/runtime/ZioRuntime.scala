@@ -8,26 +8,28 @@ import crucible.{Decider, Model, Query, Request, Subscriber, View}
 import crucible.runtime.internal.Engine
 
 /**
-  * The runtime of the model `M` for ZIO, as in `ZIO.serviceWithZIO[ZioRuntime[Shop.type]](_.send(Order(order, CheckOut), customer))`.
-  * Its effects wait for the store on ZIO's threads for blocking, and fail with a [[RuntimeFailure]] when the store fails.
-  * Those that take the types of the model are extensions, which find these types from `M`.
+  * The runtime of the model `M` for ZIO:
+  * {{{
+  * ZIO.serviceWithZIO[ZioRuntime[Shop.type]](_.send(Order(order, CheckOut), customer))
+  * }}}
+  * Its effects wait for the store on ZIO's blocking threads, and fail with a [[RuntimeFailure]] when the store fails.
   */
 final class ZioRuntime[M <: Model[?, ?]] private (private val engine: Engine.ForModel[M]) {
 
   /**
-    * The events that the policies failed to handle, by any runtime that shares the store.
+    * The events that the policies of this model gave up on, in any runtime that shares the store.
     */
   def deadLetters: IO[RuntimeFailure, List[DeadLetter]] = ZioRuntime.attempt(engine.deadLetters)
 
   /**
-    * Queues the event of `letter` again for its policy, with a new budget of retries and the same keys. It returns `false`
-    * if the letter was replayed or dropped already, or if the policy doesn't read the events of its aggregate any more, and doesn't
-    * wait for the policy.
+    * Gives the event of `letter` to its policy again, with all its retries and the same keys, and doesn't wait for the
+    * policy. It returns `false` if the letter was already replayed or dropped, or if the policy doesn't read the events
+    * of the letter's aggregate any more.
     */
   def replay(letter: DeadLetter): IO[RuntimeFailure, Boolean] = ZioRuntime.attempt(engine.replay(letter))
 
   /**
-    * Removes `letter`, and returns `false` if it was replayed or dropped already.
+    * Removes `letter`. It returns `false` if the letter was already replayed or dropped.
     */
   def drop(letter: DeadLetter): IO[RuntimeFailure, Boolean] = ZioRuntime.attempt(engine.drop(letter))
 }
@@ -35,11 +37,13 @@ final class ZioRuntime[M <: Model[?, ?]] private (private val engine: Engine.For
 object ZioRuntime {
 
   /**
-    * Runs `model` on `store`, until the scope of the layer is closed. Its policies call `capabilities`, each found by the
-    * trait it extends, the first one if several do, as in `ZioRuntime.layer(Shop, store, ZioPayments(bank))`, whose methods
-    * run their `Task`s with `await`, with the ZIO runtime of the fiber that builds the layer. The [[Json]] codec of each type of the
-    * model is derived, unless a `JsonValueCodec` is given here, and a type that has neither is a compile error. The layer
-    * dies, naming each problem, when the model can't run with them.
+    * Runs `model` on `store` until the scope of the layer is closed. A policy that needs a capability gets the first of
+    * `capabilities` that implements it:
+    * {{{
+    * ZioRuntime.layer(Shop, store, ZioPayments(bank))
+    * }}}
+    * The methods of a capability run their `Task`s with `await`. The rest works as in [[Runtime.apply]], except that
+    * the layer dies with the exception that names each problem when the model can't run.
     */
   def layer[G <: Decider, W <: Subscriber](model: Model[G, W], store: Store, capabilities: Any*)(
     using formats: Formats[G, W],
@@ -60,7 +64,8 @@ object ZioRuntime {
   extension [G <: Decider, W <: Subscriber](runtime: ZioRuntime[? <: Model[G, W]]) {
 
     /**
-      * Sends `request` with `context`. It fails with the rejection of the command, or with a [[RuntimeFailure]].
+      * Sends `request` with `context`, and returns its reply or fails with its rejection. Commands that are sent to one
+      * instance at the same time, by any runtime, have the same effect as if they were sent one after the other.
       */
     def send[D <: Decider, E, A, C](request: Request[D, E, A], context: C)(
       using @unused listed: Model.Lists[G, D],
@@ -69,8 +74,9 @@ object ZioRuntime {
       reply(runtime.engine.send(request, reads.context(context)))
 
     /**
-      * Sends `request` as above, once: sending it again to the same instance with the same `id` and the same context has
-      * the same outcome, without applying it again. With another command or another context, it fails with an [[IdReuse]].
+      * Sends `request` once. If it is sent again to the same instance with the same `id` and the same context, it isn't
+      * applied again and has the same outcome. If the `id` was used for another command or with another context, it
+      * fails with an [[IdReuse]].
       */
     def send[D <: Decider, E, A, C](request: Request[D, E, A], context: C, id: String)(
       using @unused listed: Model.Lists[G, D],
@@ -79,7 +85,7 @@ object ZioRuntime {
       reply(runtime.engine.send(request, reads.context(context), id))
 
     /**
-      * Sends `request` to an aggregate or a state machine that reads no context.
+      * Sends `request` to an aggregate that reads no context.
       */
     def send[D <: Decider, E, A](request: Request[D, E, A])(
       using @unused listed: Model.Lists[G, D],
@@ -88,7 +94,7 @@ object ZioRuntime {
       runtime.send(request, ())
 
     /**
-      * Sends `request` once with the id `id`, to an aggregate or a state machine that reads no context.
+      * Sends `request` once, to an aggregate that reads no context.
       */
     def send[D <: Decider { type Context = Unit }, E, A](request: Request[D, E, A], id: String)(
       using @unused listed: Model.Lists[G, D]
@@ -96,7 +102,8 @@ object ZioRuntime {
       runtime.send(request, (), id)
 
     /**
-      * Asks `query` with `context`. It reads the stored state, so it sees every command sent before, by any runtime.
+      * Asks `query` with `context`, and returns its reply or fails with its rejection. It sees every command that has
+      * already returned, in any runtime that shares the store.
       */
     def query[D <: Decider, E, A, C](query: Query[D, E, A], context: C)(
       using @unused listed: Model.Lists[G, D],
@@ -105,7 +112,7 @@ object ZioRuntime {
       reply(runtime.engine.query(query, reads.context(context)))
 
     /**
-      * Asks `query` as above, to an aggregate or a state machine that reads no context.
+      * Asks `query` to an aggregate that reads no context.
       */
     def query[D <: Decider, E, A](query: Query[D, E, A])(
       using @unused listed: Model.Lists[G, D],
@@ -114,9 +121,9 @@ object ZioRuntime {
       runtime.query(query, ())
 
     /**
-      * The value of a key of a view, as in `read(Sales(tea))`. The events are folded in the background, so it may not show the
-      * last commands yet. It fails with a [[RebuildInProgress]] until a view that was added to the model, or whose version was raised, is
-      * filled.
+      * The value of a key of a view, as in `read(Sales(tea))`. Views are updated in the background, so it may not show
+      * the last commands yet. It fails with a [[RebuildInProgress]] while a view that is new, or whose version was
+      * raised, is being filled.
       */
     def read[V <: View[?, ?]](entry: View.Entry[V])(using @unused listed: Model.Lists[W, V]): IO[RuntimeFailure, entry.view.Value] =
       attempt(runtime.engine.read(entry))

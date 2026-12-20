@@ -2,10 +2,8 @@ package app
 
 import crucible.*
 
-/**
-  * An aggregate with bugs: it divides by what it is given, and one of its views fails on the events of "bad" and of
-  * "broken", with an error that isn't an exception for the second one.
-  */
+// An aggregate that fails when it divides by 0. One of its views fails on the events of "bad", and on those of "broken"
+// with an error that isn't an exception.
 object Fault extends Aggregate[String, Unit] {
   final case class State(results: List[Int]) {
     def add(result: Int): State = copy(results :+ result)
@@ -17,9 +15,9 @@ object Fault extends Aggregate[String, Unit] {
 
   enum Command[+E, +A] {
     case Divide(by: Int) extends Command[Nothing, Int]
-    // It fails when there is no result, and changes nothing.
+    // Fails when there is no result, and changes nothing.
     case Average         extends Command[Nothing, Int]
-    // It fails when there is a result already.
+    // Fails when there is already a result.
     case First(by: Int)  extends Command[Nothing, Int]
   }
 

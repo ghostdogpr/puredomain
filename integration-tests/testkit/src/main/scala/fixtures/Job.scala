@@ -2,10 +2,8 @@ package fixtures
 
 import crucible.*
 
-/**
-  * A job whose states are a sealed trait that groups some of them. A paused job goes back to the queue if it hasn't made
-  * progress yet, and pausing a job that doesn't run leaves it as it is.
-  */
+// Its states are a sealed trait that groups some of them. Pausing a job that hasn't made progress puts it back in the
+// queue.
 object Job extends StateMachine[String, Unit] {
   sealed trait State
 

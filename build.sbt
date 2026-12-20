@@ -52,7 +52,7 @@ lazy val coreJvm = core.finder(VirtualAxis.jvm)(scala3Version)
 
 lazy val testkit = library(project in file("testkit"), "crucible-testkit").dependsOn(runtime)
 
-// The runtime, in direct style. Its macros derive the JSON codecs where the runtime is created, in the application.
+// Codecs are derived where the runtime is created, so applications need the macros of jsoniter-scala too.
 lazy val runtime = library(project in file("runtime"), "crucible-runtime")
   .dependsOn(coreJvm)
   .settings(
@@ -110,7 +110,6 @@ def userProject(user: Project): Project =
       Test / fork                            := true
     )
 
-// It wires a runtime, so it isn't in safe mode.
 lazy val examplesApp = project
   .in(file("examples/app"))
   .dependsOn(examplesDomain, postgres)
@@ -185,7 +184,7 @@ lazy val runtimeSettings = Def.settings(
   scalacOptions ++= Seq("-release", "21")
 )
 
-// An application of a user, which wires a runtime.
+// An application wires a runtime, so it isn't in safe mode.
 lazy val applicationSettings = Def.settings(
   commonSettings,
   runtimeSettings,

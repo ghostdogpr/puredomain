@@ -10,11 +10,9 @@ import crucible.{Call, Decider, Step}
 import crucible.internal.Members
 import crucible.testkit.{explore, Exploration}
 
-/**
-  * Explores the states that an aggregate reaches, breadth first, and writes what the explorations report.
-  */
+// Goes through the states breadth first, so that the first failure that it finds is the shortest.
 object Explorer {
-  // The states that an exploration reaches at most, so that they fit in memory.
+  // Limits how many states an exploration keeps in memory.
   private val limit = 1000000
 
   def check(explorations: List[Exploration]): Unit = {
@@ -29,21 +27,21 @@ object Explorer {
     contexts: List[aggregate.Context],
     upTo: Int
   ): Exploration = boundary {
-    // The commands that lead to a state, the latest first, each with the state that it leaves. A long exploration keeps millions, so
-    // they have nothing that a report doesn't show.
+    // The commands that lead to a state, the latest first. A long exploration keeps millions of these, so they only
+    // have what a report shows.
     type Path = List[(command: aggregate.AnyCommand, context: aggregate.Context, after: aggregate.State)]
     val initial = aggregate.initial
     val calls   = contexts.map(new Call(_, id, Instant.EPOCH))
     val title   = s"${Members.name(aggregate)} $id"
     val machine = aggregate.machineOf
     val seen    = mutable.HashSet(initial)
-    // The transitions of a state machine that no command has taken yet, in the order of its graph.
+    // The transitions that no command has taken yet. The set keeps the order of the graph.
     val missed  = mutable.LinkedHashSet.from(machine.toList.flatMap(_.graph.transitions.flatMap(t => t.to.map((t.from, t.command, _)))))
 
     def show(command: aggregate.AnyCommand, context: aggregate.Context): String =
       s"${Some(context).filterNot(_ == ()).fold("")(c => s"$c: ")}$command"
 
-    // Ends the exploration with the first problem, which `path` leads to. `last` is a command that failed after it.
+    // `path` leads to the problem, and `last` is a command that failed after it.
     def fail(problem: String, cause: Option[Throwable], path: Path, last: Option[String] = None): Nothing = {
       val commands = path.reverse.map(s => s"${show(s.command, s.context)} → ${s.after}") ++ last
       val when     = if (commands.isEmpty) "in its initial state" else s"after ${plural(commands.size, "command")}"
@@ -54,7 +52,6 @@ object Explorer {
     def checkInvariants(reached: Either[aggregate.State, aggregate.AnyStep], path: => Path): Unit =
       aggregate.brokenInvariants(reached).foreach(broken => fail(s"breaks ${broken.rules}", broken.cause, path))
 
-    // Ends the exploration without a problem. `how` says where it ended.
     def finish(how: String): Nothing = {
       val states  = machine.toList.flatMap(m => m.graph.states.filterNot(seen.map(m.stateName)))
       val missing = states.map(s => s"state $s") ++ missed.iterator.map((from, by, to) => s"$from --$by--> $to")

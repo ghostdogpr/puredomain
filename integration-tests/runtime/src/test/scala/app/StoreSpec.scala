@@ -5,19 +5,16 @@ import scala.concurrent.duration.*
 import crucible.runtime.Store
 import crucible.runtime.Store.*
 
-/**
-  * What runtimes rely on in a store, beyond what the other suites show through a runtime.
-  */
+// Covers what runtimes rely on in a store and the other suites don't show.
 abstract class StoreSpec extends RuntimeSuite {
-  // Texts with spaces and an escape, which a store that reads the JSON may spell in its own way or refuse.
+  // The spaces and the escapes must be kept as they are. A store that parses the JSON may change them or refuse them.
   private def key(name: String, id: String = "a"): Key                         = Key(s"""[ "\\u0000$name" ]""", s"""{ "id" : "\\u0000$id" }""")
   private val (one, two, many)                                                 = (key("one"), key("two"), key("many"))
   private def read(store: Store, after: Long, limit: Int = 10)                 = store.read(many, after, limit)
   private def take(store: Store, keys: Key*)(lease: FiniteDuration = 1.minute) = store.take(keys.map(_.name).toSet, lease)
   private def wake(store: Store, key: Key, wake: Wake): Unit                   = assert(store.write(Map(key -> Change(wake = Some(wake)))))
 
-  // A store may take a key some time after its wake time, by its own clock, and nothing tells when, so a take that must find one is
-  // tried again for a while.
+  // A store may find a key some time after its wake time, and nothing tells when, so this tries again for a while.
   private def takeSoon(take: => Option[Claim]): Claim =
     Iterator.fill(500)(take.orElse { Thread.sleep(10); None }).flatten.nextOption().getOrElse(fail("nothing was taken"))
 
@@ -48,12 +45,12 @@ abstract class StoreSpec extends RuntimeSuite {
       many  -> Change(expect = Some(0L), append = Vector("3", "4")),
       two   -> Change(wake = Some(Wake.Start))
     )
-    // Another stream first, so that a store that numbers the entries of all streams together reads the wrong ones.
+    // Another stream comes first, to find a store that numbers the entries of all the streams together.
     assert(store.write(Map(key("before") -> Change(append = Vector("5")))))
     assert(!store.write(changes.updated(many, Change(expect = Some(1L), append = Vector("3", "4")))))
     assert(!store.write(changes.updated(one, Change(expect = Some(1L), put = Some("1")))))
     assertEquals((all, take(store, two)()), ((Map.empty, Vector.empty), None))
-    // It has the version 0, as one that was never written.
+    // A wake time doesn't change the version, which is still 0.
     wake(store, one, Wake.Set(None))
     assert(store.write(changes))
     assert(!store.write(changes))
@@ -80,7 +77,7 @@ abstract class StoreSpec extends RuntimeSuite {
     assertEquals(read(store, 0), Vector.empty)
     assert(store.write(Map(many -> Change(expect = Some(4L), append = Vector("5")))))
     assertEquals(read(store, 0), Vector(Entry(5L, "5")))
-    // Both at once, which replaces the entries.
+    // This replaces the entries.
     assert(store.write(Map(many -> Change(append = Vector("6", "7"), trim = Some(5L)))))
     assertEquals(read(store, 0), Vector(Entry(6L, "6"), Entry(7L, "7")))
     assert(store.write(Map(many -> Change(append = Vector("8", "9"), trim = Some(8L)))))
@@ -122,7 +119,8 @@ abstract class StoreSpec extends RuntimeSuite {
     val store   = open()()
     val keys    = (1 to 1000).map(n => key("one", n.toString))
     val changes = keys.map(_ -> Change(expect = Some(0L), put = Some("1"))).toMap
-    // Keys that come first and last in the order of the names, so that a store that writes them a part at a time undoes the others.
+    // These keys are the first and the last by name, to find a store that writes the keys in several parts and doesn't
+    // undo all of them.
     val ends    = List(key("a"), key("z"))
     ends.foreach(end => assert(!store.write(changes.updated(end, Change(expect = Some(1L), put = Some("1"))))))
     assertEquals(store.get(keys.toSet ++ ends), Map.empty)
@@ -156,10 +154,10 @@ abstract class StoreSpec extends RuntimeSuite {
     assertEquals(takeSoon(take(node, one, two)()).key, two)
     wake(store, short, Wake.Start)
     assertEquals(takeSoon(take(store, short)(100.millis)).value.version, 1L)
-    // It is taken once the lease is over, by the clock of the store.
+    // This key is due after the end of the lease, by the clock of the store, so the lease is over once it is taken.
     wake(store, after, Wake.Set(Some(100.millis)))
     assertEquals(takeSoon(take(store, after)()).key, after)
-    // It can still write after its lease, until another node takes the key.
+    // The first node can still write after its lease, until the other one takes the key.
     assert(store.write(Map(short -> Change(expect = Some(1L)))))
     assertEquals(takeSoon(take(node, short)()).value.version, 2L)
     assert(!store.write(Map(short -> Change(expect = Some(1L), wake = Some(Wake.Set(None))))))

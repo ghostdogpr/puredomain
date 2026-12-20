@@ -6,9 +6,8 @@ import scala.language.experimental.safe
 import purelogic.{Abort, Reader, Writer}
 
 /**
-  * A part of a model that decides the commands of each instance and keeps its state. It is an object whose header
-  * names the type of its ids, `I`, and of the contexts it reads, `C`. Its nested `State` and `Command` types fill the
-  * type members of the same names:
+  * A part of a model that decides the commands of each instance and keeps its state. It is an object that names the
+  * type of its ids, `I`, and the type of the context it reads, `C`, which is `Unit` if it reads none:
   * {{{
   * import crucible.*
   *
@@ -32,32 +31,25 @@ import purelogic.{Abort, Reader, Writer}
   *   }
   * }
   * }}}
-  * An instance reads its id with `id`. Only its current state is kept. A caller sends a command as a [[Request]], such
-  * as `Account(alice, Withdraw(20))`, and asks a query that a method builds, such as `Account.balance(alice)`.
+  * A caller sends a command as `Account(alice, Withdraw(20))` and asks a query as `Account.balance(alice)`.
   *
-  * Each command and query comes with a context of type `C`, such as who sends it, and the aggregate reads it with
-  * `context`. An aggregate that reads no context names `Unit`, and its commands and queries are sent without one.
+  * A command can also read `id`, `context` and `now`, emit events with `emit`, and send a command to its own instance
+  * later with `schedule`. A rejected command changes nothing, emits nothing and schedules nothing.
   *
-  * A command can emit events of its `Event` type with `emit`, which the views of the model fold once the command is
-  * accepted. It can also send a command to its own instance later with `schedule`. A rejected command emits and schedules
-  * nothing.
+  * A runtime only stores the current state. An [[EventSourced]] aggregate keeps its history instead.
   */
 trait Aggregate[I, C] extends Commands[I, C] with StateKeeper {
 
-  /**
-    * The operations that write the state, from PureLogic, so that user code needs no import of its own.
-    */
+  // Exported so that user code doesn't import PureLogic.
   export purelogic.State.{set, update}
 }
 
-/**
-  * What an [[Aggregate]] and a [[StateMachine]] share: they keep their state, which a command sets.
-  */
+// What an Aggregate and a StateMachine share: a runtime stores their state.
 private[crucible] trait StateKeeper extends Decider {
 
   /**
-    * What deciding a command can do: read and set the state, emit events, schedule commands, reject the command with an
-    * `E`, and read the context and the id.
+    * The result type of a method that decides a command. The method replies an `A` or rejects with an `E`. It can read
+    * and set the state, emit events and schedule commands.
     */
   type Decide[+E, +A] = (purelogic.State[State], Abort[E], Reader[Call[Context, Id]], Writer[Event], Writer[Deadline[AnyCommand]]) ?-> A
 
@@ -65,21 +57,18 @@ private[crucible] trait StateKeeper extends Decider {
     Decider.runStored(state, call)(body)
 
   /**
-    * Emits `event`, one of its own events, in a command or a transition.
+    * Emits `event`, in a command or a transition.
     */
   final protected def emit(event: Event)(using @implicitNotFound(Decider.outsideDecision) events: Writer[Event]): Unit = events.write(event)
 }
 
-/**
-  * What an [[Aggregate]] and an [[EventSourced]] aggregate share: their commands and how a caller sends them.
-  */
+// What an Aggregate and an EventSourced aggregate share: each command declares its own rejections and its reply.
 private[crucible] trait Commands[I, C] extends Decider {
   final type Id      = I
   final type Context = C
 
   /**
-    * The commands, as one enum. Each case declares its rejections, a union or `Nothing`, and its reply, so a
-    * `Command[E, A]` is rejected with an `E` or replies an `A`:
+    * The commands, as an enum. Each case declares its rejections, which are `Nothing` if there are none, and its reply:
     * {{{
     * enum Command[+E, +A] {
     *   case Withdraw(amount: Int) extends Command[Insufficient | Closed, Int]
@@ -90,10 +79,13 @@ private[crucible] trait Commands[I, C] extends Decider {
 
   final type AnyCommand = Command[Any, Any]
 
+  /**
+    * Decides `command`, usually with a case for each command.
+    */
   def handle[E, A](command: Command[E, A]): Decide[E, A]
 
   /**
-    * The request that sends `command` to the instance whose id is `id`, as in `Account(alice, Withdraw(20))`.
+    * The request that sends `command` to the instance `id`, as in `Account(alice, Withdraw(20))`.
     */
   final def apply[E, A](id: Id, command: Command[E, A]): Request[this.type, E, A] = {
     val sent = command

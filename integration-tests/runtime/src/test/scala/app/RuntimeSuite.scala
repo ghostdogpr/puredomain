@@ -8,19 +8,13 @@ import scala.concurrent.duration.*
 import scala.util.Using
 
 abstract class RuntimeSuite extends munit.FunSuite with Stores {
-
-  /**
-    * Runs `body` with `runtimes`, as the nodes of one application, and closes them after it.
-    */
   protected def useRuntimes[R <: AutoCloseable, A](runtimes: R*)(body: => A): A = Using.Manager { use =>
     runtimes.foreach(use(_))
     body
   }.get
 
-  /**
-    * Waits for what runtimes do in the background, for less than the time of their leases. It looks again after each write and each
-    * take of a store: what they do changes it, or comes before they look for more to do.
-    */
+  // Waits until `actual` is `expected`, by default for less time than a lease lasts. It looks again after the writes to
+  // a store and the takes from it, since a runtime always does one of these after its work.
   protected def eventually[A](actual: => A, expected: A, within: FiniteDuration = 10.seconds)(using munit.Location): Unit = {
     val end                    = System.nanoTime() + within.toNanos
     @tailrec def check(): Unit = {
@@ -36,13 +30,10 @@ abstract class RuntimeSuite extends munit.FunSuite with Stores {
     check()
   }
 
-  /**
-    * Runs `tasks` at the same time, and returns their results.
-    */
   protected def runTogether[A](tasks: Seq[() => A]): Seq[A] = {
     val threads = ExecutionContext.fromExecutor(Thread.startVirtualThread(_): Unit)
     val results = tasks.map(task => Future(task())(using threads))
-    // All of them end before a failure does the test, which then closes what they use.
+    // A failure only ends the test once all the tasks have ended, since the test then closes what they use.
     results.foreach(Await.ready(_, 1.minute))
     results.map(Await.result(_, Duration.Zero))
   }

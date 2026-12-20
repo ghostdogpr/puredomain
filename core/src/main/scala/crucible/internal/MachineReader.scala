@@ -8,11 +8,8 @@ import crucible.*
 import crucible.internal.Members.union
 import crucible.internal.TransitionTrees.{peel, transitions}
 
-/**
-  * Checks a state machine's states, commands, errors and transitions, and returns the code that builds its `Machine`.
-  * Every problem it finds becomes a compile error at the user's line, including those that [[MachineAnalysis]] finds.
-  * [[MachineCodegen]] generates the decision itself.
-  */
+// Reads a state machine from the user's code and returns the code that builds its Machine. Every problem becomes a
+// compile error at the user's line.
 private[crucible] object MachineReader {
 
   private enum Family(val label: String) {
@@ -20,7 +17,7 @@ private[crucible] object MachineReader {
     case Commands extends Family("commands")
     case Errors   extends Family("errors")
 
-    // States and commands are told apart by their type, so their cases must be disjoint. Errors only label the graph.
+    // States and commands are told apart by their types, so their cases must be disjoint. Errors only label the graph.
     def isDisjoint: Boolean = this != Errors
   }
 
@@ -39,8 +36,8 @@ private[crucible] object MachineReader {
       }
     )
 
-    // The type of `symbol` from where the state machine reaches `parent`, through the objects that hold the symbol. The
-    // symbol's own type is the one seen inside these objects, which the generated code is outside of.
+    // The type of `symbol` as seen from outside the objects that hold it, which is where the generated code is.
+    // `parent` is a type that the state machine names.
     private def reachedType(symbol: Symbol, parent: TypeRepr): TypeRepr = {
       val holder = symbol.owner
       parent match {
@@ -55,7 +52,7 @@ private[crucible] object MachineReader {
       symbol.flags.is(Flags.Sealed) && (symbol.flags.is(Flags.Abstract) || symbol.flags.is(Flags.Trait))
 
     private def casesOf(t: TypeRepr, family: Family): List[Case] = {
-      // Of a generic family such as Phase[A], the type Phase[Draft] leaves out the cases that extend Phase[Paid].
+      // Phase[Draft] doesn't have the cases of Phase[A] that extend Phase[Paid].
       def isPossible(c: Case): Boolean       = t.dealias match {
         case applied: AppliedType => c.tpe <:< applied || (c.tpe.typeArgs.nonEmpty && applies(c, applied))
         case _                    => true
@@ -138,7 +135,8 @@ private[crucible] object MachineReader {
       }
     }.distinct
 
-    // A new case of an enum has its own type, but for the ascription to the enum that the compiler adds, which `peel` removes.
+    // The compiler ascribes a new enum case to the enum. `peel` removes the ascription, which gives the type of the
+    // case.
     private def caseFor(all: List[Case], t: Term): Option[Case] = peel(t) match {
       case Inlined(_, _, body) => caseFor(all, body)
       case term                =>
@@ -146,7 +144,7 @@ private[crucible] object MachineReader {
         all.find(c => if (c.tpe.isSingleton) tpe <:< c.tpe else tpe.typeSymbol == c.symbol)
     }
 
-    // The cases that `t` can be, or none when its type is that of the `whole` family.
+    // The cases that `t` can be, or none when its type is only known to be the `whole` family.
     private def casesFor(all: List[Case], whole: TypeRepr, t: Term): List[Case] =
       caseFor(all, t).fold(if (whole <:< t.tpe.widen) Nil else within(all, t.tpe.widen))(List(_))
 
@@ -172,7 +170,7 @@ private[crucible] object MachineReader {
       case cases => cases
     }
 
-    // Inlining binds arguments to proxies, vals or defs for by-name ones, so they are followed back to the argument.
+    // Inlining binds arguments to vals, or to defs when they are by-name. These are followed back to the argument.
     private def rejections(body: Tree): List[String] = {
       val abort                                                      = TypeRepr.of[Abort[?]].typeSymbol
       val either                                                     = TypeRepr.of[Either[?, ?]].typeSymbol
@@ -181,7 +179,7 @@ private[crucible] object MachineReader {
         case v @ ValDef(_, _, Some(rhs)) if !v.symbol.flags.is(Flags.Mutable) => v.symbol -> rhs
         case d @ DefDef(_, Nil, _, Some(rhs))                                 => d.symbol -> rhs
       }.toMap
-      // What functions inside the body receive, such as the Abort that handles a rejection there.
+      // What functions inside the body receive, such as an Abort whose rejections are handled there.
       val received                                                   = nodes.collect { case d: DefDef => d.termParamss.flatMap(_.params.map(_.symbol)) }.flatten.toSet
       def resolve(t: Term): Term                                     = peel(t) match {
         case ref: Ident => proxies.get(ref.symbol).fold(ref)(resolve)
@@ -253,7 +251,7 @@ private[crucible] object MachineReader {
       MachineAnalysis.Matched(parts(p), all.filter(c => matchesAll(p, c.tpe)).map(_.name))
     }
 
-    // Whether `p` matches every value of type `t`. An extractor of the user may reject any of them.
+    // Whether `p` matches every value of type `t`. An extractor that the user wrote may reject any of them.
     private def matchesAll(p: Tree, t: TypeRepr): Boolean = p match {
       case Wildcard()              => true
       case Bind(_, inner)          => matchesAll(inner, t)
@@ -267,8 +265,8 @@ private[crucible] object MachineReader {
         )
       case Unapply(fun, _, ps)     =>
         fun.tpe.widen match {
-          // The case class is read from the parameter, because an unapply compiled by Scala 2 returns an Option. An
-          // unapplySeq is left out, since its patterns may fix the number of values.
+          // The case class is the type of the parameter, because an unapply compiled by Scala 2 returns an Option. An
+          // unapplySeq isn't included, since its patterns may fix the number of values.
           case MethodType(_, List(product), _) if fun.symbol.flags.is(Flags.Synthetic) && fun.symbol.name == "unapply" =>
             t.derivesFrom(product.typeSymbol) && ps.corresponds(product.typeSymbol.caseFields.map(product.memberType))(matchesAll)
           case _                                                                                                       => false
@@ -287,8 +285,8 @@ private[crucible] object MachineReader {
       case _       => report.errorAndAbort("The initial state must be one case.", initial.asTerm.pos)
     }
 
-    // The compiler keeps one error where spans overlap. The graph's problems go at the start of the call, so that they
-    // don't hide the errors inside it.
+    // The compiler keeps one error where spans overlap. The problems of the graph go at the start of the call, so that
+    // they don't hide the errors inside it.
     private def reportProblems(d: MachineAnalysis[Position]): Unit = {
       val call               = Position.ofMacroExpansion
       def place(p: Position) = s"${p.sourceFile.name}:${p.startLine + 1}"
@@ -301,13 +299,12 @@ private[crucible] object MachineReader {
       d.problems.foreach(p => report.error(p.message(place), p.at))
     }
 
-    // The name of the case that `value` belongs to: the cases of states and of commands don't extend one another.
     private def name[T: Type](value: Expr[T], cases: List[Case]): Expr[String] = {
       val named = cases.map(c => CaseDef(MachineCodegen.pattern(c.tpe.asType), None, Expr(c.name).asTerm))
       Match(value.asTerm, named :+ CaseDef(Wildcard(), None, '{ "?" }.asTerm)).asExprOf[String]
     }
 
-    // Whether `symbol` is the state that a transition reads, which it returns to stay in it.
+    // Whether `symbol` is the `state` that a transition returns to stay in its state.
     private def isCurrent(symbol: Symbol): Boolean = symbol.name == "state" && symbol.owner == TypeRepr.of[Decider].typeSymbol
 
     def states[Ev: Type, Ctx: Type, Id: Type](
@@ -331,7 +328,7 @@ private[crucible] object MachineReader {
         outers.map { (oc, _, _, ics) =>
           val names          = current :: List(oc.pattern).collect { case b: Bind => b.symbol }
           def stays(t: Term) = names.contains(peel(t).symbol) || isCurrent(peel(t).symbol)
-          // A wildcard names no state, since unnamed states are final, and every command.
+          // A wildcard names every command, but no state, since a state that no case names is final.
           MachineAnalysis.Outer(
             oc.pos,
             matchesOf(states, TypeRepr.of[S], Nil)(oc.pattern),

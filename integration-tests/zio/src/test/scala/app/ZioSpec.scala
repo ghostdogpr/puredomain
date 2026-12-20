@@ -6,9 +6,7 @@ import zio.ZIO
 
 import crucible.runtime.{IdReuse, RuntimeFailure, StoreFailure, ZioRuntime}
 
-/**
-  * A check that the runtime works with ZIO. The tests of the runtime cover its behaviour.
-  */
+// Only covers what depends on ZIO. The tests of the runtime cover the rest.
 class ZioSpec extends munit.ZSuite with InMemory {
   private val alice = AccountId("alice")
 

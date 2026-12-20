@@ -7,9 +7,7 @@ import dotty.tools.dotc.Driver
 import dotty.tools.dotc.reporting.StoreReporter
 import dotty.tools.dotc.util.SourcePosition
 
-/**
-  * Compiles snippets of user code as a user project compiles its main code, in safe mode, against the library.
-  */
+// Compiles snippets of user code against the library, in safe mode, as a user project compiles its main code.
 object Snippets {
 
   final case class Error(line: Int, message: String)
@@ -29,8 +27,7 @@ object Snippets {
         .when(safe)(safeMode) ++ List("-classpath", classpath, "-d", Files.createDirectory(dir.resolve("out")).toString, source.toString)
       new Driver().process(args.toArray, reporter)
 
-      // The reporter keeps the latest error first. An error in code inlined from the library is at the user's inline call,
-      // as sbt reports it.
+      // The reporter keeps the latest error first. As in sbt, an error in inlined code is at the user's inline call.
       def line(pos: SourcePosition): Int =
         if (!pos.exists) 0 else if (pos.source.file.jpath == source || !pos.outer.exists) pos.line + 1 else line(pos.outer)
       reporter.allErrors.reverse.map(e => Error(line(e.pos), e.message))
@@ -46,9 +43,7 @@ object Snippets {
     finally paths.close()
   }
 
-  /**
-    * A counter aggregate, listed in a model, whose `Add` command runs `decide`. Its parent is `Aggregate` or `EventSourced`.
-    */
+  // A counter in a model, whose `Add` command runs `decide`. Its parent is `Aggregate` or `EventSourced`.
   def aggregate(
     decide: String = "set(state.add(amount)); state.value",
     members: String = "",
@@ -90,9 +85,7 @@ object Snippets {
        |    $answer
        |  }""".stripMargin
 
-  /**
-    * A media player state machine, listed in a model.
-    */
+  // A media player in a model.
   def machine(
     transitions: String = "case Idle => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done }",
     moreStates: String = "",
@@ -130,9 +123,7 @@ object Snippets {
        |val Players = Model(Player)
        |""".stripMargin
 
-  /**
-    * Code of an application that wires and calls the runtime of `Counters`. Such code isn't in safe mode.
-    */
+  // The code of an application, which isn't in safe mode, for the model `Counters`.
   def application(main: String): String =
     s"""
        |object Application {
@@ -142,9 +133,7 @@ object Snippets {
        |}
        |""".stripMargin
 
-  /**
-    * Code that compiles only if `expr` is inferred as exactly `tpe`, since a Box is invariant.
-    */
+  // Only compiles if `expr` is inferred as exactly `tpe`, since a Box is invariant.
   def exactly(expr: String, tpe: String): String =
     s"\nfinal class Box[T](value: T)\nobject Exactly {\n  val inferred = Box($expr)\n  val exact: Box[$tpe] = inferred\n}\n"
 

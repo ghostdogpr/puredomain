@@ -2,20 +2,17 @@ package crucible.internal
 
 import crucible.Graph
 
-/**
-  * Computes the graph and the cases that never apply of a state machine, from a description of its
-  * cases that uses only names: the states and commands each case matches, its guard and its targets. MachineReader
-  * builds this description from the user's code; `P` is the position of a case in that code, used in error messages.
-  */
+// Computes the graph of a state machine and its problems from the names that its cases use, without macros. `P` is the
+// position of a case in the user's code.
 final private[crucible] case class MachineAnalysis[P](states: List[String], initial: String, cases: List[MachineAnalysis.Outer[P]]) {
   import MachineAnalysis.*
 
-  // A state that no case names is final: a wildcard does not make it accept commands.
+  // A state that no case names is final, even if a wildcard matches it.
   private def from(o: Outer[P]): List[String] =
     states.filter(s => o.pattern.names.contains(s) || (o.pattern.covers.contains(s) && cases.exists(_.pattern.names.contains(s))))
 
-  // The transitions of each case of a command, or why it never applies, by outer case. A command goes to the first case that accepts
-  // it. A case with no guard that covers the command hides it from the later cases.
+  // For each outer case, the transitions of each of its commands, or why the command never applies. A case without a
+  // guard that matches every value of a command hides it from the later ones.
   private val (_, results) = cases.foldLeft((Map.empty[Pair, P], List.empty[(P, List[Either[Problem[P], List[Graph.Transition]]])])) {
     case ((winners, results), o) =>
       val (decided, result) = o.commands.foldLeft((winners, List.empty[Either[Problem[P], List[Graph.Transition]]])) {
@@ -39,9 +36,6 @@ final private[crucible] case class MachineAnalysis[P](states: List[String], init
     dead.map((at, ps, _) => Problem(at, ps.flatMap(_.hidden))) ++ applying.flatMap(_._2)
   }
 
-  /**
-    * The states that can't be reached from the initial state, and those from which no final state can be reached.
-    */
   def graphProblems: List[(state: String, message: String)] = {
     val next      = graph.transitions.groupMapReduce(_.from)(_.to.toSet)(_ ++ _)
     val reachable = fixpoint(Set(initial))(seen => seen ++ seen.flatMap(next.getOrElse(_, Set.empty)))
@@ -56,10 +50,7 @@ final private[crucible] case class MachineAnalysis[P](states: List[String], init
 
 private[crucible] object MachineAnalysis {
 
-  /**
-    * Describes what a pattern matches, by name. The analysis uses it to tell whether a case always applies to a state
-    * or command, or only to some of its values.
-    */
+  // The names of the cases that a pattern can match, and in `covers` those of which it matches every value.
   final case class Matched(named: List[(name: String, pattern: String)], covers: List[String]) {
     def names: List[String] = named.map(_.name).distinct
 
@@ -69,17 +60,14 @@ private[crucible] object MachineAnalysis {
 
   final case class Outer[P](at: P, pattern: Matched, guard: Option[String], commands: List[Inner[P]])
 
-  // A target that is `None` is the state that the case is in.
+  // A target that is None is the state that the case is in.
   final case class Inner[P](at: P, pattern: Matched, guard: Option[String], targets: List[Option[String]], rejections: List[String])
 
   final case class Pair(state: String, command: String)
 
   final case class Hidden[P](pair: Pair, by: P)
 
-  /**
-    * A case that never applies, with the earlier cases that already handle each of its states and commands. A case that
-    * hides nothing never applies because it only matches final states.
-    */
+  // `hidden` has the earlier cases that handle the same commands. It is empty if the case only matches final states.
   final case class Problem[P](at: P, hidden: List[Hidden[P]]) {
     def message(where: P => String): String =
       if (hidden.isEmpty) "This case never applies: it only matches states that no case names, which are final."

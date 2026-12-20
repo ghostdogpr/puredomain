@@ -3,9 +3,7 @@ package crucible
 import scala.language.experimental.safe
 
 /**
-  * The shape of a state machine, read from its declaration: its states, the initial one, and its transitions. A state
-  * that no transition leaves is final. A state machine's graph is `machine.graph`, and its diagram is the state
-  * machine's `mermaid`, as in `Delivery.mermaid`.
+  * The states and the transitions of a state machine, read from its code, as in `Delivery.machine.graph`.
   */
 final case class Graph(initial: String, states: List[String], transitions: List[Graph.Transition]) {
 
@@ -15,10 +13,9 @@ final case class Graph(initial: String, states: List[String], transitions: List[
   def finalStates: List[String] = states.filterNot(s => transitions.exists(_.from == s))
 
   /**
-    * The state machine as a Mermaid state diagram. Each transition is labelled with its command, its conditions in
-    * brackets, and its rejections after a cross. When a command has several transitions from a state, the one without
-    * conditions is labelled `[otherwise]`. A transition that only rejects is a note on its state. A state whose name
-    * Mermaid can't take as an id, such as one with a space, is declared with another id.
+    * The graph as a Mermaid state diagram. The label of a transition has its command, its conditions in brackets, and
+    * its rejections after a cross. When a command has several transitions from a state, the one without conditions is
+    * labelled `[otherwise]`. A transition that always rejects is a note on its state.
     */
   def mermaid: String = {
     def label(t: Graph.Transition) = {
@@ -45,31 +42,32 @@ final case class Graph(initial: String, states: List[String], transitions: List[
 object Graph {
 
   /**
-    * The transitions that one case declares. In the state `from`, `command` goes to one of the states `to` or is
-    * rejected with one of `rejections`. `conditions` say when the case applies, as written: the patterns that match only
-    * some values, such as `Playing(0)`, and the guards. A transition with an empty `to` only rejects.
+    * What one case declares: in the state `from`, `command` leads to one of the states in `to`, or is rejected with one
+    * of `rejections`. `to` is empty if the case always rejects. `conditions` has the guards and the patterns that
+    * restrict the case, such as `Playing(0)`, as they are written.
     */
   final case class Transition(from: String, command: String, to: List[String], rejections: List[String], conditions: List[String])
 
-  // The words that Mermaid reads as its own where a state's id goes, in any case, and the ids that it gives to its own nodes.
+  // The words that Mermaid doesn't accept as the id of a state, whatever their letter case, and the ids of its own
+  // nodes.
   private val Keywords =
     List("accDescr", "accTitle", "class", "classDef", "click", "default", "href", "note", "scale", "state", "stateDiagram", "style") ++
       List("root", "root_start", "root_end")
 
-  // Mermaid takes such a name as an id, unless it is one of its own words. It also reads the LR of `LRU`, or another direction, with
-  // a line before it that ends with `direction`.
+  // Whether Mermaid accepts the name as an id. After a line that ends with `direction`, it also misreads a name that
+  // starts with a direction, such as the LR of `LRU`.
   private def isPlain(name: String): Boolean =
     name.matches("[a-zA-Z][a-zA-Z0-9_]*") && !name.matches("(?i)(tb|bt|rl|lr).*") && !Keywords.exists(_.equalsIgnoreCase(name))
 
-  // These characters would end a Mermaid label, start a comment or be read as Markdown or a formula, so they become entity codes, and
-  // so does the space after `direction`, since Mermaid reads a `direction LR` as nothing else.
+  // Escapes the characters that end a label, start a comment, or are read as Markdown or a formula. It also escapes the
+  // space after `direction`, since Mermaid reads `direction LR` as a setting of the diagram.
   private def escape(label: String): String =
     label
       .flatMap {
         case c @ ('#' | ';' | ':' | '%' | '<' | '>' | '"' | '{' | '}' | '_' | '*' | '`' | '@' | '$' | '~' | '\\') => s"#${c.toInt};"
         case c                                                                                                    => c.toString
       }
-      // As in `Set[Int](1)`, which has the form of a link.
+      // As in `Set[Int](1)`, which looks like a Markdown link.
       .replace("](", "#93;(")
       .replaceAll("(?i)(direction)\\s+", "$1#32;")
 }

@@ -1,7 +1,7 @@
 package crucible.runtime
 
 /**
-  * The rejection of a command that was sent with the id of another one, or of the same one with another context, to an aggregate that
-  * reads one.
+  * The rejection of a command whose `id` was already used on the same instance, for another command or with another
+  * context.
   */
 final case class IdReuse(aggregate: String, instance: String, id: String)

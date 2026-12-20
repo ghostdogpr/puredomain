@@ -4,9 +4,7 @@ import java.time.Instant
 
 import crucible.*
 
-/**
-  * The loan of a book for 14 days, which can be renewed until its end. The reader is reminded once the 14 days have passed.
-  */
+// A loan lasts 14 days, and can be renewed until its end. The reader is then reminded.
 object Loan extends Aggregate[String, Unit] {
   final case class State(dueAt: Option[Instant], remindedAt: Option[Instant]) {
     def lend(until: Instant): State = copy(dueAt = Some(until))
@@ -49,9 +47,7 @@ object Loan extends Aggregate[String, Unit] {
   private def mustBeOnTime: Rule[TooLate] = state.dueAt.foreach(dueAt => ensureNot(now.isAfter(dueAt), TooLate(dueAt)))
 }
 
-/**
-  * A free trial of 14 days. A payment that comes after its end only closes it.
-  */
+// A free trial of 14 days. A payment after its end only closes it.
 object Trial extends StateMachine[String, Unit] {
   enum State {
     case New

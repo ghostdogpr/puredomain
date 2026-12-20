@@ -4,9 +4,7 @@ import java.time.Instant
 
 import crucible.*
 
-/**
-  * Keeps the time that it reads at the start and at the end of a decision.
-  */
+// Keeps the time that it reads at the start and at the end of a decision.
 object Stopwatch extends Aggregate[String, Unit] {
   final case class State(start: Instant, end: Instant)
 

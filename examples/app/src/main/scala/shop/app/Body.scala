@@ -6,9 +6,6 @@ import shop.*
 import shop.Delivery.Command
 import sttp.tapir.Schema
 
-/**
-  * The JSON bodies of the requests and of the responses.
-  */
 object Body {
   final case class Restock(quantity: Int) derives ConfiguredJsonValueCodec
   final case class Item(sku: String, price: BigDecimal, stock: Int) derives ConfiguredJsonValueCodec
@@ -26,7 +23,7 @@ object Body {
   ) derives ConfiguredJsonValueCodec
   final case class Failure(error: String) derives ConfiguredJsonValueCodec
 
-  // Read from a status, such as {"status":"packed","parcels":1}.
+  // Read from a body such as {"status":"packed","parcels":1}.
   enum Delivery(val command: Command) {
     case Packed(parcels: Int)      extends Delivery(Command.Pack(parcels))
     case Shipped(tracking: String) extends Delivery(Command.Ship(tracking))

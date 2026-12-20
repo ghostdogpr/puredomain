@@ -2,9 +2,7 @@ package app
 
 import crucible.*
 
-/**
-  * An aggregate whose state has fields with defaults that aren't empty, and one of a recursive type.
-  */
+// Its state has fields whose defaults aren't empty, and a field of a recursive type.
 object Basket extends Aggregate[String, Unit] {
   final case class State(items: Set[String] = Set("apple"), note: Option[String] = Some("fresh"), wrap: Wrap = Wrap.Paper, weight: BigDecimal = 1) {
     def fill(items: Set[String]): State  = copy(items = items)

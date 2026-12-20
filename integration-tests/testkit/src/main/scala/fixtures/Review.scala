@@ -4,10 +4,8 @@ import crucible.*
 
 final case class Reviewer(name: String)
 
-/**
-  * The review of an article, whose states have names that a diagram must escape. A submission names its reviewer, or
-  * the one who submits it is the reviewer.
-  */
+// Some of its states have names that a diagram must escape. An article that is submitted without a reviewer is reviewed
+// by whoever submits it.
 object Review extends StateMachine[Int, Reviewer] {
   enum State {
     case Draft

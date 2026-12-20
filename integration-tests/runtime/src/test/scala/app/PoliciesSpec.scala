@@ -17,9 +17,7 @@ import crucible.runtime.*
 abstract class PoliciesSpec extends RuntimeSuite {
   import WatchedStore.Call
 
-  /**
-    * Records each call with its key, and runs `before` in it, which can throw or make the runtime crash.
-    */
+  // Records each call with its key, and runs `before`, which can throw or make the runtime crash.
   final private class FakeTransfers extends Transfers {
     val calls                                   = new CopyOnWriteArrayList[(to: String, amount: Int, key: String)]
     @volatile var before: (String, Int) => Unit = (_, _) => ()
@@ -46,7 +44,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
   test("a job rerun after a crash makes its calls again with the same keys, and its sends are applied once") {
     val (store, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
     val crashed                     = new AtomicBoolean(false)
-    // The write after the first notice is the one that finishes the job.
+    // The write after the first notice is the one that completes the job.
     notices.before = () => if (notices.told.size == 1) store.crashBeforeNextFinish(crashed)
     val refunding                   = Runtime(Refunding, store, transfers, notices)
     useRuntimes(refunding) {
@@ -110,7 +108,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
     val isDown                       = new AtomicBoolean(true)
     slow.before = {
       case Call.Read                   => gate.pass()
-      // So that it doesn't take the job again itself.
+      // Keeps the late runtime from taking the job again itself.
       case Call.Take if slow.isHolding => steps.pass()
     }
     transfers.before = (_, amount) => if (amount == 20 && isDown.getAndSet(false)) throw new IOException("the bank is down")
@@ -120,7 +118,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
       gate.waitUntilReached()
       slow.endLeases()
       useRuntimes(Runtime(Hourly.Refunding, shared, transfers, notices)) {
-        // It waits to try the second job again when the late one reads it.
+        // The second job waits for its retry when the late runtime reads it.
         eventually(shared.calls { case Call.Finish(0) => }, 1)
         eventually(shared.isIdle, true)
         gate.open()
@@ -171,7 +169,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
       eventually(crashed.get, true)
     }
     first.endLeases()
-    // A newer version of the policy, which pays twice as much and so settles the refund with another transfer.
+    // The newer version pays twice as much, so it tries to settle the refund with another transfer.
     val after                       = Runtime(Doubled.Refunding, shared.node(), transfers, notices)
     useRuntimes(after) {
       eventually(after.deadLetters.map(l => (l.policy, l.instance, l.attempts)), List(("Refunds", "ann", 1)))
@@ -190,7 +188,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
     val before                       = Runtime(Hourly.Refunding, first, transfers, notices)
     useRuntimes(before) {
       before.send(Refund("ann", Ask(10)))
-      // The job waits for its retry once the write that keeps its first failure is done.
+      // The job waits for its retry once its first failure is saved.
       eventually(first.calls { case Call.Finish(_) => }, 1)
       eventually(first.isIdle, true)
     }
@@ -248,11 +246,11 @@ abstract class PoliciesSpec extends RuntimeSuite {
       refunding.send(Refund("ann", Ask(30)))
       eventually(refunding.deadLetters.map(_.event), List("Asked(30)"))
       val (letters, dropped) = (refunding.deadLetters, new AtomicBoolean(false))
-      // The second job is removed by the write that keeps its letter.
+      // The write that adds the letter of the second job also removes the job.
       store.before = { case Call.Finish(2) if dropped.compareAndSet(false, true) => letters.foreach(refunding.drop(_): Unit) }
       refunding.send(Refund("ann", Ask(10)))
       eventually(refunding.deadLetters.map(l => (l.event, l.attempts)), List(("Asked(10)", 3)))
-      // This one comes after the others.
+      // This refund is handled after the others.
       refunding.send(Refund("ann", Ask(20)))
       eventually(refunding.query(Refund.transfers("ann")), List("t-ann-20"))
       assertEquals((dropped.get, transfers.calls.asScala.count(_.amount == 10)), (true, 3))
@@ -269,10 +267,10 @@ abstract class PoliciesSpec extends RuntimeSuite {
       eventually(refunding.deadLetters.size, 1)
       transfers.before = (_, _) => ()
       val (letters, replayed) = (refunding.deadLetters, new AtomicBoolean(false))
-      // The other replay is done between what the first one reads and what it writes.
+      // The other replay happens between the read and the write of this one.
       store.before = { case Call.Write if replayed.compareAndSet(false, true) => assertEquals(letters.map(refunding.replay), List(true)) }
       assertEquals(letters.map(refunding.replay), List(false))
-      // This one comes after what the replays left.
+      // This refund is handled after what the replays left.
       refunding.send(Refund("ann", Ask(20)))
       eventually(refunding.query(Refund.transfers("ann")), List("t-ann-10", "t-ann-20"))
       assertEquals((replayed.get, transfers.calls.size), (true, 5))
@@ -281,7 +279,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
 
   test("a failing capability is retried, then becomes a dead letter that doesn't block the events after it, even if its message can't be encoded") {
     val (transfers, notices) = (FakeTransfers(), FakeNotices())
-    // A message that was cut in the middle of a character.
+    // A message that is cut in the middle of a character.
     transfers.before = (_, amount) => if (amount == 10) throw new IOException(s"the bank refused $amount \ud83d")
     val refunding            = Runtime(Quick.Refunding, newStore(), transfers, notices)
     useRuntimes(refunding) {
@@ -293,9 +291,6 @@ abstract class PoliciesSpec extends RuntimeSuite {
   }
 }
 
-/**
-  * A version of `Refunds` that tries three times without waiting.
-  */
 object Quick {
   object Refunds extends crucible.Policy[(Transfers, Notices)] {
     override val retries = crucible.Retries(attempts = 3, first = crucible.seconds(0), max = crucible.seconds(0))
@@ -304,9 +299,7 @@ object Quick {
   val Refunding = crucible.Model(Refund)(Refunds)
 }
 
-/**
-  * A version of `Refunds` that waits for an hour before it tries again, which a test ends with `WatchedStore.endHour`.
-  */
+// A version of `Refunds` that waits an hour before it tries again. A test ends this wait with `WatchedStore.endHour`.
 object Hourly {
   object Refunds extends crucible.Policy[(Transfers, Notices)] {
     override val retries = crucible.Retries(attempts = 3, first = crucible.hour(1), max = crucible.hour(1))
@@ -315,9 +308,7 @@ object Hourly {
   val Refunding = crucible.Model(Refund)(Refunds)
 }
 
-/**
-  * A version of `Refunds` that tells the customer when it can't settle the refund.
-  */
+// A version of `Refunds` that tries to tell the customer when it can't settle the refund.
 object Careful {
   object Refunds extends crucible.Policy[(Transfers, Notices)] {
     val on = from(Refund) {
@@ -330,9 +321,7 @@ object Careful {
   val Refunding = crucible.Model(Refund)(Refunds)
 }
 
-/**
-  * A newer version of `Refunds`, which pays twice as much and catches what fails, as a deploy can change it while it pays a refund.
-  */
+// A newer version of `Refunds`, which pays twice as much and catches what fails.
 object Doubled {
   object Refunds extends crucible.Policy[(Transfers, Notices)] {
     val on = from(Refund) {
@@ -347,9 +336,7 @@ object Doubled {
   val Refunding = crucible.Model(Refund)(Refunds)
 }
 
-/**
-  * A newer version of `Refunds`, which doesn't read the events of `Refund` any more.
-  */
+// A newer version of `Refunds`, which doesn't read the events of `Refund` any more.
 object Moved {
   object Refunds extends crucible.Policy[Unit] {
     val on = from(Points) { case _ => () }

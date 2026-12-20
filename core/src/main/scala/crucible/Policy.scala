@@ -5,15 +5,8 @@ import scala.language.experimental.safe
 import scala.reflect.ClassTag
 
 /**
-  * What a business does when something happens: it reacts to the events of aggregates and state machines by calling
-  * capabilities and sending commands. A capability is a plain trait, which the header names and the cases call through
-  * its companion object, a [[Capability]]:
+  * What a business does when something happens. It reacts to events by calling capabilities and sending commands:
   * {{{
-  * trait Payments {
-  *   def charge(order: OrderId, customer: Customer)(using CallKey): Payment
-  * }
-  * object Payments extends Capability[Payments]
-  *
   * object Billing extends Policy[Payments] {
   *   val on = from(Order) {
   *     case (order, Order.Event.Placed(customer, _)) =>
@@ -24,28 +17,26 @@ import scala.reflect.ClassTag
   *   }
   * }
   * }}}
-  * A policy that needs several capabilities names them in a tuple, such as `Policy[(Payments, Mailer)]`, and one that
-  * only sends commands is a `Policy[Unit]`. Its cases are given no other capability. When one capability extends another,
-  * name the more general one last, so that a method that the cases share is given the right one. A capability stays in
-  * policies: it never goes into commands or states.
+  * `Payments` is a [[Capability]], which the header must name. A policy that needs several names them in a tuple, such
+  * as `Policy[(Payments, Mailer)]`, and one that needs none is a `Policy[Unit]`. When one capability extends another,
+  * name the more general one last, so that methods that the cases share get the right one.
   *
-  * `from` and `orElse` match events as they do in a [[View]]. A guard only decides whether a case applies: a command that
-  * it sends is sent even when the case doesn't apply. A model lists its policies with its views, as in
-  * `Model(Inventory, Order)(Sales, Billing)`.
+  * `orElse` combines the events of several aggregates. When several cases match an event, only the first one handles
+  * it. Don't call a capability or send a command in the guard of a case, since this happens even when the case doesn't
+  * apply.
   *
-  * A runtime can run the handling of an event again from the start, after a failure as `retries` says, or after a
-  * restart. Its calls and its sends get keys in the order they run, so each run makes them in the same order. A
-  * capability returns the original result for a [[CallKey]] that it was given before, and a send that a run repeats to
-  * the same instance returns the original outcome without applying the command again. A run that sends another command
-  * to the same instance in the same place makes the event a dead letter. A run that sends to another instance there
-  * changes that instance too, as well as the one that the first run changed.
+  * A runtime can handle an event again from the start, after a failure or a restart. The policy must then make the same
+  * calls and send the same commands, in the same order. A command that is sent again to the same instance isn't applied
+  * again, and has its original outcome. If another command or another context is sent to this instance in its place,
+  * the event becomes a dead letter at once. If a command is sent to another instance in its place, both instances are
+  * changed.
   */
 trait Policy[Caps](using private[crucible] val needs: Policy.Needs[Policy.Listed[Caps]]) extends Subscriber {
   final type Source = Subscriber.Source[(Policy.Implementations[Policy.Listed[Caps]], Policy.Job) -> Boolean]
 
   /**
-    * An `A` that this policy makes while it handles an event. It is the result type of a method that the cases share, which
-    * can then call the capabilities of the header and send commands as they do, each call with its own [[CallKey]]:
+    * The result type of a method that the cases share. The method can call capabilities and send commands as the cases
+    * do:
     * {{{
     * private def charge(order: OrderId, customer: Customer): Handling[Payment] = Payments.charge(order, customer)
     * }}}
@@ -53,13 +44,13 @@ trait Policy[Caps](using private[crucible] val needs: Policy.Needs[Policy.Listed
   final protected type Handling[A] = Policy.Job ?-> Policy.Using[Policy.Listed[Caps], A]
 
   /**
-    * How a runtime retries the handling of an event that fails.
+    * How often and how soon a runtime tries an event again after a failure.
     */
   val retries: Retries = Retries.default
 
   /**
-    * Reacts to the events of `aggregate` that `react` matches, with the id of the instance that emitted each.
-    * A case can end with a `send`, whose outcome is then ignored.
+    * Handles the events of `aggregate` that `react` matches, each with the id of its instance. A case can end with a
+    * `send`, whose outcome is then ignored.
     */
   final protected def from(aggregate: Decider)(
     react: Handling[PartialFunction[(aggregate.Id, aggregate.Event), Unit | Either[Any, Any]]]
@@ -68,7 +59,7 @@ trait Policy[Caps](using private[crucible] val needs: Policy.Needs[Policy.Listed
   )
 
   /**
-    * Sends `request` with `context`, and returns its rejection or its reply.
+    * Sends `request` with `context`, and returns its reply or its rejection.
     */
   final protected def send[E, A, C](request: Request[?, E, A], context: C)(
     using @implicitNotFound("send can only be called inside a policy.") job: Policy.Job,
@@ -76,7 +67,7 @@ trait Policy[Caps](using private[crucible] val needs: Policy.Needs[Policy.Listed
   ): Either[E, A] = job.send(request, reads.context(context))
 
   /**
-    * Sends `request` as above, to an aggregate or a state machine that reads no context.
+    * Sends `request` to an aggregate that reads no context.
     */
   final protected def send[E, A](request: Request[?, E, A])(
     using @implicitNotFound("send can only be called inside a policy.") job: Policy.Job,
@@ -87,22 +78,17 @@ trait Policy[Caps](using private[crucible] val needs: Policy.Needs[Policy.Listed
 object Policy {
 
   /**
-    * The handling of one event by a policy, as a runtime runs it: where its commands are sent and the keys of its calls
-    * come from.
+    * The handling of one event by a policy.
     */
   trait Job {
     private[crucible] def send[E, A](request: Request[?, E, A], context: request.aggregate.Context): Either[E, A]
     private[crucible] def call(): CallKey
   }
 
-  /**
-    * A policy with the name that it is stored as and the implementations of its capabilities, which a runtime finds once, when it
-    * starts.
-    */
   final private[crucible] class Bound[Caps](val policy: Policy[Caps], val name: String, val implementations: Implementations[Listed[Caps]])
 
   /**
-    * The capabilities that a policy's header names, as a tuple.
+    * The capabilities `Caps` of a policy's header, as a tuple.
     */
   type Listed[Caps] <: Tuple = Caps match {
     case Unit  => EmptyTuple
@@ -111,7 +97,7 @@ object Policy {
   }
 
   /**
-    * An `A` that can use each of the capabilities `Caps`.
+    * An `A` that can use the capabilities `Caps`.
     */
   type Using[Caps <: Tuple, A] = Caps match {
     case EmptyTuple  => A
@@ -119,21 +105,18 @@ object Policy {
   }
 
   /**
-    * The implementations of the capabilities `Caps`, which a policy's cases are given.
+    * The implementations of the capabilities `Caps`.
     */
   sealed trait Implementations[Caps <: Tuple] {
     private[crucible] def give[A](body: Using[Caps, A]): A
   }
 
   /**
-    * The capabilities that a policy needs, which a runtime finds by their types.
+    * The capabilities that a policy needs, for which a runtime finds implementations.
     */
   sealed trait Needs[Caps <: Tuple] extends caps.Pure {
 
-    /**
-      * The first of `implementations` that implements each capability, or the classes of the capabilities that none
-      * implements.
-      */
+    // The first implementation of each capability, or the capabilities that have none.
     private[crucible] def provide(implementations: Seq[Any]): Either[List[Class[?]], Implementations[Caps]]
   }
 

@@ -2,9 +2,7 @@ package fixtures
 
 import crucible.*
 
-/**
-  * Reminds whoever starts it three times: after the wait they ask for, then once a day.
-  */
+// Sends three reminders: the first one after the delay that the command gives, then one a day.
 object Reminder extends EventSourced[String, String] {
   final case class State(reminded: List[String], started: Boolean) {
     def start: State                = copy(started = true)
@@ -42,9 +40,6 @@ object Reminder extends EventSourced[String, String] {
   }
 }
 
-/**
-  * What each person was reminded of, in order.
-  */
 object Reminded extends View[String, List[String]] {
   def initial = Nil
 

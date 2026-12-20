@@ -8,15 +8,13 @@ import crucible.View
 import crucible.runtime.{Formats, RebuildInProgress, Store}
 import crucible.runtime.Store.*
 
-/**
-  * Reads and folds the values of `view`. The events of an instance are folded in the same write as the progress of the task that folds
-  * them, so each is folded once. Each version of the view has its own values and tasks.
-  */
+// Reads and folds the values of one version of a view, which has its own values and tasks. The values are written with
+// the progress of the task that folds them, so each event is folded once.
 final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store: Store, background: Background) {
   val view: View[K, A] = formats.view
 
   private val name: String = s"${formats.name}/${view.version}"
-  // Each reader of an event-sourced aggregate adds one, before the first read.
+  // Each reader of an event-sourced aggregate adds its rebuild, before the first read.
   private var rebuilds     = List.empty[Rebuild]
 
   def read(key: K): A = {
@@ -25,15 +23,10 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
     valueIn(store.get(Set(at)).get(at))
   }
 
-  /**
-    * What fills the view from the histories that were there before it.
-    */
   def passes: List[Task] = rebuilds.flatMap(_.passes)
 
-  /**
-    * Folds the events of `source`, and tells those that a fold matches. Its task is named after both, so that a runtime whose version of
-    * the view doesn't read this aggregate leaves its events to the others.
-    */
+  // Folds the events of one aggregate into the view. The task has the name of both, so a runtime whose version of the
+  // view doesn't read this aggregate leaves its events to the others.
   final class Reader[I, Ev](source: Formats.Aggregate[?, I, ?, Ev, ?]) {
     private val folds   = source.handlers(view.on)
     private val history = Option.when(source.state.isLeft)(Records.history(source.name))
@@ -47,10 +40,8 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
 
     def matches(event: (I, Ev), time: Instant): Boolean = folds.exists(_(event)(time).isDefined)
 
-    /**
-      * Folds what `task` hasn't folded yet in the history of the instance `id`, without taking it, so that a runtime that has the task can go
-      * on at the same time. One of the two then conflicts.
-      */
+    // Folds the rest of the history of the instance `id` without taking the task. Another runtime can fold the same
+    // events at the same time, and one of the two then conflicts.
     @tailrec private def foldHistory(id: String): Unit = {
       val key     = Key(task.name, id)
       val current = store.get(Set(key)).getOrElse(key, Value(0L, None))
@@ -60,15 +51,13 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
       }
     }
 
-    // It goes on at once when a value has changed meanwhile.
+    // If a value has changed meanwhile, it releases the task, which runs again at once.
     private def finish(turn: Task.Turn): Boolean = turn.finish(others = fold(turn.id, turn.entries)) || {
       turn.release()
       false
     }
 
-    /**
-      * The changes that fold the events in `entries`, those of the instance `id`, each with the first of `folds` that matches it.
-      */
+    // The changes that fold `entries` of the instance `id`. Each event is folded by the first fold that matches it.
     private def fold(id: String, entries: Vector[Entry]): Map[Key, Change] = {
       val instance = source.id.decode(id)
       val events   = entries.flatMap { entry =>

@@ -3,26 +3,26 @@ package crucible
 import scala.language.experimental.safe
 
 /**
-  * The call of a capability by a policy, which a capability's methods take as their last parameter:
+  * Identifies one call that a policy makes to a capability. The methods of a capability take it as their last
+  * parameter:
   * {{{
   * trait Payments {
   *   def charge(order: OrderId, customer: Customer)(using CallKey): Payment
   * }
   * }}}
-  * A runtime can run a policy's handling of an event again from the start, after a failure or a restart. Its calls and
-  * its sends get their keys in the order they run, so a call has the same `key` in each run that makes the same calls
-  * and sends before it. An implementation passes the key to its provider as an idempotency key, and the provider returns
-  * the original result for a key that it has seen. A test makes one with its own key, as in `CallKey("k-1")`.
+  * A runtime can handle an event again after a failure or a restart. Each call then has the same `key` as before,
+  * provided that the policy makes the same calls and sends in the same order. Pass the key to the provider as an
+  * idempotency key, so that the provider does the work once and returns the original result.
   *
-  * A method that a policy's cases share returns a `Handling`, as in `Handling[Payment]`, so that each call that it makes has
-  * its own key. With `using CallKey`, all its calls would have the same one.
+  * A method that the cases of a policy share returns a `Handling`, such as `Handling[Payment]`, instead of taking a
+  * `CallKey`. Otherwise all its calls would have the same key.
+  *
+  * A test can create a key, as in `CallKey("k-1")`.
   */
 final class CallKey(val key: String)
 
 object CallKey {
 
-  /**
-    * The key of the next call of the policy that handles an event.
-    */
+  // Each call takes a new key from the job.
   given next: (job: Policy.Job) => CallKey = job.call()
 }

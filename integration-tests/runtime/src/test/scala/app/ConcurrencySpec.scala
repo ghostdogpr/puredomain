@@ -109,7 +109,7 @@ abstract class ConcurrencySpec extends RuntimeSuite {
 
   test("a command that is decided again, since another runtime changed its instance, reads the time again") {
     val store   = newStore()
-    // Each time that a runtime reads is later than those that were read before.
+    // The clock moves each time that a runtime reads it.
     val ticks   = new AtomicLong
     val (a, b)  = (
       Runtime.withClock(() => ticks.incrementAndGet())(Stopwatches, store),
@@ -118,7 +118,7 @@ abstract class ConcurrencySpec extends RuntimeSuite {
     val measure = Stopwatch("a", Stopwatch.Command.Measure)
     val isFirst = new AtomicBoolean(true)
     useRuntimes(a, b) {
-      // The other runtime decides after the first decision of this one.
+      // The other runtime decides between the first decision of this one and its write.
       lazy val other = b.send(measure)
       store.before = { case Call.Write if isFirst.getAndSet(false) => other: Unit }
       val measured   = a.send(measure)

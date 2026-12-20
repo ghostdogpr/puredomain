@@ -5,7 +5,7 @@ import java.time.Instant
 import scala.language.experimental.safe
 
 /**
-  * A length of time, written as `30.minutes`. Safe mode refuses the durations of Scala's library.
+  * A length of time, as in `30.minutes`. Safe mode doesn't allow the durations of Scala's library.
   */
 final case class Duration private[crucible] (millis: Long)
 

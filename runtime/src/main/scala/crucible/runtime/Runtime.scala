@@ -20,30 +20,29 @@ import crucible.runtime.internal.Engine
   * }
   * }}}
   * Its methods block the calling thread until the store answers, so call them from virtual threads. They throw a
-  * [[RuntimeFailure]] when the store fails. Those that take the types of the model are extensions, which find these types from `M`.
+  * [[RuntimeFailure]] when the store fails.
   */
 final class Runtime[M <: Model[?, ?]] private[crucible] (private val engine: Engine.ForModel[M]) extends AutoCloseable {
 
   /**
-    * Stops folding events, firing deadlines and running policies. Other runtimes that share the store, or the next one, take
-    * over.
+    * Stops the background work. The other runtimes that share the store continue it, or else the next one does.
     */
   def close(): Unit = engine.close()
 
   /**
-    * The events that the policies failed to handle, by any runtime that shares the store.
+    * The events that the policies of this model gave up on, in any runtime that shares the store.
     */
   def deadLetters: List[DeadLetter] = engine.deadLetters
 
   /**
-    * Queues the event of `letter` again for its policy, with a new budget of retries and the same keys. It returns `false`
-    * if the letter was replayed or dropped already, or if the policy doesn't read the events of its aggregate any more, and doesn't
-    * wait for the policy.
+    * Gives the event of `letter` to its policy again, with all its retries and the same keys, and doesn't wait for the
+    * policy. It returns `false` if the letter was already replayed or dropped, or if the policy doesn't read the events
+    * of the letter's aggregate any more.
     */
   def replay(letter: DeadLetter): Boolean = engine.replay(letter)
 
   /**
-    * Removes `letter`, and returns `false` if it was replayed or dropped already.
+    * Removes `letter`. It returns `false` if the letter was already replayed or dropped.
     */
   def drop(letter: DeadLetter): Boolean = engine.drop(letter)
 }
@@ -51,17 +50,21 @@ final class Runtime[M <: Model[?, ?]] private[crucible] (private val engine: Eng
 object Runtime {
 
   /**
-    * Runs `model` on `store`, until it is closed. Its policies call `capabilities`, each found by the trait it extends, the first one if
-    * several do:
+    * Runs `model` on `store` until it is closed. A policy that needs a capability gets the first of `capabilities` that
+    * implements it:
     * {{{
     * Using.resource(Runtime(Shop, store, BankPayments(bank)))(shop => serve(shop))
     * }}}
-    * Several runtimes, on one node or on many, can run the same model on the same store. The [[Json]] codec of each type of the
-    * model is derived with jsoniter-scala, unless a `JsonValueCodec` is given here, and a type that has neither is a compile
-    * error.
-    * It fails, naming each problem, when the model can't run with them, and with a [[StoreFailure]] when the store fails. A view
-    * that is new, or whose version was raised, is filled from the history of the event-sourced aggregates that it reads. During a
-    * rolling deploy, what the older nodes save can reach it an hour later, and never if it comes from the other aggregates.
+    * Several runtimes, on one node or on many, can share a store. The [[Json]] codec of each type of the model is
+    * derived, unless a `JsonValueCodec` is given here.
+    *
+    * It throws an exception that names each problem when the model can't run, such as when a capability is missing, and
+    * a [[StoreFailure]] when the store fails.
+    *
+    * A view that is new, or whose version was raised, is filled from the history of the event-sourced aggregates that
+    * it reads. It can miss the events that older nodes emit during a deploy until it reads the history a second time,
+    * an hour later. It doesn't look for them after that, so stop the older nodes within an hour. It never gets the
+    * events that they emit from the other aggregates.
     */
   def apply[G <: Decider, W <: Subscriber](model: Model[G, W], store: Store, capabilities: Any*)(
     using formats: Formats[G, W]
@@ -70,8 +73,9 @@ object Runtime {
   extension [G <: Decider, W <: Subscriber](runtime: Runtime[? <: Model[G, W]]) {
 
     /**
-      * Sends `request` with `context` and returns its reply, or rejects through the `Abort` in scope. Commands that are sent to
-      * one instance at the same time, from any runtime, are each decided on the state that the ones before leave.
+      * Sends `request` with `context`, and returns its reply or rejects through the `Abort` in scope. Commands that are
+      * sent to one instance at the same time, by any runtime, have the same effect as if they were sent one after the
+      * other.
       */
     def send[D <: Decider, E, A, C](request: Request[D, E, A], context: C)(
       using @unused listed: Model.Lists[G, D],
@@ -81,8 +85,9 @@ object Runtime {
       covers(runtime.engine.send(request, reads.context(context)))
 
     /**
-      * Sends `request` as above, once: sending it again to the same instance with the same `id` and the same context has
-      * the same outcome, without applying it again. With another command or another context, it is rejected with an [[IdReuse]].
+      * Sends `request` once. If it is sent again to the same instance with the same `id` and the same context, it isn't
+      * applied again and has the same outcome. If the `id` was used for another command or with another context, it is
+      * rejected with an [[IdReuse]].
       */
     def send[D <: Decider, E, A, C](request: Request[D, E, A], context: C, id: String)(
       using @unused listed: Model.Lists[G, D],
@@ -92,7 +97,7 @@ object Runtime {
       covers(runtime.engine.send(request, reads.context(context), id))
 
     /**
-      * Sends `request` to an aggregate or a state machine that reads no context.
+      * Sends `request` to an aggregate that reads no context.
       */
     def send[D <: Decider, E, A](request: Request[D, E, A])(
       using @unused listed: Model.Lists[G, D],
@@ -102,7 +107,7 @@ object Runtime {
       runtime.send(request, ())
 
     /**
-      * Sends `request` once with the id `id`, to an aggregate or a state machine that reads no context.
+      * Sends `request` once, to an aggregate that reads no context.
       */
     def send[D <: Decider { type Context = Unit }, E, A](request: Request[D, E, A], id: String)(
       using @unused listed: Model.Lists[G, D],
@@ -111,8 +116,8 @@ object Runtime {
       runtime.send(request, (), id)
 
     /**
-      * Asks `query` with `context` and returns its reply, or rejects through the `Abort` in scope. It reads the stored state,
-      * so it sees every command sent before, by any runtime.
+      * Asks `query` with `context`, and returns its reply or rejects through the `Abort` in scope. It sees every
+      * command that has already returned, in any runtime that shares the store.
       */
     def query[D <: Decider, E, A, C](query: Query[D, E, A], context: C)(
       using @unused listed: Model.Lists[G, D],
@@ -122,7 +127,7 @@ object Runtime {
       covers(runtime.engine.query(query, reads.context(context)))
 
     /**
-      * Asks `query` as above, to an aggregate or a state machine that reads no context.
+      * Asks `query` to an aggregate that reads no context.
       */
     def query[D <: Decider, E, A](query: Query[D, E, A])(
       using @unused listed: Model.Lists[G, D],
@@ -132,8 +137,9 @@ object Runtime {
       runtime.query(query, ())
 
     /**
-      * The value of a key of a view, as in `read(Sales(tea))`. The events are folded in the background, so it may not show the
-      * last commands yet. It throws a [[RebuildInProgress]] until a view that was added to the model, or whose version was raised, is filled.
+      * The value of a key of a view, as in `read(Sales(tea))`. Views are updated in the background, so it may not show
+      * the last commands yet. It throws a [[RebuildInProgress]] while a view that is new, or whose version was raised,
+      * is being filled.
       */
     def read[V <: View[?, ?]](entry: View.Entry[V])(using @unused listed: Model.Lists[W, V]): entry.view.Value = runtime.engine.read(entry)
   }

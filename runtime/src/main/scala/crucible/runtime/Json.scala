@@ -11,21 +11,22 @@ import crucible.Duration
 import crucible.runtime.internal.Codecs
 
 /**
-  * How runtimes encode an `A` for their stores: as the JSON text that `codec` writes. A value that can't be encoded or decoded
-  * throws a [[CodecFailure]].
+  * How runtimes encode an `A` for their store, as JSON text. The codec is derived with jsoniter-scala, unless a
+  * `JsonValueCodec[A]` is given where the runtime is created. A value that can't be encoded or decoded throws a
+  * [[CodecFailure]].
   *
-  * Two ids of an aggregate, or two keys of a view, that are equal must be encoded as equal texts, or they are kept apart. The
-  * derived codecs don't do it for a type that contains a `Set`, a `Map`, a `BigDecimal`, a `Double` or a `Float`: `Set(1, 2)` and
-  * `Set(2, 1)` are equal, and written as `[1,2]` and `[2,1]`. Give a codec for an id or a key that contains one, such as one that
-  * sorts the elements. An id or a key whose type gets a new field in a newer version of the model, even an option, has another
-  * text too, so what was kept under the old one isn't found any more.
+  * Ids of an aggregate and keys of a view are compared by their texts, so equal ones must have the same text. The
+  * derived codecs don't ensure it for a type that contains a `Set`, a `Map`, a `BigDecimal`, a `Double` or a `Float`.
+  * For example, `Set(1, 2)` and `Set(2, 1)` are equal, but their texts are `[1,2]` and `[2,1]`. For such a type, give a
+  * codec that always writes equal values in the same way. Adding a field to the type of an id or a key, even an
+  * optional one, also changes its text, so what was stored under the old text isn't found any more.
   *
-  * The derived codecs read two kinds of values back as others. `Some` of a value class or an opaque type that holds `None` is
-  * read as `None`. A field whose type is an opaque type of a collection or of an option is read as its default when it is empty, so
-  * don't give it a default that isn't empty.
+  * The derived codecs read two kinds of values back as different ones. `Some(None)` is read as `None` when the inner
+  * option is in a value class or an opaque type. An empty collection or option whose type is opaque is read as the
+  * default of its field, so don't give such a field a default that isn't empty.
   *
-  * A command that is sent again with its id is compared with the first one once it is decoded, and so is its context, so an array
-  * in one of them makes them different.
+  * A command that is sent again with its id must be equal to the first one, and so must its context. Two arrays are
+  * never equal, so don't use them there.
   */
 final class Json[A] @publicInBinary private[runtime] (codec: JsonValueCodec[A]) {
   def encode(value: A): String = convert(writeToString(value)(using codec))
@@ -42,15 +43,12 @@ final class Json[A] @publicInBinary private[runtime] (codec: JsonValueCodec[A]) 
 
 object Json {
 
-  // The values of a model are texts in the records of the runtime, and can be longer than the default limit of a text.
+  // The runtime stores the JSON of a model as texts in its own records, and these can be longer than the default limit.
   private val Reader = ReaderConfig.withMaxCharBufSize(Int.MaxValue - 2)
 
-  /**
-    * The format of a type with the `JsonValueCodec` that is given where the runtime is created, or else with one that
-    * jsoniter-scala derives.
-    */
   inline given derived: [A] => Json[A] = {
-    // Each is only evaluated if it is used. The givens are in their own block, so that these don't find them.
+    // Lazy, since most types use none of them. They are found outside the block of the givens, so that they don't find
+    // these givens.
     lazy val unit       = Codecs.find(Codecs.unit)
     lazy val duration   = Codecs.find(Codecs.duration)
     lazy val bigDecimal = Codecs.find(Codecs.bigDecimal)
@@ -60,11 +58,10 @@ object Json {
       given JsonValueCodec[BigDecimal] = bigDecimal
       summonFrom {
         case codec: JsonValueCodec[A] => codec
-        // It writes every field, and reads it as it is, so that a field doesn't get its default back after it was emptied, or
-        // another value when its default changes. It accepts recursive types, and reads collections and integers of any size, since
-        // it only reads what it wrote. It writes a map as an array of pairs, since the keys of a JSON object are texts, and those
-        // of a map can be of any type. It writes the name of a case around its value, so that a given codec of a case can be used,
-        // and writes a case without fields in the same way, so that a newer version of the model can add its first field.
+        // Every field is written, and none is read as its default when it is empty, so that a stored value never changes
+        // when a default does. A map is written as an array of pairs, since its keys can be of any type. Each case is
+        // written as an object with its name, even without fields, so that it can have a codec of its own and get fields
+        // later. Nothing limits the sizes, since it only reads what it wrote.
         case _                        =>
           JsonCodecMaker.make[A](
             CodecMakerConfig

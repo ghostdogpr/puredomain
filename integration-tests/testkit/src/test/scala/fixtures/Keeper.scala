@@ -8,9 +8,7 @@ trait Later {
 
 object Later extends Capability[Later]
 
-/**
-  * A task that counts what is added to it. It deliberately accepts to remove more than that, so that its rule breaks.
-  */
+// It deliberately lets more be removed than was added, so that its rule breaks.
 object Task extends Aggregate[String, Unit] {
   type State = Int
 
@@ -39,27 +37,19 @@ object Task extends Aggregate[String, Unit] {
   )
 }
 
-/**
-  * Deliberately gives its `send` to a capability, with a command that removes too much.
-  */
+// Deliberately gives its `send` to a capability, with a command that removes too much.
 object Keeper extends Policy[Later] {
   val on = from(Task) {
     case (task, Task.Event.Added) => Later.keep(() => send(Task(task, Task.Command.Remove(3))): Unit)
   }
 }
 
-/**
-  * Writes what is added to each task.
-  */
 object Journal extends Policy[Mail] {
   val on = from(Task) {
     case (task, Task.Event.Added) => Mail.write(task, "added")
   }
 }
 
-/**
-  * A view that always fails.
-  */
 object Tally extends View[String, Int] {
   def initial = 0
 

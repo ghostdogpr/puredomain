@@ -3,47 +3,53 @@ package crucible.runtime
 import scala.concurrent.duration.FiniteDuration
 
 /**
-  * Where runtimes keep their data, and how those that share it coordinate. An application creates one, such as
-  * `Store.inMemory()`, and gives it to its runtimes. What a store uses, such as a pool of connections, belongs to the
-  * application, which closes it after its runtimes.
+  * Where runtimes keep their data, and how the ones that share it coordinate. An application creates a store, such as
+  * `Store.inMemory()`, and gives it to its runtimes. What the store uses, such as a pool of connections, belongs to the
+  * application, which closes it after the runtimes.
   *
-  * A store keeps keys. A key has a value or a stream of entries. One that has no stream can have a wake time, even before it has a
-  * value, and `take` finds it from that time. The names and the ids of the keys, the values and the entries are JSON texts, which the
-  * store gives back as it was given them.
+  * The rest of this documentation is for those who write a store.
   *
-  * A key also has a version, which is 0 at first. Each value that is put and each entry that is appended adds 1 to it, and so does
-  * each take, so the version of a stream is the position of its last entry. Nothing else changes it.
+  * A store keeps keys. A key has a value or a stream of entries. A key without a stream can also have a wake time, even
+  * before it has a value, and `take` can find it from that time on. The names and the ids of the keys, the values and
+  * the entries are JSON texts. The store must give them back exactly as they were.
   *
-  * Each operation is atomic, blocks until it is done, sees every write that was done before it, and throws a [[StoreFailure]] if it
-  * fails. One that fails may have been done even so, such as when the connection is lost before the answer.
+  * A key also has a version, which starts at 0. Each value that is put, each entry that is appended and each take adds
+  * 1 to it, and nothing else changes it. The version of a stream is therefore the position of its last entry.
   *
-  * Many threads use a store at once, and a runtime that closes interrupts those that wait for an operation, which should then end
-  * soon, done or not. Times are in milliseconds, so a store can ignore the rest of a duration.
+  * Each operation is atomic, blocks until it is done and sees every write that was done before it. An operation that
+  * fails throws a [[StoreFailure]]. It may have been done all the same, such as when the connection is lost before the
+  * answer.
+  *
+  * Many threads use a store at once. A runtime that closes interrupts its background threads, and an operation that
+  * waits on one of them should then end soon, whether it is done or not. Times are in milliseconds, so a store can
+  * ignore the rest of a duration.
   */
 trait Store {
   import Store.*
 
   /**
-    * The versions of `keys`, with their values, without the keys whose version is 0.
+    * The value and the version of each of `keys`, without the keys whose version is 0.
     */
   def get(keys: Set[Key]): Map[Key, Value]
 
   /**
-    * The first `limit` entries of `stream` whose position is after `after`, in order.
+    * The first `limit` entries of `stream` after the position `after`, in order.
     */
   def read(stream: Key, after: Long, limit: Int): Vector[Entry]
 
   /**
-    * Makes all of `changes` and returns `true`, or none of them and returns `false`, which is a conflict: a key doesn't have the
-    * version that is expected.
+    * Makes all of `changes` and returns `true`. If a key doesn't have the version that its change expects, it makes
+    * none of them and returns `false`.
     *
-    * Nothing else is a conflict, so a store tries again a write that another one at the same time prevents, such as in a deadlock.
+    * It never returns `false` for another reason. When another write at the same time prevents this one, such as in a
+    * deadlock, the store must try again.
     */
   def write(changes: Map[Key, Change]): Boolean
 
   /**
-    * Finds a key that has one of `names` and whose wake time has come, and moves this time to the end of `lease`, which starts now.
-    * It can choose any of them, and find one some time after its wake time, as long as it finds each in the end.
+    * Finds a key with one of `names` whose wake time has come, and moves this time to the end of `lease`, which starts
+    * now. It can choose any such key, and find it some time after its wake time, as long as it finds each one in the
+    * end.
     */
   def take(names: Set[String], lease: FiniteDuration): Option[Claim]
 }
@@ -51,13 +57,13 @@ trait Store {
 object Store {
 
   /**
-    * A store that keeps everything in memory, for tests and for trying a model. Runtimes that are given the same one share
-    * their instances.
+    * A store that keeps everything in memory, for tests and for trying a model. Runtimes that are given the same one
+    * share their data.
     */
   def inMemory(): Store = new InMemoryStore(() => System.currentTimeMillis())
 
   /**
-    * A key, whose name says what it keeps, such as the state of the orders, and whose id says for which one.
+    * The name of a key says what it keeps, such as the state of the orders, and its id says for which one.
     */
   final case class Key(name: String, id: String)
 
@@ -67,19 +73,20 @@ object Store {
   final case class Value(version: Long, text: Option[String])
 
   /**
-    * An entry of a stream. The first one that is ever appended to it has the position 1, and each of the others the next one.
+    * An entry of a stream. The first one that is ever appended has the position 1, and each of the others has the next
+    * one.
     */
   final case class Entry(position: Long, text: String)
 
   /**
-    * What `take` found, with its new version.
+    * The key that `take` found, with its value and its new version.
     */
   final case class Claim(key: Key, value: Value)
 
   /**
-    * What to write to a key, as long as it has the version `expect`, if there is one: the value to `put`, the entries to `append` to
-    * its stream, the position of the last entry to `trim` from it, which removes it and those before it, and changes neither the
-    * version nor the positions of the others, and how to change its wake time.
+    * What to write to a key. If `expect` is given, the key must have this version. `put` sets the value, and `append`
+    * adds entries at the end of the stream. Then `trim` removes the entry at the given position and those before it,
+    * which changes neither the version nor the positions of the others. What isn't given stays as it is.
     */
   final case class Change(
     expect: Option[Long] = None,
@@ -90,22 +97,22 @@ object Store {
   )
 
   /**
-    * How a wake time changes. A delay starts now, by the clock of the store, and is never negative.
+    * How to change a wake time. A delay starts now, by the clock of the store, and is never negative.
     */
   enum Wake {
 
     /**
-      * It is now, unless the key has one, which stays.
+      * Sets the wake time to now, unless the key already has one.
       */
     case Start
 
     /**
-      * It is after `delay`, unless the key has an earlier one, which stays.
+      * Sets the wake time to the end of `delay`, unless the key already has an earlier one.
       */
     case Advance(delay: FiniteDuration)
 
     /**
-      * It is after `delay`, or the key has none any more, whatever it was.
+      * Sets the wake time to the end of `delay`, or removes it if there is no delay.
       */
     case Set(delay: Option[FiniteDuration])
   }

@@ -14,9 +14,6 @@ trait Notices {
 
 object Notices extends Capability[Notices]
 
-/**
-  * A customer's refund, which is asked, then settled by each transfer that pays it.
-  */
 object Refund extends Aggregate[String, Unit] {
   final case class State(transfers: List[String]) {
     def settle(transfer: String): State = State(transfers :+ transfer)
@@ -41,10 +38,7 @@ object Refund extends Aggregate[String, Unit] {
   def transfers(refund: Id): Query[Nothing, List[String]] = query(refund)(state.transfers)
 }
 
-/**
-  * Pays each refund that is asked, settles it with the transfer, then tells the customer. It tries three times, waiting a
-  * second, then two.
-  */
+// Pays each refund, settles it with the transfer, then tells the customer.
 object Refunds extends Policy[(Transfers, Notices)] {
   override val retries = Retries(attempts = 3, first = 1.second, max = 2.seconds)
 
@@ -57,9 +51,7 @@ object Refunds extends Policy[(Transfers, Notices)] {
 
 val Refunding = Model(Refund)(Refunds)
 
-/**
-  * Deliberately makes no attempt, and waits less the more it fails.
-  */
+// Its retries are deliberately invalid, in two ways.
 object Hasty extends Policy[Unit] {
   override val retries = Retries(attempts = 0, first = 2.seconds, max = 1.second)
 

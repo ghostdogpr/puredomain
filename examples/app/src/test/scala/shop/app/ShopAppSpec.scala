@@ -13,9 +13,7 @@ import crucible.runtime.Store
 class ShopAppSpec extends munit.FunSuite {
   private val http = HttpClient.newHttpClient()
 
-  /**
-    * The server of the shop on `port`, whose calls give the status and the body of the response.
-    */
+  // Each call returns the status and the body of the response.
   final private class Client(port: Int) {
     def get(path: String, customer: String = "ann"): (Int, String)                                      = call("GET", path, customer, "")
     def post(path: String, body: String, customer: String = "ann", key: String = "none"): (Int, String) = call("POST", path, customer, body, key)
@@ -35,7 +33,7 @@ class ShopAppSpec extends munit.FunSuite {
 
   private def withShop(test: Client => Unit): Unit = supervised(test(Client(ShopApp.serve(Store.inMemory(), port = 0).port)))
 
-  // The policy and the views run in the background, so what they do shows a moment after the call that led to it.
+  // The policy and the views run in the background, so their effects show a moment after the call.
   @tailrec private def eventually(call: => (Int, String), expected: (Int, String), tries: Int = 500): Unit = {
     val response = call
     if (response != expected && tries > 0) {

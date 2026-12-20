@@ -2,17 +2,11 @@ package shop
 
 import crucible.*
 
-/**
-  * How the shop charges its customers and refunds them.
-  */
 trait Payments {
   def charge(order: OrderId, customer: Customer, amount: Money)(using CallKey): Payment
   def refund(payment: String)(using CallKey): Unit
 }
 
-/**
-  * The outcome of a charge.
-  */
 enum Payment {
   case Charged(id: String)
   case Declined(reason: String)
@@ -20,9 +14,7 @@ enum Payment {
 
 object Payments extends Capability[Payments]
 
-/**
-  * What the shop does when something happens to an order or to its delivery.
-  */
+// What the shop does when something happens to an order or to its delivery.
 object Fulfillment extends Policy[Payments] {
   import Inventory.Command.{Release, Reserve, Sell}
   import Order.Command.{Cancel, Pay}

@@ -10,10 +10,8 @@ import crucible.{CallKey, Decider, Policy, Request}
 import crucible.runtime.{DeadLetter, Formats, IdReuse, StoreFailure}
 import crucible.runtime.internal.Records.{Job, Letter}
 
-/**
-  * Runs the jobs of `bound`'s policy for the events of `source`, each from the start after a failure or a crash, with the same keys.
-  * The later events of its instance wait until a failed job is retried.
-  */
+// Handles the events of one aggregate for one policy. After a failure or a crash, a job runs again from the start with
+// the same keys, and the later events of the same instance wait for it.
 final private[runtime] class Jobs[Caps, I, Ev](
   bound: Policy.Bound[Caps],
   source: Formats.Aggregate[?, I, ?, Ev, ?],
@@ -29,11 +27,8 @@ final private[runtime] class Jobs[Caps, I, Ev](
   val task: Task =
     new Task(List("policy", name, source.name), runsApart = true)(id => s"$name's handling of an event of ${source.name} $id")(handle)
 
-  /**
-    * Runs the first job that is left.
-    */
   private def handle(turn: Task.Turn): Unit =
-    // Without one, another runtime has run the last job since.
+    // There is none if another runtime has just done the last job.
     turn.entries.headOption.foreach { entry =>
       val job = Records.job.decode(entry.text)
       new Run(turn, job, source.id.decode(turn.id), source.event.decode(job.event)).run()
@@ -42,14 +37,15 @@ final private[runtime] class Jobs[Caps, I, Ev](
   final private class Run(turn: Task.Turn, job: Job, id: I, event: Ev) extends Policy.Job {
     private val attempt  = turn.progress.failures + 1
     private var position = 0
-    // Whether the policy can still call and send: not once the run is over, by a function that a case kept.
+    // Becomes false once the run is over, since a case can keep a function that calls or sends later.
     private var open     = true
-    // What the runtime failed with when the policy sent a command, which fails the run even if the policy caught it.
+    // The failure of a send, which fails the run even if the policy catches it.
     private var unsent   = Option.empty[IllegalStateException | StoreFailure | AssertionError]
 
-    // A store that fails leaves the job to be taken again, and a send that the receipt of another command refuses means
-    // that the policy changed what it sends, so retrying it would change nothing. A failed assertion or a broken invariant fails
-    // the test that runs the policy. A fatal error is a failure too, or the events of the instance would wait for ever.
+    // When the store fails, the exception leaves the job to its lease, and it is taken again. When a send is refused
+    // because an earlier run sent another command, the event is a dead letter at once, since trying again changes
+    // nothing. In a test, a failed assertion reaches the caller. Any other failure is retried, even a fatal error, or
+    // the later events of the instance would wait forever.
     def run(): Unit = {
       val handling = Decider.attempt(handlers.exists(_((id, event))(bound.implementations, this)))
       open = false
@@ -92,8 +88,8 @@ final private[runtime] class Jobs[Caps, I, Ev](
 
     def call(): CallKey = new CallKey(key())
 
-    // Each call and send takes a key, so none starts once the runtime is closing, even if the policy kept its interruption, nor once
-    // a send has failed, since the next run may not make the same ones.
+    // No call or send starts once the runtime is closing, even if the policy caught the interruption. None starts after
+    // a failed send either, since the next run may not make the same ones.
     private def key(): String = {
       if (!open) throw new IllegalStateException(s"$name can only call its capabilities and send commands while it handles an event.")
       background.proceed()
@@ -108,10 +104,10 @@ final private[runtime] class Jobs[Caps, I, Ev](
       letters.add(Letter(letter, job, turn.claim.key), turn)
     }
 
-    // A text that was cut in the middle of a character can't be encoded, and the job would run again for ever.
+    // A string that is cut in the middle of a character can't be encoded, and the job would then run again forever.
     private def repair(text: String): String = new String(text.getBytes(UTF_8), UTF_8)
 
-    // As a Double, which can't overflow.
+    // A Double, since a Long could overflow before the maximum applies.
     private def delay: FiniteDuration = Task.delay((retries.first.millis * math.pow(2, attempt - 1)).min(retries.max.millis.toDouble).toLong)
   }
 }

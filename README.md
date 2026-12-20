@@ -507,7 +507,7 @@ private def checkOut(): Decide[CheckoutError, Receipt] = {
 `handle` is easier to read, and so are the compile errors. Suppose that the code ends with `state.items` instead of the receipt. Inside `handle`, the compiler only knows the reply as `A`:
 
 ```
-90 |      state.items
+85 |      state.items
    |      ^^^^^^^^^^^
    |Found:    (shop.Order.State#items : Map[shop.Sku, shop.Order.Line])
    |Required: A
@@ -518,7 +518,7 @@ private def checkOut(): Decide[CheckoutError, Receipt] = {
 In the method, it names the type that you need:
 
 ```
-119 |    state.items
+114 |    state.items
     |    ^^^^^^^^^^^
     |   Found:    (shop.Order.State#items : Map[shop.Sku, shop.Order.Line])
     |   Required: shop.Order.Receipt

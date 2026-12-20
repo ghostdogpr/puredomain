@@ -9,15 +9,12 @@ import fixtures.*
 import crucible.{Model, Subscriber, View}
 import crucible.runtime.*
 
-/**
-  * A view is filled from the history of the event-sourced aggregates that it reads, when it is new or when its version is raised.
-  */
 abstract class RebuildSpec extends RuntimeSuite {
   import Points.Command.Earn
   import RebuildSpec.*
   import WatchedStore.Call
 
-  // What `read` returns, once the view is filled.
+  // The result of `read`, or None while the view is being filled.
   private def filled[A](read: => A): Option[A] =
     try Some(read)
     catch { case RebuildInProgress(_) => None }
@@ -52,7 +49,7 @@ abstract class RebuildSpec extends RuntimeSuite {
     members.foreach(earn(before, _, 1 to 5))
     val (a, b)  = (store.node(), store.node())
     val stuck   = new CountDownLatch(1)
-    // The first instances are folded, and what completes the last of them fails.
+    // The first instances are folded, and the write that completes the last of them fails.
     def folds   = a.calls { case Call.Finish(_) => }
     a.before = {
       case Call.Directory if folds >= 4 =>
@@ -78,7 +75,7 @@ abstract class RebuildSpec extends RuntimeSuite {
       earn(before, other, 1 to 120)
     }
     val stores  = List.fill(4)(store.node())
-    // The rebuild starts with the commands.
+    // The rebuild and the commands start at the same time.
     val gate    = new Gate
     stores.foreach(_.before = { case Call.Take => gate.pass() })
     val nodes   = stores.map(Runtime(Newer.Model, _))
@@ -87,7 +84,7 @@ abstract class RebuildSpec extends RuntimeSuite {
       runTogether(sends :+ (() => gate.open())): Unit
       eventually(members.map(member => filled(nodes.head.read(Newer.Earnings(member)))).distinct, List(Some(earned(1 to 150))))
       eventually(nodes.head.read(Newer.Earnings("new")), earned(121 to 150))
-      // Only the rebuild folds these, and it changes the same key as the others.
+      // Only the rebuild folds these events, which change the same key as the others.
       assertEquals(quiet.map(member => nodes.head.read(Newer.Earnings(member))).distinct, List(earned(1 to 20)))
       eventually(
         nodes.head.read(Newer.Earnings("all")).groupMapReduce(identity)(_ => 1)(_ + _),
@@ -110,7 +107,7 @@ abstract class RebuildSpec extends RuntimeSuite {
         eventually(sender.read(Earnings("ann")), 1)
         earn(sender, "ann", 2 to 2)
         gate.open()
-        // Before the end of the lease of the one that is late.
+        // This is before the end of the late runtime's lease.
         eventually(sender.read(Earnings("ann")), 3)
       }
     }
@@ -139,9 +136,7 @@ object RebuildSpec {
   val NoView = Model(Points)
   val First  = Model(Points)(Earnings)
 
-  /**
-    * A version of `Earnings` that keeps each change, and who earned points in one more key.
-    */
+  // A version of `Earnings` that keeps each change, and lists who earned points in the key `all`.
   object Newer {
     object Earnings extends View[String, List[String]] {
       override val version = 2

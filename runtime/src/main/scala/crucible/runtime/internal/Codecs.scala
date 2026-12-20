@@ -9,11 +9,8 @@ import com.github.plokhotnyuk.jsoniter_scala.macros.{CodecMakerConfig, JsonCodec
 
 import crucible.Duration
 
-/**
-  * The codecs of the types of models that jsoniter-scala can't derive: `Unit`, which is the context and the reply of many
-  * models, and `Duration`, whose constructor only crucible can call. It also has that of `BigDecimal`, since the derived one rounds
-  * what it reads. It is public because the derived format, which is inlined in the application, uses it.
-  */
+// The codecs that jsoniter-scala can't derive, and that of `BigDecimal`, since the derived one rounds what it reads. It
+// is public because derived formats are inlined in the code of applications.
 object Codecs {
   val unit: JsonValueCodec[Unit] = new JsonValueCodec[Unit] {
     def nullValue: Unit                                  = ()
@@ -29,22 +26,18 @@ object Codecs {
   val bigDecimal: JsonValueCodec[BigDecimal] = new JsonValueCodec[BigDecimal] {
     def nullValue: BigDecimal                                        = BigDecimal(0)
     def encodeValue(value: BigDecimal, out: JsonWriter): Unit        = out.writeVal(value)
-    // It has the default context again, which its later operations round to, unless it has more digits.
+    // `exact` restores the default context, unless the number has more digits. Later operations round to this context.
     def decodeValue(in: JsonReader, default: BigDecimal): BigDecimal =
       BigDecimal.exact(in.readBigDecimal(default, MathContext.UNLIMITED, Int.MaxValue, Int.MaxValue).bigDecimal)
   }
 
-  /**
-    * The codec of `A` that is given where this is inlined, or `default` if there is none.
-    */
+  // The codec that is given where this is inlined, or else `default`.
   inline def find[A](default: JsonValueCodec[A]): JsonValueCodec[A] = summonFrom {
     case codec: JsonValueCodec[A] => codec
     case _                        => default
   }
 
-  /**
-    * The codec of a type without values, such as the events of an aggregate that declares none.
-    */
+  // For a type without values, such as the events of an aggregate that has none.
   def none[A]: JsonValueCodec[A] = new JsonValueCodec[A] {
     def nullValue: A                                 = refuse
     def encodeValue(value: A, out: JsonWriter): Unit = refuse

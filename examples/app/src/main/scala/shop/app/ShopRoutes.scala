@@ -9,9 +9,6 @@ import sttp.tapir.server.ServerEndpoint
 
 import crucible.runtime.*
 
-/**
-  * The HTTP API of the shop, which calls the runtime.
-  */
 object ShopRoutes {
   import Body.{amount, given}
 

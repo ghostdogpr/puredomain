@@ -20,6 +20,8 @@ The library is built on Scala 3.9 (`scala3Version`) with capture checking. User 
 - `examples/domain` (`examplesDomain`, JVM): a user project with a full domain, a small shop. Its tests are stories that use the domain through the test runtime. Each behaviour is tested once, in `testkitTests`, so the stories show how the parts work together.
 - `examples/app` (`examplesApp`, JVM): the HTTP server of the shop of `examples/domain`, in direct style with Tapir, on Postgres, which `compose.yaml` starts. It wires a runtime, so it isn't in safe mode. Its tests run it on the store in memory and make the calls of `README.md`, so change both together. They also check that the diagram in `README.md` is the one of `Delivery`.
 
+Scaladoc is only for the public API of the library's modules. Internal code, tests and examples use `//` comments.
+
 User code should be short and read like the business's rules:
 
 - Business rules, invariants included, live in the domain definition, not in tests. A feature has one short entry point, such as `Shop.check()`, and a variant that returns its result instead of printing or failing. Return plain values, such as the Mermaid text of a diagram, and let user code decide what to do with them, rather than adding helpers that write files or special-case platforms. Add a module or a concept only when it clearly pays for itself.

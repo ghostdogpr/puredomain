@@ -66,7 +66,7 @@ class RuntimesSpec extends CompileSuite {
     check("Customer", ", 5", "The aggregate or state machine reads a Customer as its context, and this is an Int.")
     check("Unit", ", Customer(\"ann\")", "The aggregate or state machine reads no context, so send this without one.")
     assertApplicationErrors(serve("Person", (", Customer(\"ann\")", ", User(\"bob\")")))
-    // The second argument is the context, and not an id.
+    // The second argument is read as the context.
     assertApplicationErrors(serve("String", (", \"ann\"", ", \"ann\"")))
   }
 
@@ -89,7 +89,7 @@ class RuntimesSpec extends CompileSuite {
         |object Ups extends View[String, Int] { def initial = 0; val on = from(Tally) { case _ => () } }
         |val Tallies = Model(Tally)(Ups)
         |""".stripMargin
-    // An aggregate or a view that the model doesn't list is reported once the code has no other errors.
+    // A member that the model doesn't list is only reported once the code has no other errors.
     for (runtime <- List("Runtime", "TestRuntime")) {
       // Only the test runtime reads the state of an instance.
       val state    = if (runtime == "TestRuntime") "\n  def look(r: TestRuntime[Counters.type]) = r.state(Tally, \"a\")" else ""
@@ -171,7 +171,7 @@ class RuntimesSpec extends CompileSuite {
         storageErrors("a rejection of Counter.Add, Closed: it is the name of 2 of its rejections, which are stored by name. Rename one.")
       )
     )
-    // The same one in two groups has one name.
+    // The same rejection can be in two groups.
     val groups = aggregate(members = "case class Late()\n  type Access = Closed | Late\n  type Change = Late | Closed")
       .replace("Command[Closed, Int]", "Command[Access | Change, Int]")
     assertApplicationErrors(groups + application("def memory = Runtime(Counters, Store.inMemory())"))

@@ -6,8 +6,8 @@ import crucible.{Decider, Subscriber}
 import crucible.runtime.internal.FormatsMacro
 
 /**
-  * How the types of a model with the aggregates `G` and the views and policies `W` are encoded. It is derived
-  * where the runtime is created, from the given [[Json]] of each type.
+  * The JSON formats of the types of a model, which are derived where the runtime is created, from the [[Json]] of each
+  * type.
   */
 final class Formats[G, W] @publicInBinary private[runtime] (
   private[runtime] val aggregates: List[Formats.Aggregate[?, ?, ?, ?, ?]],
@@ -19,11 +19,8 @@ object Formats {
 
   inline given derived: [G <: Decider, W <: Subscriber] => Formats[G, W] = ${ FormatsMacro.derive[G, W] }
 
-  /**
-    * The formats of `aggregate`, an aggregate or a state machine named `name`, whose ids are of type `I`, and so on.
-    * `state` is what gives the state from the events, which the runtime keeps in its place for an event-sourced aggregate, or the
-    * format of the state. `outcomes` gives the formats of the outcomes of a command.
-    */
+  // `state` is how to compute the state from the events for an event-sourced aggregate, and the format of the state for
+  // any other one.
   final class Aggregate[C, I, S, Ev, Cmd] @publicInBinary private[runtime] (
     private[runtime] val aggregate: Decider {
       type Context = C; type Id = I; type State = S; type Event = Ev; type AnyCommand = Cmd
@@ -37,7 +34,7 @@ object Formats {
     private[runtime] val outcomes: Cmd -> Outcomes
   ) {
 
-    // The events are those of the aggregate that each source names, but the compiler can't tell.
+    // The events are those of this aggregate, but the compiler can't tell.
     private[runtime] def handlers[R](on: Subscriber.Sources[Subscriber.Source[R]]): List[((I, Ev)) -> R] =
       on.all.filter(_.aggregate eq aggregate).map(_.handle.asInstanceOf[((I, Ev)) -> R])
   }
@@ -49,15 +46,9 @@ object Formats {
     private[runtime] val value: Json[A]
   )
 
-  /**
-    * The name of `policy`, with which its work and its dead letters are stored.
-    */
   final class Policy @publicInBinary private[runtime] (private[runtime] val policy: crucible.Policy[?], private[runtime] val name: String)
 
-  /**
-    * The formats of the outcomes of one command. A rejection has one of the types that the command declares, whose name is
-    * stored with it.
-    */
+  // A rejection is stored with the name of its type, among those that the command declares.
   final class Outcomes @publicInBinary private[runtime] (reply: Json[?], rejections: List[Rejection]) {
 
     private[runtime] def encode(outcome: Either[Any, Any]): (rejection: Option[String], value: String) = outcome match {
@@ -78,7 +69,7 @@ object Formats {
         }
     }
 
-    // The value has the type of the format, since it is the outcome of the command that declares it.
+    // The value is an outcome of the command that declares this format, but the compiler can't tell.
     private def any(format: Json[?]): Json[Any] = format.asInstanceOf[Json[Any]]
   }
 

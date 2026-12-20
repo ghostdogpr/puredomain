@@ -11,37 +11,25 @@ import scala.util.control.NonFatal
 import crucible.runtime.*
 import crucible.runtime.Store.*
 
-/**
-  * One node's connection to a store that it shares with others, which `open` opens. A test counts its calls, and makes it fail
-  * or wait. `activity` gets a permit after each write and each take.
-  */
+// The connection of one node to a store that it shares with others. A test can count its calls, and make them fail or
+// wait. `activity` gets a permit after each write and each take.
 class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
   import WatchedStore.Call
 
   private val shared = open()
   private val made   = new ConcurrentLinkedQueue[Call]
-  // How many calls haven't ended.
   private val active = new AtomicInteger
 
-  /**
-    * The connection of another node to the same store.
-    */
   def node(): WatchedStore = new WatchedStore(open, activity)
 
   def calls(which: PartialFunction[Call, Any]): Int = made.asScala.count(which.isDefinedAt)
 
-  /**
-    * Whether each call that was made has ended.
-    */
   def isIdle: Boolean = active.get == 0
 
-  // What happens before an operation, or instead of it when it throws or doesn't return. What it throws is a failure of the
-  // store, as a store reports it.
+  // Runs before each operation. An exception that it throws makes the operation fail with a StoreFailure.
   @volatile var before: PartialFunction[Call, Unit] = PartialFunction.empty
 
-  /**
-    * Makes the next write that finishes a job fail, as when its runtime crashes before it, and sets `crashed`.
-    */
+  // Makes the next write that completes a job fail, as when its runtime crashes before it, and sets `crashed`.
   def crashBeforeNextFinish(crashed: AtomicBoolean): Unit =
     before = { case Call.Finish(_) if crashed.compareAndSet(false, true) => throw new IOException("crash") }
 
@@ -59,21 +47,14 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
   private val waits  = ConcurrentHashMap.newKeySet[Key]
   private val leases = ConcurrentHashMap.newKeySet[Key]
 
-  /**
-    * Whether this node has taken something that it hasn't released since.
-    */
   def isHolding: Boolean = !leases.isEmpty
 
-  /**
-    * Ends each delay of an hour that was given here, so that a test doesn't wait for it. A test calls it once, since
-    * a second call would also end what others have given to the same keys since.
-    */
+  // Ends the delays of an hour that this node gave, so that a test doesn't wait for them. A test calls it once, since a
+  // second call would also end the delays that others gave to the same keys meanwhile.
   def endHour(): Unit = wake(waits)
 
-  /**
-    * Ends the lease of what this node holds, so that any node can take it, as when this one has crashed or is late. A test
-    * calls it once, since a second call would also end the leases that others have had of the same keys since.
-    */
+  // Ends the leases of this node, so that any node can take its keys, as when this one has crashed or is late. A test
+  // calls it once, since a second call would also end the leases that others got on the same keys meanwhile.
   def endLeases(): Unit = wake(leases)
 
   private def wake(keys: java.util.Set[Key]): Unit =
@@ -111,7 +92,9 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
   private def callOn(keys: Set[Key], call: Call): Call =
     if (keys.forall(key => WatchedStore.ofRebuilds.exists(key.name.startsWith))) Call.Directory else call
 
-  // What a runtime did sets the wake time of a key with its progress, and only what releases it does so at once without an entry less.
+  // A write that ends a turn puts the progress and sets the wake time. One that sets this time to now and removes no
+  // entry counts as a plain `Write`, since it can be a release. It can also be a retry without a delay, or a part of a
+  // history that isn't the last one.
   private def callOf(changes: Map[Key, Change]): Call = {
     val all      = changes.values
     val trims    = all.flatMap(_.trim)
@@ -126,31 +109,21 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
 }
 
 object WatchedStore {
-  // How the names of the keys of the directories and of the rebuilds start.
+  // How the names of the keys of directories and rebuilds start.
   private val ofRebuilds = List("[\"instances\"", "[\"rebuild\"", "[\"task\",\"rebuild\"")
 
   enum Call {
     case Get, Read, Take, Write
 
-    /**
-      * An operation that only concerns the rebuilds of the views of an event-sourced aggregate, or the list of its instances.
-      */
+    // An operation that only concerns a rebuild or the list of the instances of an aggregate.
     case Directory
 
-    /**
-      * The write that moves the end of a lease.
-      */
     case Renew
 
-    /**
-      * The write of what a runtime did in the background, and not the one that releases what it took. `last` is the position of
-      * the last entry that it removes, or 0 when it tries the first one again later, or when it folds a history.
-      */
+    // The write that ends a turn, unless it sets the wake time to now and removes no entry, as a release does. `last`
+    // is the position of the last entry that it removes, or 0 if it removes none.
     case Finish(last: Long)
   }
 
-  /**
-    * Makes every operation fail.
-    */
   val down: PartialFunction[Call, Unit] = { case _ => throw new IOException("connection refused") }
 }

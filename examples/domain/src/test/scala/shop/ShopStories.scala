@@ -133,7 +133,7 @@ class ShopStories extends munit.FunSuite {
     assertEquals(shop.send(Inventory(mug, Reserve(order, 5))), Right(0))
     assertEquals(shop.send(Inventory(mug, Restock(10_001))), Left(Inventory.InvalidQuantity(mug, 10_001)))
     (1 to 9).foreach(_ => shop.send(Inventory(mug, Restock(10_000))))
-    // The 5 mugs that are reserved count too.
+    // The 5 reserved mugs count too.
     assertEquals(shop.send(Inventory(mug, Restock(9_996))), Left(Inventory.InvalidQuantity(mug, 9_996)))
     assertEquals(shop.send(Inventory(mug, Restock(9_995))), Right(99_995))
     shop.send(Inventory(mug, Inventory.Command.Release(order)))

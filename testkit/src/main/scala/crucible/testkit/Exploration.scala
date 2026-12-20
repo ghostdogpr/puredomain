@@ -4,35 +4,33 @@ import crucible.{Decider, Model}
 import crucible.testkit.internal.Explorer
 
 /**
-  * What exploring one instance of an aggregate or a state machine found: a line that sums up the states that the samples
-  * reached, with the states and transitions of a state machine that they never reached, and the shortest sequence of
-  * commands that breaks a rule or throws, if one does. A rule that no sample breaks may still break with other values.
-  * Several transitions of one command between the same two states count as one, whatever their conditions, and one that only
-  * rejects isn't counted.
+  * What exploring one instance of an aggregate found. `failure` is the shortest sequence of commands that breaks a rule
+  * or throws, if there is one. Otherwise, `summary` says how many states the samples reached, and which states and
+  * transitions of a state machine they never reached. The transitions of one command between the same two states count
+  * as one, and those that only reject don't count.
   */
 final case class Exploration(summary: String, failure: Option[String], cause: Option[Throwable] = None)
 
 extension [G <: Decider](model: Model[G, ?]) {
 
   /**
-    * Explores one instance of each aggregate and state machine of the model, as `explore` does on one, up to `upTo`
-    * commands, with the states that the [[Sample]]s lead to.
+    * Explores one instance of each aggregate of the model, with up to `upTo` commands in a row.
     */
   inline def explore(upTo: Int): List[Exploration] = ${ Explorer.model[G]('upTo) }
 
   /**
-    * Explores each aggregate and state machine of the model up to 8 commands.
+    * Explores each aggregate of the model with up to 8 commands in a row.
     */
   inline def explore(): List[Exploration] = model.explore(8)
 
   /**
-    * Explores each aggregate and state machine of the model up to `upTo` commands, as `explore` does, prints what the
-    * samples reached, and fails with the shortest sequences of commands that break a rule or throw.
+    * Explores each aggregate of the model with up to `upTo` commands in a row and prints what it reached. It fails if a
+    * rule breaks or a command throws, with the shortest sequence of commands that leads to it.
     */
   inline def check(upTo: Int): Unit = Explorer.check(model.explore(upTo))
 
   /**
-    * Checks the model up to 8 commands.
+    * Checks the model with up to 8 commands in a row.
     */
   inline def check(): Unit = model.check(8)
 }
@@ -40,15 +38,16 @@ extension [G <: Decider](model: Model[G, ?]) {
 extension (aggregate: Decider) {
 
   /**
-    * Explores one instance of `aggregate`, whose id is the first sample of its ids, from its initial state, breadth
-    * first: each sample command, sent by each sample of its context, up to `upTo` commands. It checks the invariants on
-    * every state, every accepted command and the events it emits. It only reaches the states that the [[Sample]]s lead to,
-    * and a case class has at most 64 combinations of samples. Each command reads the same time as `now`,
-    * 1970-01-01T00:00:00Z, so test the rules that depend on time passing with the `advance` of a [[TestRuntime]].
+    * Explores one instance of `aggregate`, whose id is the first sample of its type, with up to `upTo` commands in a
+    * row. It sends every sample command with every sample context to each state that it reaches, and checks the
+    * invariants on each state, each accepted command and each event.
     *
-    * It stops once it has reached 1,000,000 states, and the summary then says after how many commands. A state that keeps a
-    * list of what it was sent, such as the lines of an order, can reach that many within 8 commands, and fewer samples let
-    * the exploration go further.
+    * It only reaches the states that the [[Sample]]s lead to, so a rule may still break with other values. Each command
+    * reads 1970-01-01T00:00:00Z as `now`, so test the rules that depend on time with the `advance` of a
+    * [[TestRuntime]].
+    *
+    * It stops once it has reached 1,000,000 states, and the summary then says so. A state that keeps a list of what it
+    * was sent can reach that many quickly. With fewer samples, the exploration goes further.
     */
   inline def explore(upTo: Int = 8): Exploration =
     Explorer.explore(aggregate)(
@@ -59,8 +58,8 @@ extension (aggregate: Decider) {
     )
 
   /**
-    * Explores `aggregate` as `explore` does, prints what the samples reached, and fails with the shortest sequence of
-    * commands that breaks a rule or throws.
+    * Explores `aggregate` and prints what it reached. It fails if a rule breaks or a command throws, with the shortest
+    * sequence of commands that leads to it.
     */
   inline def check(upTo: Int = 8): Unit = Explorer.check(List(aggregate.explore(upTo)))
 }

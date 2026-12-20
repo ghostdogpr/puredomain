@@ -4,9 +4,7 @@ import com.github.plokhotnyuk.jsoniter_scala.core.{JsonReader, JsonValueCodec, J
 
 import crucible.*
 
-/**
-  * An aggregate whose state has its own codec, and can be one that fails to be encoded, or to be decoded.
-  */
+// Its state has its own codec, which fails to encode or to decode some values.
 object Cell extends Aggregate[String, Unit] {
   enum State {
     case Text(text: String)
@@ -18,7 +16,7 @@ object Cell extends Aggregate[String, Unit] {
       def nullValue: State                                   = Text("")
       def encodeValue(value: State, out: JsonWriter): Unit   = value match {
         case Text(text)   => out.writeVal(text)
-        // A number, which isn't read as a text.
+        // A number can't be read back as a text.
         case ReadFailure  => out.writeVal(0)
         case WriteFailure => throw new IllegalArgumentException("no encoding")
       }

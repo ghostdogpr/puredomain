@@ -6,9 +6,8 @@ import shop.*
 
 import crucible.CallKey
 
-/**
-  * A fake bank, in memory, that accepts every charge and does it once for each idempotency key, as a payment provider does.
-  */
+// A fake bank, in memory. It accepts every charge, and does each one once for an idempotency key, as a payment provider
+// does.
 final class Bank {
   private val charges = new ConcurrentHashMap[String, String]
   private val refunds = ConcurrentHashMap.newKeySet[String]()
@@ -26,9 +25,6 @@ final class Bank {
     if (refunds.add(idempotencyKey)) println(s"The bank refunds $payment.")
 }
 
-/**
-  * The shop's payments, through the bank.
-  */
 final class BankPayments(bank: Bank) extends Payments {
   def charge(order: OrderId, customer: Customer, amount: Money)(using call: CallKey): Payment =
     Payment.Charged(bank.charge(order.value, customer.name, amount.cents, idempotencyKey = call.key))

@@ -4,12 +4,10 @@ import crucible.runtime.{DeadLetter, Store}
 import crucible.runtime.Store.*
 import crucible.runtime.internal.Records.Letter
 
-/**
-  * The dead letters of `policies`. Each has its own key, and each policy has a stream of the ids of those that it has had.
-  */
+// Each dead letter has its own key, and each policy has a stream with the ids of all those that it ever had.
 final private[runtime] class DeadLetters(store: Store, policies: List[String]) {
 
-  // Two reads for each policy, however many letters it has had.
+  // It reads twice for each policy, however many letters there are.
   def all: List[DeadLetter] =
     for {
       policy <- policies
@@ -19,9 +17,7 @@ final private[runtime] class DeadLetters(store: Store, policies: List[String]) {
       letter <- letterIn(values.get(key))
     } yield letter.deadLetter
 
-  /**
-    * Adds `letter` with the changes that complete `turn`, whose entry failed.
-    */
+  // Completes `turn` in the same write, so that the failed event is either still to handle or a dead letter.
   def add(letter: Letter, turn: Task.Turn): Unit = {
     val id = Records.name(letter.deadLetter.id)
     turn.finish(others =
@@ -32,16 +28,12 @@ final private[runtime] class DeadLetters(store: Store, policies: List[String]) {
     ): Unit
   }
 
-  /**
-    * Removes `letter` and gives its event to the one of `tasks` that failed to handle it, with a new budget of retries. It returns whether
-    * `letter` and this task were there.
-    */
   def replay(letter: DeadLetter, tasks: Map[String, Task]): Boolean =
     remove(letter)(kept => tasks.get(kept.task.name).map(_.delivery(kept.task.id, Vector(Records.job.encode(kept.job)))))
 
   def drop(letter: DeadLetter): Boolean = remove(letter)(_ => Some(Map.empty))
 
-  // Nothing else changes a letter, so the write only conflicts when it was removed meanwhile.
+  // A letter only changes when it is removed, so a conflict means that another call has just removed it.
   private def remove(letter: DeadLetter)(others: Letter => Option[Map[Key, Change]]): Boolean = {
     val key = keyOf(Records.name(letter.id))
     store.get(Set(key)).get(key).exists { value =>

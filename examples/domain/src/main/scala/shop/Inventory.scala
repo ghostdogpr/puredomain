@@ -4,9 +4,6 @@ import crucible.*
 
 final case class Sku(value: String)
 
-/**
-  * The stock of one item.
-  */
 object Inventory extends EventSourced[Sku, Unit] {
   final case class State(stock: Int, reservations: Map[OrderId, Int]) {
     def total: Int                                    = stock + reservations.values.sum
@@ -31,7 +28,7 @@ object Inventory extends EventSourced[Sku, Unit] {
   enum Command[+E, +A] {
     case Restock(quantity: Int)                 extends Command[InvalidQuantity, Int]
     case Reserve(order: OrderId, quantity: Int) extends Command[InvalidQuantity | OutOfStock, Int]
-    // An order without a reservation has nothing to release or to buy, so these two change nothing then.
+    // These two change nothing for an order without a reservation.
     case Release(order: OrderId)                extends Command[Nothing, Unit]
     case Sell(order: OrderId)                   extends Command[Nothing, Unit]
   }
@@ -76,7 +73,7 @@ object Inventory extends EventSourced[Sku, Unit] {
     state.stock
   }
 
-  // The reservations count in the total, so that a release always fits.
+  // The total includes the reservations, so that a release always fits.
   val MaxRestock = 10_000
   val MaxTotal   = 100_000
 

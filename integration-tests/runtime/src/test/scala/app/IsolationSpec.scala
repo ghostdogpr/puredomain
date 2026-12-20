@@ -10,15 +10,10 @@ import scala.jdk.CollectionConverters.*
 import crucible.{CallKey, Duration}
 import crucible.runtime.*
 
-/**
-  * What is slow, fails or is interrupted only holds back itself, even with a single runtime.
-  */
 abstract class IsolationSpec extends RuntimeSuite {
   import WatchedStore.Call
 
-  /**
-    * Records each parcel that it ships, then runs `wait`.
-    */
+  // Records each parcel that it ships, then runs `wait`.
   final private class FakeCarrier(wait: => Unit = ()) extends Carrier {
     private val calls = new ConcurrentLinkedQueue[String]
 
@@ -53,7 +48,7 @@ abstract class IsolationSpec extends RuntimeSuite {
       eventually(parcels.read(Tracking("a")).sorted, List("Delayed", "Delayed", "Sent", "Sent"))
       eventually(parcels.read(Tracking("b")), List("Sent", "Delayed"))
       eventually(mailbox.parcels.sorted, List("a", "a", "a", "a", "b", "b"))
-      // The second event of the first instance waits for its first one.
+      // The second shipment of "a" waits for the first one.
       eventually(carrier.parcels, List("a", "b"))
       gate.open()
       eventually(carrier.parcels, List("a", "b", "a"))
@@ -82,7 +77,8 @@ abstract class IsolationSpec extends RuntimeSuite {
     val sender           = Runtime(Parcels, store.node(), FakeMailbox(), carrier)
     sender.close()
     (1 to 100).foreach(_ => send(sender, "a", crucible.hours(1)))
-    // A pause of a runtime that has nothing to do after each of them would take longer than this waits.
+    // This would take longer than the test waits if the runtime paused after each parcel, as it does when it has
+    // nothing to do.
     useRuntimes(Runtime(Parcels, store, FakeMailbox(), carrier))(eventually(carrier.parcels.size, 100, within = 5.seconds))
   }
 
@@ -94,7 +90,7 @@ abstract class IsolationSpec extends RuntimeSuite {
     useRuntimes(nodes*) {
       nodes.foreach(send(_, "a", crucible.hours(1)))
       gate.waitUntilReached()
-      // Each one comes a third of a lease after the one before it.
+      // There is a renewal for each third of a lease, so the handling has taken longer than its lease by then.
       eventually(stores.map(_.calls { case Call.Renew => }).sum >= 4, true)
       assertEquals(carrier.parcels, List("a"))
       gate.open()
@@ -151,7 +147,7 @@ abstract class IsolationSpec extends RuntimeSuite {
       eventually(ids.map(id => alarms.read(Rings(id))).distinct, List(List("ann")))
       eventually(ids.map(id => parcels.read(Tracking(id))).distinct, List(List("Sent", "Delayed")))
     }
-    // What an application leaves when it stops doesn't hold back the other one either.
+    // The work that a stopped application leaves doesn't hold back the other one either.
     useRuntimes(Runtime(Alarms, store)) {
       ids.foreach(id => send(parcels, id))
       alarms.send(Alarm("last", Alarm.Command.Set(early = false)), "bob")
@@ -159,7 +155,8 @@ abstract class IsolationSpec extends RuntimeSuite {
     }
   }
 
-  // With the real lease, so the second runtime only takes the deadlines because the new one is due sooner than its end.
+  // With the real lease, the second runtime only takes the deadlines in time because the new one is due before the end
+  // of the lease.
   test("a deadline that is scheduled while another one fires can be sent by a second runtime, and each is still sent once") {
     val shared       = newStore()
     val (slow, gate) = (shared.node(), new Gate)
@@ -174,7 +171,7 @@ abstract class IsolationSpec extends RuntimeSuite {
         eventually(other.read(Rings("a")), List("ann", "bob"))
         val takes = slow.calls { case Call.Take => }
         gate.open()
-        // The late one is done with the deadline when it looks for something else.
+        // The late runtime is done with the deadline once it looks for other work.
         eventually(slow.calls { case Call.Take => } > takes, true)
         other.send(Alarm("b", Alarm.Command.Set(early = false)), "cy")
         eventually(other.read(Rings("b")), List("cy"))
@@ -185,7 +182,7 @@ abstract class IsolationSpec extends RuntimeSuite {
 
   private val crash: PartialFunction[Call, Unit] = { case Call.Finish(_) => throw new IOException("crash") }
 
-  // With the real lease, which is longer than a test waits, so the rest of the instance can't wait for it.
+  // The real lease is longer than a test waits, so the test fails if the rest of the instance waits for its end.
   for ((interruption, failure) <- List(("a crash", crash), ("an outage", WatchedStore.down)))
     test(s"$interruption only delays the task that it interrupts, and not the rest of its instance") {
       val (store, gate)      = (newStore(), new Gate)
@@ -194,7 +191,8 @@ abstract class IsolationSpec extends RuntimeSuite {
       useRuntimes(parcels) {
         send(parcels, "a")
         eventually(parcels.read(Tracking("a")), List("Sent", "Delayed"))
-        // The view and the other policy are done with both events, so the next write that ends something is that of the carrier.
+        // Once the view and the other policy are done with both events, the next write that ends a turn is that of the
+        // carrier.
         eventually(store.calls { case Call.Finish(2) => }, 2)
         eventually(store.isIdle, true)
         gate.waitUntilReached()
@@ -207,7 +205,7 @@ abstract class IsolationSpec extends RuntimeSuite {
         send(parcels, "a")
         eventually(parcels.read(Tracking("a")), List("Sent", "Delayed", "Sent", "Delayed"))
         eventually(mailbox.parcels.size, 4)
-        // This handling, and those after it, wait for the lease.
+        // This handling and the next ones of the same policy wait for the lease.
         assertEquals(carrier.parcels.size, 1)
       }
     }

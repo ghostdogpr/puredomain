@@ -30,7 +30,7 @@ class PoliciesSpec extends CompileSuite {
   test("a policy calls the capabilities that its header names, and sends commands whose rejections it matches") {
     assertCompiles(policy("send(Counter(counter, Counter.Command.Add(Payments.charge(counter))), ())"))
     assertCompiles(policy("Mail.write(Payments.charge(counter).toString)", caps = "(Payments, Mail)"))
-    // A method that the cases share calls capabilities and sends commands as they do.
+    // A method that the cases share can call capabilities and send commands.
     assertCompiles(
       policy(
         "charge(counter): Unit",
@@ -60,7 +60,7 @@ class PoliciesSpec extends CompileSuite {
       writes,
       Error(lineOf(writes, "Mail.write"), "Mail can only be used in the cases of a policy that names it in its header, as in Policy[Mail].")
     )
-    // A runtime would look for one of the two only.
+    // A runtime would only look for one of the two.
     val both   = policy("Mail.write(counter)", caps = "Payments & Mail")
     assertErrors(
       both,

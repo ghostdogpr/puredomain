@@ -19,9 +19,7 @@ trait Mail {
 
 object Mail extends Capability[Mail]
 
-/**
-  * A seat, which one booking holds at a time. Its rule deliberately throws when a seat that isn't held is released.
-  */
+// Its rule deliberately throws when a seat that isn't held is released.
 object Seat extends Aggregate[Int, Unit] {
   final case class State(booking: Option[String]) {
     def hold(booking: String): State = State(Some(booking))
@@ -54,9 +52,6 @@ object Seat extends Aggregate[Int, Unit] {
   )
 }
 
-/**
-  * A booking of a seat, which expires when nothing confirms or refuses it within 10 minutes.
-  */
 object Booking extends StateMachine[String, Unit] {
   enum State {
     case New
@@ -97,9 +92,7 @@ object Booking extends StateMachine[String, Unit] {
   }
 }
 
-/**
-  * Holds the seat of each booking, charges it once its seat is held, and writes to whom it is confirmed.
-  */
+// Holds the seat of each booking, then charges it, then writes to the customer.
 object BoxOffice extends Policy[(Payments, Mail)] {
   val on = from(Booking) {
     case (booking, Booking.Event.Requested(seat)) =>

@@ -90,7 +90,7 @@ class StateMachinesSpec extends CompileSuite {
                                         |    case Idle | Playing(0)   => { case Stop => Done }
                                         |    case Idle                => { case Stop => Idle }""".stripMargin)
     assertErrors(mixed, neverApplies(mixed, "case Idle                =>", "Stop in Idle is", "case Idle | Playing(0)"))
-    // Cases on one line are one place, so their commands are named together, even past four of them.
+    // Cases on one line are in one place, so their commands are named together.
     val line  = machine(
       transitions = """case Idle        => { case Start => Playing(0); case Pause | Stop | Seek | Eject | Load => Done }
                       |    case Playing(at)  => { case Stop => Done }
@@ -528,7 +528,7 @@ class StateMachinesSpec extends CompileSuite {
     )
   }
 
-  // The ticket from the StateMachine Scaladoc.
+  // The ticket of README.md.
   private def ticket(open: String): String =
     s"""package snippet
        |

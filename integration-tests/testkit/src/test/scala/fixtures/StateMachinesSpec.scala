@@ -169,7 +169,7 @@ class StateMachinesSpec extends munit.FunSuite {
   }
 
   test("a state whose name is a word or an id of Mermaid is declared with an id") {
-    // Mermaid draws _Muted_ in italics, and reads the LR of LRU with a line before it that ends with "direction".
+    // Mermaid draws _Muted_ in italics, and misreads the LR of LRU after a line that ends with "direction".
     for (name <- List("Note", "root", "root_start", "_Muted_", "LRU")) {
       val graph = crucible.Graph(name, List(name, "Noted"), List(crucible.Graph.Transition(name, "Save", List("Noted"), Nil, Nil)))
       assert(graph.mermaid.linesIterator.contains(s"  state \"${name.replace("_", "#95;")}\" as s0"), graph.mermaid)

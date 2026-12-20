@@ -118,9 +118,6 @@ class InvariantsSpec extends munit.FunSuite {
   }
 }
 
-/**
-  * An aggregate with a bug in its rule.
-  */
 object Broken extends Aggregate[String, Unit] {
   type State = Int
 

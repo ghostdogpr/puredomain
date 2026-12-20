@@ -51,7 +51,7 @@ class DeadlinesSpec extends munit.FunSuite {
   test("commands that are always due don't hold back a policy that is due too") {
     val runtime = TestRuntime(Alarms)
     runtime.send(Alarm("tea", Alarm.Command.Repeat))
-    // It would give up after 100.
+    // Without the stop, it gives up after 100 rings.
     assertEquals(runtime.state(Alarm, "tea"), Alarm.State(rings = 1, isOn = false))
   }
 
@@ -64,9 +64,7 @@ class DeadlinesSpec extends munit.FunSuite {
   }
 }
 
-/**
-  * An alarm that rings later, or again and again at once, until it is stopped or gives up.
-  */
+// Rings later, or again and again at once, until it is stopped or gives up.
 object Alarm extends Aggregate[String, Unit] {
   final case class State(rings: Int, isOn: Boolean) {
     def ring: State = copy(rings = rings + 1)

@@ -11,16 +11,11 @@ import org.testcontainers.postgresql.PostgreSQLContainer
 
 import crucible.postgres.PostgresStore
 
-/**
-  * Postgres in Docker, with a schema for each store and a pool of connections for each node, which are closed after each
-  * test.
-  */
+// Postgres in Docker. Each store has its own schema and each node its own pool, which is closed after each test.
 trait Postgres extends munit.FunSuite with Stores {
   private val pools = new ConcurrentLinkedQueue[HikariDataSource]
 
-  /**
-    * The isolation level of the pools, unless it is the one that Postgres has by default.
-    */
+  // The isolation level of the pools, or None for the default one of Postgres.
   protected def isolation: Option[String] = None
 
   def open(): () => PostgresStore = {
@@ -28,18 +23,14 @@ trait Postgres extends munit.FunSuite with Stores {
     () => connect(Postgres.pool(schema, isolation))
   }
 
-  /**
-    * A store whose tables exist, for a role that can only read and write them.
-    */
+  // A store whose tables exist, for a role that can only read and write them.
   protected def openAsWriter(): PostgresStore = {
     val schema = Postgres.schema()
     connect(Postgres.pool(schema, isolation)): Unit
     connect(Postgres.pool(schema, isolation, role = Some(Postgres.writer(schema))))
   }
 
-  /**
-    * A store, and one whose schema comes before that of the first one in the schemas that its connections search.
-    */
+  // Two stores. The connections of the second one search its own schema, then that of the first one.
   protected def openInFrontOfAnother(): (PostgresStore, PostgresStore) = {
     val (first, second) = (Postgres.schema(), Postgres.schema())
     (connect(Postgres.pool(first, isolation)), connect(Postgres.pool(s"$second,$first", isolation)))
@@ -61,7 +52,7 @@ object Postgres {
   // One for each test JVM, which Testcontainers stops when the JVM exits.
   private lazy val container: PostgreSQLContainer = {
     val container = new PostgreSQLContainer("postgres:19-alpine")
-      // It takes most of the time to start otherwise.
+      // Otherwise, syncing files to the disk takes most of the time of its start.
       .withEnv("POSTGRES_INITDB_ARGS", "--no-sync")
       .withCommand("postgres", "-c", "max_connections=500", "-c", "fsync=off", "-c", "synchronous_commit=off")
     container.start()
@@ -94,7 +85,7 @@ object Postgres {
     config.setUsername(container.getUsername)
     config.setPassword(container.getPassword)
     config.addDataSourceProperty("currentSchema", schema)
-    // As some applications do, so that a change that isn't in a transaction is lost.
+    // Some applications disable it, and a change that isn't in a transaction is then lost.
     config.setAutoCommit(false)
     config.setMaximumPoolSize(8)
     config.setMinimumIdle(0)

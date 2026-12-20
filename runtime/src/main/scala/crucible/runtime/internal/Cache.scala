@@ -5,10 +5,8 @@ import java.util.concurrent.atomic.AtomicLong
 
 import scala.concurrent.duration.*
 
-/**
-  * The instances that a runtime used lately, each with its version. Another runtime may have changed one since, so what is
-  * decided on it is checked against the store.
-  */
+// The instances that a runtime used lately. Another runtime may have changed them since, so a decision on one is always
+// checked against the store.
 final private[runtime] class Cache[K, S] {
   import Cache.*
 
@@ -17,9 +15,7 @@ final private[runtime] class Cache[K, S] {
 
   def get(key: K): Option[Snapshot[S]] = Option(entries.get(key)).map(_.snapshot)
 
-  /**
-    * Keeps `snapshot`, unless a newer one was kept meanwhile, and returns it.
-    */
+  // Keeps the newest of the two snapshots.
   def put(key: K, snapshot: Snapshot[S]): Snapshot[S] = {
     val now  = System.nanoTime()
     entries.merge(key, Entry(snapshot, now), (old, next) => if (old.snapshot.version > next.snapshot.version) old.copy(usedAt = now) else next): Unit
@@ -31,7 +27,7 @@ final private[runtime] class Cache[K, S] {
 
 private[runtime] object Cache {
 
-  // How long an instance is cached after its last use.
+  // How long an instance stays after its last use.
   private val Keep = 1.minute
 
   final case class Snapshot[+S](version: Long, state: S)

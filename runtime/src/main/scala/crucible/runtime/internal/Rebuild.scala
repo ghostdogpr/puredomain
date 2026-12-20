@@ -6,18 +6,16 @@ import crucible.Decider
 import crucible.runtime.Store
 import crucible.runtime.Store.*
 
-/**
-  * Fills `view`, one version of a view, from the histories of `aggregate`, each with `fold`. Creating one starts it, unless a runtime
-  * has started it before.
-  */
+// Fills one version of a view from the histories of one aggregate. Creating it starts it, unless a runtime has already
+// done so.
 final private[runtime] class Rebuild(store: Store, aggregate: String, view: String)(fold: (id: String) -> Unit) {
   private val directory        = Records.directory(aggregate)
-  // How many instances were listed when the rebuild started. The view is ready once the first pass has done them, so that new ones can't
-  // delay this.
+  // How many instances were listed when the rebuild started. The view can be read once the first pass has folded these,
+  // so new instances don't delay it.
   private val target: Key      = Key(Records.name("rebuild", view), directory.id)
   private val first: Task      = pass("first")
-  // It finds the events of the servers that didn't know this version yet when the first one started, such as those that a deployment
-  // replaces, since they don't wake the task of the view.
+  // Runs an hour later. The events that older nodes save during a deploy don't wake the task of this version of the
+  // view, so this pass finds them.
   private val second: Task     = pass("second")
   @volatile private var isDone = start()
 
@@ -36,9 +34,9 @@ final private[runtime] class Rebuild(store: Store, aggregate: String, view: Stri
     else {
       val count = current.get(directory).fold(0L)(_.version)
       val later = second.delivery(directory.id, Vector.empty, Wake.Set(Some(1.hour)))
-      // With nothing to fill, the first events are left to the task of the view, whose failures a test expects.
+      // With nothing to fill, the task of the view folds the first events. A test then sees its failures.
       val wakes = if (count == 0L) later else first.delivery(directory.id, Vector.empty) ++ later
-      // It conflicts if another runtime has started the passes meanwhile.
+      // Conflicts if another runtime has just started the rebuild.
       store.write(wakes + (target -> Change(expect = Some(0L), put = Some(Records.position.encode(count))))) && count == 0L
     }
   }

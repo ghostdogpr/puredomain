@@ -4,17 +4,12 @@ import crucible.*
 
 final case class OrderId(value: String)
 
-/**
-  * An exact amount of money, in cents.
-  */
+// An exact amount, in cents.
 final case class Money(cents: BigInt) {
   def +(other: Money): Money  = Money(cents + other.cents)
   def *(quantity: Int): Money = Money(cents * quantity)
 }
 
-/**
-  * A customer's order.
-  */
 object Order extends Aggregate[OrderId, Customer] {
   enum Event {
     case Placed(customer: Customer, items: Map[Sku, Int], total: Money)

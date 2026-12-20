@@ -4,10 +4,7 @@ import crucible.*
 
 final case class Guest(name: String)
 
-/**
-  * A hotel room, booked by the guest who sends Book. It deliberately lets a guest book a room that another guest
-  * booked.
-  */
+// It deliberately lets a guest book a room that another guest has booked.
 object Room extends Aggregate[Int, Guest] {
   final case class State(guest: Option[String]) {
     def book(name: String): State = State(Some(name))

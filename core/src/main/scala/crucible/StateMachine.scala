@@ -5,9 +5,8 @@ import scala.language.experimental.safe
 import crucible.internal.Macros
 
 /**
-  * An aggregate whose state is a state machine. Its header names the type of its ids, `I`, and of the contexts it
-  * reads, `C`, as an [[Aggregate]]'s does. Its states are the cases of `State`, and its commands are the cases of
-  * `Command`. `machine` declares the transitions as a case for each state, whose body is a case for each command:
+  * An aggregate that is always in one of a few named states. `State` and `Command` are enums or sealed types. `machine`
+  * declares, for each state, the commands that it accepts and the states that they lead to:
   * {{{
   * import crucible.*
   *
@@ -40,55 +39,43 @@ import crucible.internal.Macros
   *   }
   * }
   * }}}
-  * A caller sends a command as a [[Request]], such as `Delivery(order, Pack(2))`, and asks queries as with an
-  * aggregate. A command that the current state doesn't accept is rejected with `NotAllowed`. A state that no case
-  * names, such as `Cancelled`, is final. Problems of the graph, such as a state that can't be reached or a case that
-  * never applies, are compile errors.
+  * A caller sends a command as `Delivery(order, Pack(2))`. A command that the current state doesn't accept is rejected
+  * with `NotAllowed`. A state that no case names, such as `Cancelled`, is final. A state that can't be reached and a
+  * case that never applies are compile errors.
   *
-  * A command that a case doesn't accept, by its pattern or its guard, falls through to the next case that matches the
-  * state. A transition that rejects the command ends the decision. When Bob sends `Assign("")` to a ticket, this
-  * assigns him:
-  * {{{
-  * case Open => { case Assign(name) if name.nonEmpty => Assigned(name) }
-  * case Open => { case Assign(_) => Assigned(context.name) }
-  * }}}
-  * Without the second case, the command is rejected with `NotAllowed`. This rejects it with `MissingName`:
-  * {{{
-  * case Open => {
-  *   case Assign(name) =>
-  *     ensure(name.nonEmpty, MissingName)
-  *     Assigned(name)
-  * }
-  * }}}
-  * A transition that several states share is declared once, in a case such as `Waiting | Packed(_)`, `_: Active` for a
-  * sealed group or `_` for every state that a case names. A transition that stays in the current state returns `state`.
-  * A transition can call a [[Decider.Rule]], and the graph shows its rejections.
+  * Several states can share a case, such as `Waiting | Packed(_)`, `_: Active` for a sealed group, or `_` for every
+  * state that another case names. A transition that returns `state` stays in the current state. Before it returns, a
+  * transition can emit events with `emit` and send a command to its own instance later with `schedule`.
   *
-  * A transition can emit events of the `Event` type with `emit`, and send a command to its own instance later with
-  * `schedule`, before it returns the next state.
+  * When the pattern or the guard of a case doesn't accept a command, the next case that matches decides. When a
+  * transition rejects the command, no other case is tried. Use a guard when another case should decide, and `ensure`
+  * when the caller should know what is wrong.
   */
 trait StateMachine[I, C] extends StateKeeper {
   final type Id      = I
   final type Context = C
 
   /**
-    * The rejections of the transitions, other than `NotAllowed`. A state machine that rejects nothing declares none.
+    * The rejections of the transitions, besides `NotAllowed`. Leave it out if there are none.
     */
   type Error
 
   /**
-    * The commands: an enum, a sealed trait or a sealed abstract class, whose cases don't extend one another.
+    * The commands, as an enum or a sealed type.
     */
   type Command
 
   final type AnyCommand = Command
 
+  /**
+    * The transitions, which `states` declares, as in `val machine = states(Waiting) { ... }`.
+    */
   def machine: Machine[State, Command, Error, Event, Context, Id]
 
   final def initial: State = machine.initial
 
   /**
-    * The state machine as a Mermaid state diagram, which GitHub and many documentation tools draw.
+    * The state machine as a Mermaid diagram, which GitHub and many other tools draw.
     */
   final def mermaid: String = machine.graph.mermaid
 
@@ -98,13 +85,12 @@ trait StateMachine[I, C] extends StateKeeper {
   final type NotAllowed = crucible.NotAllowed[State, Command]
 
   /**
-    * Builds and matches a [[crucible.NotAllowed]] of this state machine.
+    * Builds and matches a `NotAllowed` of this state machine.
     */
   final val NotAllowed: crucible.NotAllowed.type = crucible.NotAllowed
 
   /**
-    * The request that sends `command` to the instance whose id is `id`, as in `Delivery(order, Pack(2))`. It is rejected
-    * with `NotAllowed` or an `Error`, and replies nothing.
+    * The request that sends `command` to the instance `id`, as in `Delivery(order, Pack(2))`.
     */
   final def apply(id: Id, command: Command): Request[this.type, NotAllowed | Error, Unit] =
     new Request[this.type, NotAllowed | Error, Unit](this)(id, command) {
@@ -117,7 +103,7 @@ trait StateMachine[I, C] extends StateKeeper {
   final private[crucible] def request(id: Id, command: Command): Request[this.type, Any, Any] = apply(id, command)
 
   /**
-    * The state machine that starts in `initial` and whose transitions are `cases`, as described above.
+    * The state machine that starts in `initial` and whose transitions are `cases`.
     */
   final protected inline def states(inline initial: State)(
     inline cases: Transitions[State, Command, Error, Event, Context, Id]
@@ -125,6 +111,6 @@ trait StateMachine[I, C] extends StateKeeper {
 }
 
 /**
-  * The rejection of a `command` that a state machine's current `state` doesn't accept.
+  * The rejection of a `command` that the current `state` of a state machine doesn't accept.
   */
 final case class NotAllowed[+S, +C](state: S, command: C)

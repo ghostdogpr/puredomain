@@ -4,10 +4,7 @@ import java.time.Instant
 
 import crucible.*
 
-/**
-  * The points of each member, derived from what they earn and spend. Earning deliberately accepts points that aren't
-  * positive, so that its rule breaks.
-  */
+// Earning deliberately accepts points that aren't positive, so that its rule breaks.
 object Points extends EventSourced[String, Unit] {
   final case class State(balance: Int) {
     def earn(points: Int): State  = State(balance + points)
@@ -49,10 +46,7 @@ object Points extends EventSourced[String, Unit] {
   )
 }
 
-/**
-  * The friends that a member referred, each once. It deliberately lets members refer themselves, and any number of friends
-  * at once, so that its rules break.
-  */
+// It deliberately lets members refer themselves, and several friends at once, so that its rules break.
 object Referral extends Aggregate[String, Unit] {
   final case class State(friends: List[String]) {
     def refer(friend: String): State = State(friends :+ friend)
@@ -85,9 +79,6 @@ object Referral extends Aggregate[String, Unit] {
   )
 }
 
-/**
-  * A member's card, which can be blocked.
-  */
 object Card extends StateMachine[String, Unit] {
   enum State {
     case Active
@@ -114,9 +105,7 @@ object Card extends StateMachine[String, Unit] {
   }
 }
 
-/**
-  * What happened to each member, in order. A referral is listed for both members.
-  */
+// What happened to each member. A referral is listed for both members.
 object Activity extends View[String, List[String]] {
   def initial = Nil
 
@@ -132,9 +121,6 @@ object Activity extends View[String, List[String]] {
   }
 }
 
-/**
-  * The points that each member earned, whatever they spent.
-  */
 object Earnings extends View[String, Int] {
   def initial = 0
 
@@ -143,10 +129,8 @@ object Earnings extends View[String, Int] {
   }
 }
 
-/**
-  * The last change to the points of each member. Its second fold matches every event, but only folds those that the
-  * first one doesn't.
-  */
+// The last change to the points of each member. The second fold matches every event, but only gets those that the first
+// one doesn't match.
 object LastChange extends View[String, String] {
   def initial = ""
 
@@ -157,9 +141,7 @@ object LastChange extends View[String, String] {
   }
 }
 
-/**
-  * When each member earned points or referred someone, and whether they earned them on the first day.
-  */
+// When each member earned points or referred someone, and whether it was on the first day.
 object Timeline extends View[String, List[(String, Instant)]] {
   def initial = Nil
 
@@ -175,9 +157,7 @@ val Timelines = Model(Points, Referral)(Timeline)
 
 val Loyalty = Model(Points, Referral, Card)(Activity, Earnings, LastChange)
 
-/**
-  * Gives each member two bonuses for each friend they refer.
-  */
+// Gives two bonuses for each friend that a member refers.
 object Bonus extends Policy[Unit] {
   val on = from(Referral) {
     case (member, Referral.Event.Referred(_)) =>

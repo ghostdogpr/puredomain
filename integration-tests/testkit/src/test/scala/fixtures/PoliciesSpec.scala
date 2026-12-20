@@ -62,7 +62,7 @@ class PoliciesSpec extends munit.FunSuite {
         assertEquals(Set(paid, told, other, otherTold).size, 4)
       case calls                                                            => fail(s"three calls of each were expected: $calls")
     }
-    // The command that the policy sends between its calls is applied once.
+    // The command that is sent between the calls is applied once.
     assertEquals(runtime.query(Refund.transfers("ann")), Right(List("t-ann-10")))
   }
 
@@ -79,7 +79,7 @@ class PoliciesSpec extends munit.FunSuite {
     val runtime   = TestRuntime(Refunding, transfers, new FakeNotices)
     transfers.isDown = true
     assertEquals(runtime.send(Refund("ann", Refund.Command.Ask(10))), Right(()))
-    // It tries three times, waiting a second, then two.
+    // The policy makes three attempts, and waits 1 second, then 2.
     val tries     = List(0.seconds, 1.second, 1.second, 1.second, 1.hour).map { wait =>
       runtime.advance(wait)
       (transfers.calls.size, runtime.deadLetters.size)
@@ -131,7 +131,7 @@ class PoliciesSpec extends munit.FunSuite {
     assertEquals(transfers.calls.map(_.amount).toList, List(10, 10, 5))
     transfers.isDown = true
     runtime.advance(2.seconds)
-    // The first event is a dead letter, so the second one gets its first try.
+    // The first event is a dead letter, so the second one gets its first attempt.
     assertEquals((runtime.deadLetters.map(_.event), transfers.calls.map(_.amount).toList), (List("Asked(10)"), List(10, 10, 5, 10, 20)))
     transfers.isDown = false
     runtime.advance(1.second)
@@ -288,9 +288,7 @@ object `Add mail` extends Policy[Mail] {
   val on = from(Task) { case (task, Task.Event.Added) => Mail.write(task, "added") }
 }
 
-/**
-  * Pays each refund in two transfers, through a method.
-  */
+// Pays each refund in two transfers, through a method.
 object Halves extends Policy[(Transfers, Notices)] {
   private def pay(refund: String, amount: Int): Handling[Unit] = {
     Transfers.transfer(refund, amount): Unit

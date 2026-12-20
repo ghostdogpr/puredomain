@@ -4,10 +4,7 @@ import crucible.*
 
 final case class Item(sku: String, price: Int)
 
-/**
-  * An order that is placed, paid, shipped and delivered, or cancelled before it is paid, or refunded once paid. Refunds
-  * add up, and the one that reaches the amount paid ends the order.
-  */
+// Refunds add up, and the one that reaches the amount paid ends the order.
 object Order extends StateMachine[String, Unit] {
   enum State {
     case Draft(items: List[Item])
@@ -73,10 +70,10 @@ object Order extends StateMachine[String, Unit] {
     }
   }
 
-  // A rejection held in an Either shows in the graph as the cases of its left type.
+  // The graph shows the rejection of an Either as the cases of its left type.
   private def checkPrice(item: Item): Either[InvalidPrice, Item] = if (item.price <= 0) Left(InvalidPrice(item.price)) else Right(item)
 
-  // A helper's rejections show in the graph as the cases of the Read it returns, and its targets as the cases of its reply type.
+  // The graph shows the rejections and the targets of a method as the cases in its result type.
   private def pay(items: List[Item], amount: Int, paid: Int): Read[WrongAmount, Paid] = {
     ensure[WrongAmount](paid == amount, WrongAmount(amount, paid))
     Paid(items, amount, 0)

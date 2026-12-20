@@ -2,10 +2,7 @@ package fixtures
 
 import crucible.*
 
-/**
-  * A gift card that is loaded once and spent until nothing is left. Spending deliberately doesn't check the balance, so
-  * that a card can be left with a negative balance.
-  */
+// Spending deliberately doesn't check the balance, so that it can become negative.
 object Gift extends StateMachine[String, Unit] {
   enum State {
     case Blank

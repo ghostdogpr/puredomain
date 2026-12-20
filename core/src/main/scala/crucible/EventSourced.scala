@@ -6,8 +6,8 @@ import scala.language.experimental.safe
 import purelogic.{Abort, EventSourcing, Reader, StateReader, Writer}
 
 /**
-  * An aggregate whose state is derived from its events. A command decides which events to emit, and `evolve` gives the
-  * state that each event leaves. It is written as an [[Aggregate]] is, without setting the state:
+  * An aggregate that records events and computes its state from them. Its commands emit events instead of setting the
+  * state, and `evolve` gives the state after each event:
   * {{{
   * object Inventory extends EventSourced[Sku, Unit] {
   *   final case class State(stock: Int) {
@@ -30,27 +30,27 @@ import purelogic.{Abort, EventSourcing, Reader, StateReader, Writer}
   *   }
   * }
   * }}}
-  * After `emit`, `state` reads the state that the event leaves. A rejected command emits nothing. A runtime keeps the
-  * events of each instance, and replays them to find its state.
+  * After `emit`, `state` is already the new state. A rejected command emits nothing. A runtime stores all the events of
+  * each instance. The rest works as in an [[Aggregate]].
   */
 trait EventSourced[I, C] extends Commands[I, C] {
 
-  // Opaque, so that a command can't use PureLogic's operations on it to change the state without `evolve`.
+  // Opaque, so that a command can't change the state without `evolve` by using PureLogic's operations.
   protected opaque type Emission <: caps.ExclusiveCapability = EventSourcing[Event, State, Nothing]
 
   /**
-    * What deciding a command can do: emit events, schedule commands, read the state, reject the command with an `E`, and
-    * read the context and the id.
+    * The result type of a method that decides a command. The method replies an `A` or rejects with an `E`. It can read
+    * the state, emit events and schedule commands.
     */
   type Decide[+E, +A] = (Emission, StateReader[State], Abort[E], Reader[Call[Context, Id]], Writer[Deadline[AnyCommand]]) ?-> A
 
   /**
-    * The state that `event` leaves, from the state before it.
+    * The state after `event`, when `state` is the one before it.
     */
   def evolve(state: State, event: Event): State
 
   /**
-    * Emits `event`, so that the state becomes the one that `evolve` gives.
+    * Records `event` and updates the state with `evolve`.
     */
   final protected def emit(event: Event)(using @implicitNotFound(Decider.outsideDecision) sourcing: Emission): Unit =
     sourcing.writeEvent(event)(using evolution)

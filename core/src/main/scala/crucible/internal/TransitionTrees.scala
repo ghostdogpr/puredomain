@@ -2,15 +2,14 @@ package crucible.internal
 
 import scala.quoted.*
 
-/**
-  * Splits the transitions given to `states` into the capabilities and the state that they receive, and the outer cases, and fails
-  * with a compile error when they have another shape. Both [[MachineReader]] and [[MachineCodegen]] use it.
-  */
+// Splits the transitions that the user gives to `states` into their parts, or fails with a compile error when they have
+// another shape.
 private[crucible] object TransitionTrees {
 
   type Capabilities[Symbol] = (reader: Symbol, abort: Symbol, call: Symbol, writer: Symbol, deadlines: Symbol)
 
-  // The case of a state, with the command that its body receives, the type of the next state and the cases of this command.
+  // `command` is the parameter of the function that matches the commands of a state, and `next` is the type of its
+  // result.
   type Outer[CaseDef, Symbol, TypeTree] = (state: CaseDef, command: Symbol, next: TypeTree, commands: List[CaseDef])
 
   def transitions(using q: Quotes)(
@@ -34,7 +33,7 @@ private[crucible] object TransitionTrees {
       },
       t.pos
     )
-    // The cases that a function of one parameter matches its argument with, and what it gives.
+    // The parts of a function that matches its only parameter.
     def casesOf(f: Term)(invalid: Term => Nothing): (input: Symbol, result: TypeTree, cases: List[CaseDef]) = f match {
       case Block(List(DefDef(_, List(TermParamClause(List(input))), result, Some(body))), Closure(_, _)) =>
         peel(body) match {
@@ -57,7 +56,8 @@ private[crucible] object TransitionTrees {
     }
   }
 
-  // A call of an inline method with arguments is kept, since what it is depends on them.
+  // Removes what the compiler puts around a term. A call of an inline method with arguments stays, since its result
+  // depends on them.
   def peel(using q: Quotes)(t: q.reflect.Term): q.reflect.Term = {
     import q.reflect.*
     t match {

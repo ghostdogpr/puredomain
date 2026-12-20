@@ -7,22 +7,21 @@ import scala.language.implicitConversions
 import crucible.internal.Macros
 
 /**
-  * Lets the cases of a [[Policy]] call the capability `T` by its name. `T` is a plain trait, and its companion object
-  * extends `Capability[T]`:
+  * Lets a [[Policy]] call the capability `T` by its name. `T` is a plain trait, whose companion object extends
+  * `Capability[T]`:
   * {{{
   * trait Payments {
   *   def charge(order: OrderId, customer: Customer)(using CallKey): Payment
   * }
   * object Payments extends Capability[Payments]
   * }}}
-  * In a policy whose header names `Payments`, `Payments.charge(order, customer)` calls the implementation that the
-  * runtime was given.
+  * A policy that names `Payments` in its header can call `Payments.charge(order, customer)`, which runs the
+  * implementation given to the runtime.
   *
-  * What an implementation throws reaches the policy, and the runtime retries the handling of the event unless the policy
-  * catches it. Since a handling can run again, an implementation returns the original result for a [[CallKey]] that it
-  * was given before, as its provider does for an idempotency key. Outcomes that the policy handles, such as a declined
-  * payment, are values. Since the runtime waits for each call, an implementation throws when its provider doesn't answer
-  * in time.
+  * An implementation returns the outcomes that the policy handles, such as a declined card, as values. When it throws,
+  * the runtime tries the event again later, unless the policy catches the exception. The runtime waits for each call,
+  * so an implementation must also throw when its provider takes too long. It must return the original result for a
+  * [[CallKey]] that it has already seen.
   */
 trait Capability[T]
 

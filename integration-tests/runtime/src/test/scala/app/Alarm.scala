@@ -2,9 +2,7 @@ package app
 
 import crucible.*
 
-/**
-  * An alarm that rings after a delay, after a first try that is rejected if it is set `early`.
-  */
+// Rings after a delay. If it is set `early`, it first schedules a command that is rejected.
 object Alarm extends Aggregate[String, String] {
   type State = Unit
 

@@ -5,9 +5,7 @@ import scala.concurrent.duration.FiniteDuration
 
 import crucible.runtime.Store.*
 
-/**
-  * A store in memory, whose wake times are in the milliseconds of `clock`.
-  */
+// `clock` gives the time in milliseconds.
 final private[crucible] class InMemoryStore(clock: () -> Long) extends Store {
   import InMemoryStore.*
 
@@ -20,7 +18,7 @@ final private[crucible] class InMemoryStore(clock: () -> Long) extends Store {
 
   def read(stream: Key, after: Long, limit: Int): Vector[Entry] = Cell.after(after, data.cell(stream).entries).take(limit)
 
-  // One write or take at a time, since a take that looks at many keys would be done again for ever while others write.
+  // Writes and takes run one at a time, since a take that tried again after each write could go on forever.
   def write(changes: Map[Key, Change]): Boolean = synchronized {
     val isExpected = changes.forall((key, change) => change.expect.forall(_ == data.cell(key).value.version))
     if (isExpected) {
@@ -47,23 +45,18 @@ final private[crucible] class InMemoryStore(clock: () -> Long) extends Store {
       case (key, _) =>
         val before = current.cell(key)
         val value  = before.value.copy(version = before.value.version + 1)
-        // Removed first, so that it comes after the others that are due at the same time, even if it is always due.
+        // Moves the key after those that are due at the same time, so that one that is always due doesn't hold them
+        // back.
         data = Data(current.cells.updated(key, before.copy(value = value)), (current.wakes - key).updated(key, now + lease.toMillis))
         Claim(key, value)
     }
   }
 
-  /**
-    * When the next key can be taken, which is in the past if one can be taken now.
-    */
+  // The earliest wake time, which is in the past if a key can be taken now.
   def nextWake: Option[Long] = data.wakes.valuesIterator.minOption
 }
 
 private[crucible] object InMemoryStore {
-
-  /**
-    * What a key has besides its wake time.
-    */
   final private case class Cell(value: Value, entries: Vector[Entry]) {
     def write(change: Change): Cell =
       Cell(
@@ -75,12 +68,12 @@ private[crucible] object InMemoryStore {
   private object Cell {
     val Empty: Cell = Cell(Value(0L, None), Vector.empty)
 
-    // The positions follow each other, so it doesn't look at the entries that it drops.
+    // The positions are consecutive, so this computes how many entries to drop.
     def after(position: Long, entries: Vector[Entry]): Vector[Entry] =
       entries.drop(entries.headOption.fold(0L)(first => position - first.position + 1).max(0L).min(entries.size).toInt)
   }
 
-  // The wake times are in the order in which they were added, so that a test runs in the same order each time.
+  // A TreeSeqMap keeps the keys in the order in which they were added, so that a test always runs in the same order.
   final private case class Data(cells: Map[Key, Cell], wakes: TreeSeqMap[Key, Long]) {
     def cell(key: Key): Cell = cells.getOrElse(key, Cell.Empty)
   }

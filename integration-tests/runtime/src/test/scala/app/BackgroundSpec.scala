@@ -37,8 +37,8 @@ abstract class BackgroundSpec extends RuntimeSuite {
     }
   }
 
-  // Closes the runtime that `open` opens on `store` during its first call `at`, after `meanwhile`. The call swallows the
-  // interruption. It returns how many calls the runtime made after this one, besides those that look for work.
+  // Closes the runtime that `open` opens on `store` during its first call `at`, after `meanwhile`. The call swallows
+  // the interruption. Returns how many calls the runtime made after this one, besides those that look for work.
   private def closeDuring(at: Call, store: WatchedStore, meanwhile: => Unit = ())(open: => AutoCloseable): Int = {
     def calls  = store.calls { case call if call != Call.Take => }
     val gate   = new Gate
@@ -83,7 +83,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
     sender.close()
     List("ann", "bob").foreach(member => Abort(sender.send(Referral(member, Referral.Command.Refer(List("zoe"))))): Unit)
     val stores = List.fill(2)(store.node())
-    // Each has read the value by then.
+    // The two runtimes meet here before their first write, when each has read the value.
     val reads  = new CyclicBarrier(2)
     stores.foreach { store =>
       val isFirst = new AtomicBoolean(true)
@@ -122,12 +122,12 @@ abstract class BackgroundSpec extends RuntimeSuite {
       eventually(nodes.map(_.read(Reminded("ann")).size).distinct, List(10))
       eventually(nodes.map(_.read(Reminded("bob")).size).distinct, List(10))
       val (forAnn, forBob) = topics.zipWithIndex.partitionMap((topic, n) => if (n % 2 == 0) Left(topic) else Right(topic))
-      // By the clock of the nodes.
+      // The nodes count the delay from this clock.
       val sent             = System.currentTimeMillis()
       start("later", second, "cat"): Unit
       eventually(nodes.head.read(Reminded("cat")), List("later"))
       assert(System.currentTimeMillis() - sent >= 1000)
-      // The others weren't sent again meanwhile.
+      // The other reminders weren't sent again meanwhile.
       assertEquals(nodes.head.read(Reminded("ann")).sorted, forAnn.sorted)
       assertEquals(nodes.head.read(Reminded("bob")).sorted, forBob.sorted)
     }
@@ -157,14 +157,14 @@ abstract class BackgroundSpec extends RuntimeSuite {
     useRuntimes(old) {
       Abort(b.send(Card("ann", Card.Command.Block("lost")))): Unit
       b.send(Points("bob", Earn(1))): Unit
-      // The events of the card came first.
+      // The card was blocked first, so the older runtime has had time to take its event.
       eventually(b.read(Activity("bob")), List("earned 1"))
       useRuntimes(Runtime(Loyalty, store.node()))(eventually(b.read(Activity("ann")), List("blocked: lost")))
     }
   }
 
   test("views that always fail, even with an error that isn't an exception, don't hold back other instances or other views") {
-    // What failed can be claimed again at once.
+    // With such a short lease, a task that failed can be claimed again at once.
     val faulty = Runtime.withLease(1.milli)(Faulty, newStore())
     useRuntimes(faulty) {
       ("broken" +: (1 to 10).map(n => s"bad $n")).foreach(id => faulty.send(Fault(id, Fault.Command.Divide(1))): Unit)
@@ -185,14 +185,15 @@ abstract class BackgroundSpec extends RuntimeSuite {
     val isFirst                    = new AtomicBoolean(true)
     store.before = {
       case Call.Finish(_) =>
-        // So that the other one is due after it.
+        // The other reminder must be due after this one.
         if (isFirst.getAndSet(false)) start("quiet")
         other.send(Reminder("busy", Reminder.Command.Remind), "bob")
     }
     useRuntimes(Runtime(Reminders, store))(eventually(other.read(Reminded("ann")), List("quiet")))
   }
 
-  // A runtime that is held before it reads works on the latest values, so only its claim tells that it is late.
+  // When the late runtime is held before it reads, it then reads the latest values, and only its claim tells that it is
+  // late.
   private def testLate(what: String, at: Call = Call.Get)(body: (WatchedStore, WatchedStore, Gate) => Unit): Unit =
     test(s"a runtime that is late $what changes nothing after another one did it") {
       val shared = newStore()
@@ -210,11 +211,11 @@ abstract class BackgroundSpec extends RuntimeSuite {
       useRuntimes(Runtime(Activities, slow)) {
         other.send(Points("ann", Earn(1))): Unit
         gate.waitUntilReached()
-        // An event that the late one didn't take, so that it would lose it by writing what it read.
+        // If the late runtime wrote its values, this event would be lost, or the first one would be folded twice.
         other.send(Points("ann", Earn(2))): Unit
         slow.endLeases()
         useRuntimes(Runtime(Activities, shared))(eventually(values, List("earned 1", "earned 2")))
-        // The late one is the only one left to fold this one.
+        // Only the late runtime is left to fold this event.
         other.send(Points("ann", Earn(3))): Unit
         gate.open()
         eventually(values, List("earned 1", "earned 2", "earned 3"))
@@ -232,7 +233,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
       useRuntimes(other)(eventually(other.read(Rings("a")), List("ann")))
       val claims = slow.calls { case Call.Take => }
       gate.open()
-      // `a` is done with the deadline when it claims something else, then folds what is left.
+      // `a` is done with the deadline once it looks for other work. It then folds what is left.
       eventually(slow.calls { case Call.Take => } > claims, true)
       b.send(Alarm("b", Alarm.Command.Set(early = false)), "bob")
       eventually(b.read(Rings("b")), List("bob"))
@@ -252,7 +253,8 @@ abstract class BackgroundSpec extends RuntimeSuite {
       val other                   = Runtime(Alarms, shared)
       other.close()
       other.send(Alarm("a", Alarm.Command.Set(early = false)), "ann")
-      // Either runtime sends this one after the first one, if it is still due, and folds it after what the first one did.
+      // The stores take the key that is due first. Once this alarm has rung, the first one has rung too if it was still
+      // due.
       def ringAnother(id: String) = {
         other.send(Alarm(id, Alarm.Command.Set(early = false)), "cy")
         eventually(other.read(Rings(id)), List("cy"))
@@ -266,7 +268,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
           if (changed) other.send(Alarm("a", Alarm.Command.Ring), "bob")
           val takes = slow.calls { case Call.Take => }
           late.open()
-          // The late one is done with the deadline when it looks for something else.
+          // The late runtime is done with the deadline once it looks for other work.
           eventually(slow.calls { case Call.Take => } > takes, true)
           ringAnother("b")
           assertEquals(other.read(Rings("a")), before)
@@ -343,17 +345,12 @@ abstract class BackgroundSpec extends RuntimeSuite {
   }
 }
 
-/**
-  * A view that matches no event of the tests.
-  */
 object Silent extends crucible.View[String, Int] {
   def initial = 0
   val on      = from(Points) { case ("nobody", _) => at("nobody")(_ + 1) }
 }
 
-/**
-  * An older version of `Activity`, which doesn't read the events of every aggregate that the newer one does.
-  */
+// An older version of `Activity`, which reads the events of fewer aggregates.
 object Before {
   object Activity extends crucible.View[String, List[String]] {
     def initial = Nil

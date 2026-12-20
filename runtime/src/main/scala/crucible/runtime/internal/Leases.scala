@@ -6,18 +6,15 @@ import scala.util.Try
 import crucible.runtime.Store
 import crucible.runtime.Store.Claim
 
-/**
-  * The leases of the tasks that run apart from the background's steps, which the steps renew, so that no runtime takes these tasks.
-  */
+// Renews the leases of the tasks that run on their own threads, so that no other runtime takes them.
 final private[runtime] class Leases(store: Store, background: Background, lease: FiniteDuration) {
   private val period  = lease.toNanos / 3
   private var renewal = System.nanoTime() + period
-  // Whether the store failed for one at the last renewal.
+  // Whether the store failed at the last renewal.
   private var isLate  = false
 
-  /**
-    * Renews each lease when a third of its time has passed, or sooner after the store failed for one. It returns whether none is late.
-    */
+  // Renews the leases each time that a third of their duration has passed, and sooner after a failure. Returns whether
+  // they are all renewed.
   def renew(): Boolean = {
     val now = System.nanoTime()
     if (now - renewal >= 0) {
