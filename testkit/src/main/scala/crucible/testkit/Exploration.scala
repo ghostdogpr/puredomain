@@ -7,10 +7,12 @@ import crucible.testkit.internal.Explorer
   * What exploring one instance of an aggregate found. `failure` is the shortest sequence of commands that breaks a rule
   * or throws, if there is one. Otherwise, `summary` says how many states the samples reached, and which states and
   * transitions of a state machine they never reached. The transitions of one command between the same two states count
-  * as one, and those that only reject don't count. When a limit stopped the exploration before it had tried every
-  * command on every state that it reached, `summary` ends with a warning that names this limit.
+  * as one, and those that only reject don't count.
+  *
+  * `isComplete` is true when every sample command was tried on every state that the samples reach. It is false when a
+  * failure or a limit stopped the exploration before that. For a limit, `summary` ends with a warning that names it.
   */
-final case class Exploration(summary: String, failure: Option[String], cause: Option[Throwable] = None)
+final case class Exploration(summary: String, isComplete: Boolean, failure: Option[String], cause: Option[Throwable] = None)
 
 extension [G <: Decider](model: Model[G, ?]) {
 

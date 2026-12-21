@@ -109,6 +109,12 @@ class ExplorationSpec extends munit.FunSuite {
     Jobs.check()
   }
 
+  test("an exploration is complete unless a limit or a failure stopped it") {
+    assert(Review.explore().isComplete)
+    assert(!Review.explore(upTo = 1).isComplete)
+    assert(!Stock.explore().isComplete)
+  }
+
   test("a command that takes a duration is explored with the samples of durations") {
     assertEquals(
       Reminder.explore(upTo = 2).summary.linesIterator.next(),
@@ -174,8 +180,10 @@ class ExplorationSpec extends munit.FunSuite {
   test("exploring warns when it stops at a million states") {
     val random        = new scala.util.Random(1)
     given Sample[Int] = Sample(0, List.fill(63)(random.nextInt(1 << 28))*)
+    val exploration   = Stock.explore()
+    assert(!exploration.isComplete)
     assertNoDiff(
-      Stock.explore().summary,
+      exploration.summary,
       """|Stock a: reached 1000000 states with the supplied samples within 4 commands.
          |  Warning: it stopped at the limit of 1000000 states, so it may have missed a broken rule. Fewer samples go further.
          |""".stripMargin

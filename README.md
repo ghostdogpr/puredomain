@@ -256,6 +256,12 @@ Inventory Sku(a): reached 1000000 states with the supplied samples within 31 com
 
 `Shop.check(upTo = 8)` changes the number of commands in a row, for example when a check takes too long.
 
+`Shop.explore()` returns what `check` prints, one `Exploration` for each aggregate. Its `isComplete` is false when a limit or a failure stopped it, so a test can require that an aggregate is explored to the end:
+
+```scala
+assert(Delivery.explore().isComplete)
+```
+
 The samples of each type are derived from its definition. A `given Sample[Int] = Sample(0, 1, 100)` in the test replaces those of a type, for a rule that only breaks with other values.
 
 ### Deadline

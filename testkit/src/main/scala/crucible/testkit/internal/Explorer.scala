@@ -47,24 +47,26 @@ object Explorer {
       val commands = path.reverse.map(s => s"${show(s.command, s.context)} → ${s.after}") ++ last
       val when     = if (commands.isEmpty) "in its initial state" else s"after ${plural(commands.size, "command")}"
       val report   = s"$title $problem $when:" :: s"     $initial" :: commands.zipWithIndex.map((c, i) => s"  ${i + 1}. $c")
-      boundary.break(Exploration(s"$title: fails.", Some(report.mkString("\n")), cause))
+      boundary.break(Exploration(s"$title: fails.", isComplete = false, Some(report.mkString("\n")), cause))
     }
 
     def checkInvariants(reached: Either[aggregate.State, aggregate.AnyStep], path: => Path): Unit =
       aggregate.brokenInvariants(reached).foreach(broken => fail(s"breaks ${broken.rules}", broken.cause, path))
 
-    def finish(how: String, warning: String = ""): Nothing = {
+    // A `warning` says which limit stopped the exploration before its end.
+    def finish(how: String, warning: Option[String] = None): Nothing = {
       val states  = machine.toList.flatMap(m => m.graph.states.filterNot(seen.map(m.stateName)))
       val missing = states.map(s => s"state $s") ++ missed.iterator.map((from, by, to) => s"$from --$by--> $to")
       val never   = if (missing.isEmpty) "" else missing.mkString(" Never reached: ", ", ", ".")
-      boundary.break(Exploration(s"$title: reached ${plural(seen.size, "state")} with the supplied samples$how.$never$warning", None))
+      val summary = s"$title: reached ${plural(seen.size, "state")} with the supplied samples$how.$never${warning.fold("")(w => s"\n  Warning: $w")}"
+      boundary.break(Exploration(summary, isComplete = warning.isEmpty, None))
     }
 
     // `more` tells how to reach more states than the limit allows.
     def stop(limit: String, more: String): Nothing =
       finish(
         s" within ${plural(depth, "command")}",
-        s"\n  Warning: it stopped at the limit of $limit, so it may have missed a broken rule. $more."
+        Some(s"it stopped at the limit of $limit, so it may have missed a broken rule. $more.")
       )
 
     var frontier = List[Path](Nil)
