@@ -561,6 +561,17 @@ stateDiagram-v2
 
 A test checks that this diagram is the one of the code.
 
+The diagram shows every rejection that the code of a transition declares, even one that can't happen because an earlier command already checked for it. When a state needs a value that an earlier command checked, keep the value in the state. `Delivery` keeps the payment from `Ready` on, so `Cancel` can refund it without checking that there is one:
+
+```scala
+case Ready(payment) => {
+  case Cancel(reason) =>
+    emit(Event.Cancelled(payment))
+    Cancelled(reason)
+  // ...
+}
+```
+
 ## Run the shop
 
 [`examples/app`](examples/app/src/main/scala/shop/app) is a small HTTP server that runs the shop on Postgres, with [Tapir](https://tapir.softwaremill.com). You need a JDK, sbt, Docker and curl.
