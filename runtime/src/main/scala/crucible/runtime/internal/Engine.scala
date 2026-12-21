@@ -37,7 +37,7 @@ final private[crucible] class Engine[G <: Decider, W <: Subscriber](
     def reads(subscriber: Subscriber) = subscriber.on.all.exists(_.aggregate eq one.aggregate)
     val folds                         = values.filter(value => reads(value.view)).map(value => new value.Reader(one))
     val jobs                          = policies.filter(bound => reads(bound.policy)).map(new Jobs(_, one, this, letters, background, isTest).task)
-    new Instances[one.aggregate.type](one.aggregate)(store, one, folds, jobs, clock, isTest)
+    new Instances[one.aggregate.type](one.aggregate)(store, one, folds, jobs, background, clock, lease, isTest)
   }
 
   private val tasks: Map[String, Task]     = (instances.flatMap(_.tasks) ++ values.flatMap(_.passes)).map(task => task.name -> task).toMap

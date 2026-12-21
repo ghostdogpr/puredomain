@@ -19,6 +19,10 @@ object Fault extends Aggregate[String, Unit] {
     case Average         extends Command[Nothing, Int]
     // Fails when there is already a result.
     case First(by: Int)  extends Command[Nothing, Int]
+    // Divides by the number of results, and fails when there is none.
+    case Share           extends Command[Nothing, Int]
+    // Schedules a share, and then a division by 4.
+    case ShareLater      extends Command[Nothing, Unit]
   }
 
   def initial: State = State(Nil)
@@ -27,6 +31,10 @@ object Fault extends Aggregate[String, Unit] {
     case Command.Divide(by) => divide(by)
     case Command.Average    => state.results.sum / state.results.size
     case Command.First(by)  => if (state.results.isEmpty) divide(by) else throw new ExceptionInInitializerError("a bug")
+    case Command.Share      => if (state.results.isEmpty) throw new ExceptionInInitializerError("a bug") else divide(state.results.size)
+    case Command.ShareLater =>
+      schedule(0.seconds)(Command.Share)
+      schedule(0.seconds)(Command.Divide(4))
   }
 
   private def divide(by: Int): Decide[Nothing, Int] = {

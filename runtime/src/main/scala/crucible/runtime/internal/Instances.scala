@@ -9,7 +9,7 @@ import scala.concurrent.duration.*
 import scala.util.{Failure, Success, Try}
 
 import crucible.{Call, Decider, Request, Step}
-import crucible.runtime.{Formats, IdReuse, Store}
+import crucible.runtime.{Formats, IdReuse, Store, StoreFailure}
 import crucible.runtime.Store.*
 import crucible.runtime.internal.Cache.Snapshot
 import crucible.runtime.internal.Records.{Batch, Deadline, Job, Receipt}
@@ -21,7 +21,9 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
   formats: Formats.Aggregate[aggregate.Context, aggregate.Id, aggregate.State, aggregate.Event, aggregate.AnyCommand],
   folds: List[ViewValues[?, ?]#Reader[aggregate.Id, aggregate.Event]],
   jobs: List[Task],
+  background: Background,
   clock: () -> Long,
+  lease: FiniteDuration,
   isTest: Boolean
 ) {
   private type Current    = Snapshot[aggregate.State]
@@ -53,18 +55,29 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
   }
 
   // Sends the first scheduled command that is due. If another write changes the instance or its deadlines meanwhile,
-  // the task is released and runs again.
+  // the task is released and runs again. A command that throws, or that can't be decoded, is due again after a lease,
+  // so that the others of the instance don't wait for it.
   private def fire(turn: Task.Turn): Unit =
     (turn.progress.deadlines ++ turn.entries.map(entry => Records.deadline.decode(entry.text))).sortBy(_.due) match {
       // If some entries aren't read yet, one of them may be due sooner.
       case first +: others if turn.isLast && first.due <= clock() =>
-        val id      = formats.id.decode(turn.id)
-        val command = formats.command.decode(first.command)
-        val context = formats.context.decode(first.context)
-        val sending = new Sending(turn.id, aggregate.request(id, command), context, None, added => Some(waitFor(turn, others ++ added)))
-        if (sending.attempt(None).isEmpty) turn.release(): Unit
-      case deadlines                                              => turn.finish(deadlines, delayTo(deadlines)): Unit
+        try {
+          val id      = formats.id.decode(turn.id)
+          val command = formats.command.decode(first.command)
+          val context = formats.context.decode(first.context)
+          val sending = new Sending(turn.id, aggregate.request(id, command), context, None, added => Some(waitFor(turn, others ++ added)))
+          if (sending.attempt(None).isEmpty) turn.release(): Unit
+        } catch {
+          case error: StoreFailure         => throw error
+          case error: Throwable if !isTest =>
+            background.proceed()
+            background.log(s"The command ${first.command} scheduled by $name ${turn.id} failed. It is tried again in $lease.", error)
+            finish(turn, others :+ first.copy(due = clock() + lease.toMillis))
+        }
+      case deadlines                                              => finish(turn, deadlines)
     }
+
+  private def finish(turn: Task.Turn, deadlines: Vector[Deadline]): Unit = turn.finish(deadlines, delayTo(deadlines)): Unit
 
   private def waitFor(turn: Task.Turn, deadlines: Vector[Deadline]): Map[Key, Change] = turn.completion(deadlines, delayTo(deadlines))
 

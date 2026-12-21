@@ -3,7 +3,7 @@ package app
 import java.io.IOException
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit.SECONDS
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong}
 
 import scala.concurrent.duration.DurationInt
 
@@ -137,6 +137,46 @@ abstract class BackgroundSpec extends RuntimeSuite {
     val alarms = Runtime(Alarms, newStore())
     useRuntimes(alarms) {
       alarms.send(Alarm("a", Alarm.Command.Set(early = true)), "ann")
+      eventually(alarms.read(Rings("a")), List("ann"))
+    }
+  }
+
+  test("a scheduled command that throws, even an error that isn't an exception, is tried again after 30 seconds, and the others run meanwhile") {
+    val time   = new AtomicLong(0)
+    val faulty = Runtime.withClock(() => time.get)(Faulty, newStore())
+    useRuntimes(faulty) {
+      faulty.send(Fault("a", Fault.Command.ShareLater))
+      eventually(faulty.read(Solid("a")), List(25))
+      time.set(29_999)
+      // The commands that this one schedules run, and the first share isn't due yet.
+      faulty.send(Fault("a", Fault.Command.ShareLater))
+      eventually(faulty.read(Solid("a")), List(25, 100, 25))
+      time.set(30_000)
+      eventually(faulty.read(Solid("a")), List(25, 100, 25, 33))
+    }
+  }
+
+  test("a command scheduled by an older version of the code, and that the newer one can't read, doesn't hold back the others") {
+    val store  = newStore()
+    val old    = Runtime(Before.Alarms, store.node())
+    old.close()
+    old.send(Before.Alarm("a", Before.Alarm.Command.Snooze), "ann")
+    val alarms = Runtime(Alarms, store)
+    useRuntimes(alarms) {
+      alarms.send(Alarm("a", Alarm.Command.Set(early = false)), "bob")
+      eventually(alarms.read(Rings("a")), List("bob"))
+    }
+  }
+
+  test("a scheduled command that the store fails to save is still due, and is sent once its lease ends") {
+    val store   = newStore()
+    val crashed = new AtomicBoolean(false)
+    store.crashBeforeNextFinish(crashed)
+    val alarms  = Runtime(Alarms, store)
+    useRuntimes(alarms) {
+      alarms.send(Alarm("a", Alarm.Command.Set(early = false)), "ann")
+      eventually(crashed.get, true)
+      store.endLeases()
       eventually(alarms.read(Rings("a")), List("ann"))
     }
   }
@@ -350,11 +390,27 @@ object Silent extends crucible.View[String, Int] {
   val on      = from(Points) { case ("nobody", _) => at("nobody")(_ + 1) }
 }
 
-// An older version of `Activity`, which reads the events of fewer aggregates.
+// An older version of `Activity`, which reads the events of fewer aggregates, and one of `Alarm`, which schedules a
+// command that was removed since.
 object Before {
   object Activity extends crucible.View[String, List[String]] {
     def initial = Nil
     val on      = from(Points) { case (member, Points.Event.Earned(points)) => at(member)(_ :+ s"earned $points") }
   }
   val Loyalty = crucible.Model(Points, Card)(Activity)
+
+  object Alarm extends crucible.Aggregate[String, String] {
+    type State = Unit
+
+    enum Command[+E, +A] {
+      case Snooze extends Command[Nothing, Unit]
+    }
+
+    def initial: State = ()
+
+    def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
+      case Command.Snooze => schedule(crucible.seconds(0))(Command.Snooze)
+    }
+  }
+  val Alarms = crucible.Model(Alarm)
 }

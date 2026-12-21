@@ -261,6 +261,8 @@ schedule(closesAt)(Command.Close)
 
 A deadline never runs before its time, but it can run a little later. A bid must then check that `now` is before `closesAt`, even if the auction isn't closed yet.
 
+When a scheduled command throws, for example because of a bug, the runtime logs the error and tries the command again every 30 seconds, until it no longer throws. The other deadlines of the instance run meanwhile, so a deadline can run after one that was set for later. If a command must only run after another one, schedule it from that one.
+
 ### Time
 
 `now` is the time at which a command or a query is handled, as a `java.time.Instant`. `Delivery` keeps the time at which it is received, and it can be returned for 14 days:

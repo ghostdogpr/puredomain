@@ -81,9 +81,15 @@ class DeadlinesSpec extends munit.FunSuite {
     ringAt("cup", noon)
     assertEquals(rings("cup"), 1)
   }
+
+  test("a scheduled command that throws fails the test that advances to its time") {
+    val runtime = TestRuntime(Alarms)
+    runtime.send(Alarm("tea", Alarm.Command.Overload))
+    assertEquals(intercept[IllegalStateException](runtime.advance(1.hour)).getMessage, "a burnt fuse")
+  }
 }
 
-// Rings later, or again and again at once, until it is stopped or gives up.
+// Rings later, or again and again at once, until it is stopped or gives up. It breaks an hour after an overload.
 object Alarm extends Aggregate[String, Unit] {
   final case class State(rings: Int, isOn: Boolean) {
     def ring: State = copy(rings = rings + 1)
@@ -100,6 +106,8 @@ object Alarm extends Aggregate[String, Unit] {
     case Repeat            extends Command[Nothing, Unit]
     case Again             extends Command[Nothing, Unit]
     case Stop              extends Command[Nothing, Unit]
+    case Overload          extends Command[Nothing, Unit]
+    case Burn              extends Command[Nothing, Unit]
   }
 
   def initial: State = State(rings = 0, isOn = true)
@@ -116,6 +124,8 @@ object Alarm extends Aggregate[String, Unit] {
         schedule(0.seconds)(Command.Again)
       }
     case Command.Stop     => update(_.stop)
+    case Command.Overload => schedule(1.hour)(Command.Burn)
+    case Command.Burn     => throw new IllegalStateException("a burnt fuse")
   }
 }
 
