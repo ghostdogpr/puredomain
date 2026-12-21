@@ -1,5 +1,7 @@
 # crucible
 
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
+
 crucible is a Scala 3 library for writing the rules of a business as plain, pure code, and for running them.
 
 You describe what each part of the business accepts, refuses and remembers, and what happens next. The code has no database, no thread and no framework in it, so you can read it as the rules themselves and test it in memory. A runtime then keeps the state in a store such as Postgres, coordinates the nodes that share it, and does the work that follows each command in the background.

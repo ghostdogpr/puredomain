@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: ['main']
+  release:
+    types:
+      - published
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Setup
+        uses: ghostdogpr/.github/actions/setup@v1
+      - name: Lint code
+        run: sbt --server check
+
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Setup
+        uses: ghostdogpr/.github/actions/setup@v1
+      - name: Run tests
+        run: sbt --server test
+        env:
+          # The runner is thrown away, so the containers need no cleaner, whose image is one more to pull from Docker Hub.
+          TESTCONTAINERS_RYUK_DISABLED: "true"
+
+  publish:
+    runs-on: ubuntu-24.04
+    needs: [lint, test]
+    # Artifacts are public, so nothing is published while the repository is private.
+    if: github.event_name != 'pull_request' && !github.event.repository.private
+    steps:
+      - name: Setup
+        uses: ghostdogpr/.github/actions/setup@v1
+      - name: Release artifacts
+        run: sbt --server ci-release
+        env:
+          PGP_PASSPHRASE: ${{ secrets.PGP_PASSPHRASE }}
+          PGP_SECRET: ${{ secrets.PGP_SECRET }}
+          SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
+          SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
