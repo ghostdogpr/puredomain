@@ -60,7 +60,7 @@ final private[runtime] class Jobs[Caps, I, Ev](
     }
 
     private def fail(error: Throwable, isLast: Boolean): Unit = {
-      background.log(s"${task.describe(id.toString)} failed on attempt $attempt of ${retries.attempts}.", error)
+      if (!isTest) background.log(s"${task.describe(id.toString)} failed on attempt $attempt of ${retries.attempts}.", error)
       if (isLast) bury(error.toString)
       else turn.retry(delay)
     }

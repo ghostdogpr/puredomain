@@ -21,6 +21,7 @@ import crucible.runtime.internal.Engine
   * policies call the capabilities that the runtime is given, which are usually fakes. When a fake sends a command, the
   * events of this command are handled after the policy returns. A policy that fails is retried as its `retries` say,
   * and the later events of the same instance wait for it. After the last attempt, the event becomes a dead letter.
+  * The failed attempts aren't logged: the error of the last one is in `deadLetters`.
   *
   * A command that breaks an invariant isn't saved, and the call that led to it fails with an `AssertionError` that
   * names the rule. The call also fails when a view or a scheduled command throws, or when an assertion fails in a fake

@@ -107,7 +107,7 @@ def userProject(user: Project): Project =
       publish / skip                         := true,
       scalaVersion                           := scalaNextVersion,
       libraryDependencies += "org.scalameta" %% "munit" % munitVersion % Test,
-      Test / fork                            := true
+      testSettings
     )
 
 lazy val examplesApp = project
@@ -138,6 +138,10 @@ lazy val compileTests = project
       "org.scala-lang" %% "scala3-compiler" % scalaNextVersion % Test,
       "org.scalameta"  %% "munit"           % munitVersion     % Test
     ),
+    // They share a compiler, which is single-threaded.
+    Test / testForkedParallel := false,
+    // Faster for such a short run.
+    Test / javaOptions += "-XX:TieredStopAtLevel=1",
     // sbt 2 runs forked tests in a worker JVM whose `java.class.path` holds only the worker, so the build passes the
     // classpath to the harness.
     Test / javaOptions += {
@@ -147,7 +151,7 @@ lazy val compileTests = project
     },
     // The harness compiles snippets against the library without referring to it, so an incremental `test` wouldn't run
     // it again when the library changes.
-    Test / test := Def.uncached((Test / testFull).value)
+    Test / test               := Def.uncached((Test / testFull).value)
   )
 
 lazy val commonSettings = Def.settings(
@@ -188,7 +192,13 @@ lazy val runtimeSettings = Def.settings(
 lazy val applicationSettings = Def.settings(
   commonSettings,
   runtimeSettings,
+  testSettings,
   publish / skip := true,
-  scalaVersion   := scalaNextVersion,
-  Test / fork    := true
+  scalaVersion   := scalaNextVersion
+)
+
+lazy val testSettings = Def.settings(
+  Test / fork := true,
+  // Hides the failures that the tests cause.
+  Test / javaOptions += "-Djava.util.logging.config.file=/dev/null"
 )

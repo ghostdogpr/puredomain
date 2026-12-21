@@ -4,8 +4,12 @@ import java.nio.file.{Files, Path}
 import java.util.Comparator
 
 import dotty.tools.dotc.Driver
+import dotty.tools.dotc.core.Contexts.{atPhaseBeforeTransforms, Context}
+import dotty.tools.dotc.core.Decorators.{toTermName, toTypeName}
+import dotty.tools.dotc.core.Symbols.defn
 import dotty.tools.dotc.reporting.StoreReporter
 import dotty.tools.dotc.util.SourcePosition
+import dotty.tools.io.AbstractFile
 
 // Compiles snippets of user code against the library, in safe mode, as a user project compiles its main code.
 object Snippets {
@@ -23,15 +27,37 @@ object Snippets {
       val source   = dir.resolve("Snippet.scala")
       Files.writeString(source, code)
       val reporter = new StoreReporter()
-      val args     = options ++ Option
-        .when(safe)(safeMode) ++ List("-classpath", classpath, "-d", Files.createDirectory(dir.resolve("out")).toString, source.toString)
-      new Driver().process(args.toArray, reporter)
+      (if (safe) domainCompiler else applicationCompiler).compile(source, Files.createDirectory(dir.resolve("out")), reporter)
 
       // The reporter keeps the latest error first. As in sbt, an error in inlined code is at the user's inline call.
       def line(pos: SourcePosition): Int =
         if (!pos.exists) 0 else if (pos.source.file.jpath == source || !pos.outer.exists) pos.line + 1 else line(pos.outer)
       reporter.allErrors.reverse.map(e => Error(line(e.pos), e.message))
     } finally delete(dir)
+  }
+
+  private lazy val domainCompiler      = new Compiler(safeMode :: options)
+  private lazy val applicationCompiler = new Compiler(options)
+
+  // Reused, since loading the libraries is slow.
+  final private class Compiler(options: List[String]) extends Driver {
+    private val root     =
+      setup((options ++ List("-classpath", classpath)).toArray, initCtx.fresh).fold(throw new IllegalStateException("Wrong options."))(_._2)
+    private val compiler = newCompiler(using root)
+
+    override protected def sourcesRequired: Boolean = false
+
+    def compile(source: Path, out: Path, reporter: StoreReporter): Unit = {
+      given Context = root.fresh.setReporter(reporter).setSetting(root.settings.outputDir, AbstractFile.getDirectory(out, ""))
+      compiler.newRun.compile(List(AbstractFile.getFile(source)))
+      forget("snippet")
+    }
+
+    // Hides a snippet's definitions from the next ones.
+    private def forget(name: String)(using Context): Unit = atPhaseBeforeTransforms {
+      val root = defn.RootClass.asClass.classDenot
+      List(name.toTermName, name.toTypeName).map(root.info.decls.lookup(_)).filter(_.exists).foreach(root.delete(_))
+    }
   }
 
   private lazy val classpath: String =
