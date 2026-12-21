@@ -200,5 +200,9 @@ lazy val applicationSettings = Def.settings(
 lazy val testSettings = Def.settings(
   Test / fork := true,
   // Hides the failures that the tests cause.
-  Test / javaOptions += "-Djava.util.logging.config.file=/dev/null"
+  Test / javaOptions ++= Seq(
+    "-Djava.util.logging.config.file=/dev/null",
+    "--sun-misc-unsafe-memory-access=allow",
+    "--enable-native-access=ALL-UNNAMED"
+  )
 )
