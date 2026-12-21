@@ -9,7 +9,7 @@ final private[crucible] case class MachineAnalysis[P](states: List[String], init
 
   // A state that no case names is final, even if a wildcard matches it.
   private def from(o: Outer[P]): List[String] =
-    states.filter(s => o.pattern.names.contains(s) || (o.pattern.covers.contains(s) && cases.exists(_.pattern.names.contains(s))))
+    states.filter(s => o.pattern.conditions.contains(s) && cases.exists(_.pattern.names.contains(s)))
 
   // For each outer case, the transitions of each of its commands, or why the command never applies. A case without a
   // guard that matches every value of a command hides it from the later ones.
@@ -19,14 +19,14 @@ final private[crucible] case class MachineAnalysis[P](states: List[String], init
         case ((decided, result), in) =>
           val pairs          = from(o).flatMap(s => in.pattern.names.map(Pair(s, _)))
           val (hidden, live) = pairs.partitionMap(p => decided.get(p).map(Hidden(p, _)).toLeft(p))
-          val accepted       = if (in.guard.isEmpty) live.filter(p => in.pattern.covers.contains(p.command)) else Nil
+          val accepted       = if (in.guard.isEmpty) live.filter(p => in.pattern.covers(p.command)) else Nil
           val transitions    = live.map { p =>
             val conditions = o.pattern.restriction(p.state).toList ++ o.guard ++ in.pattern.restriction(p.command) ++ in.guard
             Graph.Transition(p.state, p.command, in.targets.map(_.getOrElse(p.state)).distinct, in.rejections, conditions)
           }
           (decided ++ accepted.map(_ -> in.at), result :+ Either.cond(live.nonEmpty, transitions, Problem(in.at, hidden)))
       }
-      (if (o.guard.isEmpty) winners ++ decided.filter((p, _) => o.pattern.covers.contains(p.state)) else winners, results :+ (o.at -> result))
+      (if (o.guard.isEmpty) winners ++ decided.filter((p, _) => o.pattern.covers(p.state)) else winners, results :+ (o.at -> result))
   }
 
   val graph: Graph = Graph(initial, states, results.flatMap(_._2).flatMap(_.getOrElse(Nil)))
@@ -47,12 +47,13 @@ final private[crucible] case class MachineAnalysis[P](states: List[String], init
 
 private[crucible] object MachineAnalysis {
 
-  // The names of the cases that a pattern can match, and in `covers` those of which it matches every value.
-  final case class Matched(named: List[(name: String, pattern: String)], covers: List[String]) {
-    def names: List[String] = named.map(_.name).distinct
+  // `names` has the cases that a pattern names, and `conditions` those that it can match, each with what every
+  // alternative requires of its value, which is Nil if it matches every value.
+  final case class Matched(names: List[String], conditions: Map[String, List[List[String]]]) {
+    def covers(name: String): Boolean = conditions.get(name).exists(_.contains(Nil))
 
     def restriction(name: String): Option[String] =
-      Option.when(!covers.contains(name))(named.filter(_.name == name).map(_.pattern).distinct.mkString(" | "))
+      conditions.get(name).filterNot(_.contains(Nil)).map(_.map(_.mkString(" && ")).distinct.mkString(" || "))
   }
 
   final case class Outer[P](at: P, pattern: Matched, guard: Option[String], commands: List[Inner[P]])

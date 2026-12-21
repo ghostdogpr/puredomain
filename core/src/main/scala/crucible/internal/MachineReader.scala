@@ -231,9 +231,8 @@ private[crucible] object MachineReader {
     }.foldTree(Nil, t)(Symbol.spliceOwner).reverse
 
     private def matchesOf(all: List[Case], whole: TypeRepr, wildcard: List[Case])(p: Tree): MachineAnalysis.Matched = {
-      def named(p: Tree, cases: List[Case]): List[(name: String, pattern: String)] = cases.map(c => (c.name, oneLine(p)))
-      def parts(p: Tree): List[(name: String, pattern: String)]                    = p match {
-        case Wildcard()                                   => named(p, wildcard)
+      def parts(p: Tree): List[(pattern: Tree, cases: List[Case])] = p match {
+        case Wildcard()                                   => List((p, wildcard))
         case Bind(_, inner)                               => parts(inner)
         case Alternatives(ps)                             => ps.flatMap(parts)
         case TypedOrTest(inner, tpt) if whole <:< tpt.tpe => parts(inner)
@@ -246,33 +245,46 @@ private[crucible] object MachineReader {
           }
           if (cases.isEmpty)
             report.errorAndAbort("Can't tell which cases this pattern matches: match a case by its constructor, its name or its type.", p.pos)
-          named(p, cases)
+          List((p, cases))
       }
-      MachineAnalysis.Matched(parts(p), all.filter(c => matchesAll(p, c.tpe)).map(_.name))
+      val alternatives                                             = parts(p)
+      val conditions                                               = for {
+        (p, cases) <- alternatives
+        c          <- all
+        rs          = restrictions(p, c.tpe, Nil) if rs.isEmpty || cases.contains(c)
+      } yield c.name -> rs
+      MachineAnalysis.Matched(alternatives.flatMap(_.cases).map(_.name).distinct, conditions.groupMap(_._1)(_._2))
     }
 
-    // Whether `p` matches every value of type `t`. An extractor that the user wrote may reject any of them.
-    private def matchesAll(p: Tree, t: TypeRepr): Boolean = p match {
-      case Wildcard()              => true
-      case Bind(_, inner)          => matchesAll(inner, t)
-      case NamedArg(_, inner)      => matchesAll(inner, t)
-      case Alternatives(ps)        => ps.exists(matchesAll(_, t))
+    // What `p` requires of a value of type `t`, which is empty if it matches all of them. `path` has the fields that
+    // lead to the value. An extractor that the user wrote may reject any value.
+    private def restrictions(p: Tree, t: TypeRepr, path: List[String]): List[String] = p match {
+      case Wildcard()                                                                                                                 => Nil
+      case Bind(_, inner)                                                                                                             => restrictions(inner, t, path)
+      case NamedArg(_, inner)                                                                                                         => restrictions(inner, t, path)
+      case Alternatives(ps) if ps.exists(restrictions(_, t, path).isEmpty)                                                            => Nil
       // A type test on a generic type only checks the class, except that of an array.
-      case TypedOrTest(inner, tpt) =>
-        (t <:< tpt.tpe || (tpt.tpe.typeArgs.nonEmpty && !(tpt.tpe <:< TypeRepr.of[Array[?]]) && t.derivesFrom(tpt.tpe.typeSymbol))) && matchesAll(
-          inner,
-          t
-        )
-      case Unapply(fun, _, ps)     =>
-        fun.tpe.widen match {
-          // The case class is the type of the parameter, because an unapply compiled by Scala 2 returns an Option. An
-          // unapplySeq isn't included, since its patterns may fix the number of values.
-          case MethodType(_, List(product), _) if fun.symbol.flags.is(Flags.Synthetic) && fun.symbol.name == "unapply" =>
-            t.derivesFrom(product.typeSymbol) && ps.corresponds(product.typeSymbol.caseFields.map(product.memberType))(matchesAll)
-          case _                                                                                                       => false
-        }
-      case value: Term             => t.isSingleton && value.tpe <:< t
-      case _                       => false
+      case TypedOrTest(inner, tpt)
+          if t <:< tpt.tpe || (tpt.tpe.typeArgs.nonEmpty && !(tpt.tpe <:< TypeRepr.of[Array[?]]) && t.derivesFrom(tpt.tpe.typeSymbol)) =>
+        restrictions(inner, t, path)
+      case TypedOrTest(Wildcard(), tpt) if path.nonEmpty                                                                              => List(s"${path.mkString(".")}: ${oneLine(tpt)}")
+      // One pattern can match all the fields of a case class compiled by Scala 2, and a case class can have more selectors
+      // than fields, such as its own _2.
+      case Unapply(CaseClass(product), _, ps) if t.derivesFrom(product.typeSymbol) && ps.sizeIs == product.typeSymbol.caseFields.size =>
+        ps.zip(product.typeSymbol.caseFields).flatMap((p, f) => restrictions(p, product.memberType(f), path :+ f.name))
+      case value: Term if t.isSingleton && value.tpe <:< t                                                                            => Nil
+      case _                                                                                                                          =>
+        // The position of a literal includes the name of its field, as in `slices = 8`.
+        List(path.lastOption.fold(oneLine(p))(f => s"${path.mkString(".")} = ${oneLine(p).replaceFirst(s"^`?\\Q$f\\E`?\\s*=\\s*", "")}"))
+    }
+
+    // The case class whose own unapply this is. It is the type of the parameter, because an unapply compiled by Scala 2
+    // returns an Option. An unapplySeq isn't included, since its patterns may fix the number of values.
+    private object CaseClass {
+      def unapply(fun: Term): Option[TypeRepr] = fun.tpe.widen match {
+        case MethodType(_, List(product), _) if fun.symbol.flags.is(Flags.Synthetic) && fun.symbol.name == "unapply" => Some(product)
+        case _                                                                                                       => None
+      }
     }
 
     // Messages show types without the annotations of capture checking.

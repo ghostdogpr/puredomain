@@ -29,10 +29,12 @@ private[crucible] object MachineCodegen {
         case Closure(_, _) => tree
         case _             => super.transformTerm(tree)(o)
       }
-      // A TreeMap doesn't go into what a pattern binds.
+      // A TreeMap doesn't go into what a pattern binds, and fails on a named pattern, whose name the compiler needs to
+      // look into a named tuple of one field.
       override def transformTree(tree: Tree)(o: Symbol): Tree = tree match {
-        case Bind(name, pattern) => Bind.copy(tree)(name, transformTree(pattern)(o))
-        case _                   => super.transformTree(tree)(o)
+        case Bind(name, pattern)     => Bind.copy(tree)(name, transformTree(pattern)(o))
+        case NamedArg(name, pattern) => transformSubTrees(List(pattern))(o).headOption.fold(tree)(NamedArg.copy(tree)(name, _))
+        case _                       => super.transformTree(tree)(o)
       }
     }
     val (tries, first)                  = outers.zipWithIndex.foldRight((List.empty[DefDef], '{ None }: Expr[Option[S]])) {

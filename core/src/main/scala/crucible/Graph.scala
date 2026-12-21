@@ -43,8 +43,8 @@ object Graph {
 
   /**
     * What one case declares: in the state `from`, `command` leads to one of the states in `to`, or is rejected with one
-    * of `rejections`. `to` is empty if the case always rejects. `conditions` has the guards and the patterns that
-    * restrict the case, such as `Playing(0)`, as they are written.
+    * of `rejections`. `to` is empty if the case always rejects. `conditions` has the guards as they are written, and
+    * what the patterns require of the fields, such as `track = 0` for `Playing(0)`.
     */
   final case class Transition(from: String, command: String, to: List[String], rejections: List[String], conditions: List[String])
 

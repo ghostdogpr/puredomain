@@ -172,8 +172,53 @@ class StateMachinesSpec extends munit.FunSuite {
   test("several transitions of a command from a state are told apart by their conditions, and the last one is otherwise") {
     assertEquals(
       Job.mermaid.linesIterator.filter(_.startsWith("  Running --> ")).filter(_.contains(": Pause")).toList,
-      List("  Running --> Queued : Pause [Running(0)]", "  Running --> Paused : Pause [otherwise]")
+      List("  Running --> Queued : Pause [done = 0]", "  Running --> Paused : Pause [otherwise]")
     )
+  }
+
+  test("a nested pattern gives its values by position or by name, whatever the order of the names") {
+    import Cake.Command.*, Cake.State.*
+    val runtime = TestRuntime(Bakery)
+    List(Carry -> "ann, floor 3", Deliver -> "ann, floor 3", Serve -> "2 layers", Split -> "4 slices each").zipWithIndex.foreach {
+      case ((command, note), id) =>
+        assertEquals(runtime.send(Cake(id, command)), Right(()))
+        assertEquals(runtime.state(Cake, id), Gone(note))
+    }
+  }
+
+  test("a condition has only the fields that restrict the case, each by its path and as it is written") {
+    assertEquals(
+      Cake.machine.graph.transitions.map(t => t.command -> t.conditions),
+      List(
+        "Carry"   -> List("customer.address.floor = Some(floor)"),
+        "Deliver" -> List("customer.address.floor = Some(floor)"),
+        "Serve"   -> List("size.slices = 8"),
+        "Return"  -> List("size.layers = 1 | 2 && payment = Card(_)"),
+        "Taste"   -> List("size.layers = 0 || size.slices = 0"),
+        "Remind"  -> List("payment: Invoice"),
+        "Share"   -> List("size.slices = Even()"),
+        "Split"   -> List("size.slices = Halves(half = half)"),
+        "Light"   -> List("candles = 0")
+      )
+    )
+  }
+
+  test("a pattern that looks into more than the fields of a case class restricts its case, so the next one applies") {
+    final case class Dough(grams: Int) { def _2: Int = grams % 2 }
+    object Oven extends StateMachine[Int, Unit] {
+      enum State   {
+        case Resting(dough: Dough)
+        case Baked
+      }
+      enum Command {
+        case Bake
+      }
+      val machine = states(State.Resting(Dough(3))) {
+        case State.Resting(Dough(_, 0)) => { case Command.Bake => State.Baked }
+        case State.Resting(_)           => { case Command.Bake => state }
+      }
+    }
+    assertEquals(Oven.machine.graph.transitions.map(_.conditions), List(List("dough = Dough(_, 0)"), Nil))
   }
 
   test("the text of a label is escaped for Mermaid") {
