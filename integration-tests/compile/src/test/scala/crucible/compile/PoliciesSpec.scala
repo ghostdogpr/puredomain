@@ -49,6 +49,15 @@ class PoliciesSpec extends CompileSuite {
     )
   }
 
+  test("a method that the cases share can leave out the type of the rejections of its send, but not the send") {
+    def add(body: String) = policy("add(counter)", members = s"private def add(counter: String): Handling[Either[?, Int]] = $body")
+    assertCompiles(add("send(Counter(counter, Counter.Command.Add(1)))"))
+    assertFails(
+      add("Counter(counter, Counter.Command.Add(1))"),
+      "Found:    crucible.Request[snippet.Counter.type, snippet.Counter.Closed, Int]\nRequired: Either[?, Int]"
+    )
+  }
+
   test("a policy can't reach anything but its capabilities") {
     val prints = policy("println(amount)")
     assertErrors(

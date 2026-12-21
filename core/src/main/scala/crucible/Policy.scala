@@ -40,6 +40,11 @@ trait Policy[Caps](using private[crucible] val needs: Policy.Needs[Policy.Listed
     * {{{
     * private def charge(order: OrderId, customer: Customer): Handling[Payment] = Payments.charge(order, customer)
     * }}}
+    * A method that ends with a `send` whose outcome is ignored can leave out the type of its rejections:
+    * {{{
+    * private def cancel(order: OrderId, reason: String, customer: Customer): Handling[Either[?, Unit]] =
+    *   send(Order(order, Order.Command.Cancel(reason)), customer)
+    * }}}
     */
   final protected type Handling[A] = Policy.Job ?-> Policy.Using[Policy.Listed[Caps], A]
 
