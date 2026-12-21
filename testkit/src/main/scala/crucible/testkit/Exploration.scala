@@ -7,7 +7,8 @@ import crucible.testkit.internal.Explorer
   * What exploring one instance of an aggregate found. `failure` is the shortest sequence of commands that breaks a rule
   * or throws, if there is one. Otherwise, `summary` says how many states the samples reached, and which states and
   * transitions of a state machine they never reached. The transitions of one command between the same two states count
-  * as one, and those that only reject don't count.
+  * as one, and those that only reject don't count. When a limit stopped the exploration before it had tried every
+  * command on every state that it reached, `summary` ends with a warning that names this limit.
   */
 final case class Exploration(summary: String, failure: Option[String], cause: Option[Throwable] = None)
 
@@ -19,20 +20,22 @@ extension [G <: Decider](model: Model[G, ?]) {
   inline def explore(upTo: Int): List[Exploration] = ${ Explorer.model[G]('upTo) }
 
   /**
-    * Explores each aggregate of the model with up to 8 commands in a row.
+    * Explores each aggregate of the model with up to 1,000 commands in a row.
     */
-  inline def explore(): List[Exploration] = model.explore(8)
+  inline def explore(): List[Exploration] = model.explore(1000)
 
   /**
     * Explores each aggregate of the model with up to `upTo` commands in a row and prints what it reached. It fails if a
-    * rule breaks or a command throws, with the shortest sequence of commands that leads to it.
+    * rule breaks or a command throws, with the shortest sequence of commands that leads to it. An exploration that stops
+    * at a limit prints a warning and doesn't fail, since the states of many aggregates have no end, such as those of a
+    * balance.
     */
   inline def check(upTo: Int): Unit = Explorer.check(model.explore(upTo))
 
   /**
-    * Checks the model with up to 8 commands in a row.
+    * Checks the model with up to 1,000 commands in a row.
     */
-  inline def check(): Unit = model.check(8)
+  inline def check(): Unit = model.check(1000)
 }
 
 extension (aggregate: Decider) {
@@ -46,10 +49,11 @@ extension (aggregate: Decider) {
     * reads 1970-01-01T00:00:00Z as `now`, so test the rules that depend on time with the `advance` of a
     * [[TestRuntime]].
     *
-    * It stops once it has reached 1,000,000 states, and the summary then says so. A state that keeps a list of what it
-    * was sent can reach that many quickly. With fewer samples, the exploration goes further.
+    * It ends once no command leads to a new state. It stops before that after `upTo` commands in a row, or once it has
+    * reached 1,000,000 states, and the summary then has a warning. A state that keeps a list of what it was sent can
+    * reach that many quickly. With fewer samples, the exploration goes further.
     */
-  inline def explore(upTo: Int = 8): Exploration =
+  inline def explore(upTo: Int = 1000): Exploration =
     Explorer.explore(aggregate)(
       Sample.of[aggregate.Id].first,
       Sample.of[aggregate.AnyCommand].values,
@@ -59,7 +63,7 @@ extension (aggregate: Decider) {
 
   /**
     * Explores `aggregate` and prints what it reached. It fails if a rule breaks or a command throws, with the shortest
-    * sequence of commands that leads to it.
+    * sequence of commands that leads to it. An exploration that stops at a limit prints a warning and doesn't fail.
     */
-  inline def check(upTo: Int = 8): Unit = Explorer.check(List(aggregate.explore(upTo)))
+  inline def check(upTo: Int = 1000): Unit = Explorer.check(List(aggregate.explore(upTo)))
 }

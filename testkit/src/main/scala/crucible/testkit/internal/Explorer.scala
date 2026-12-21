@@ -35,6 +35,7 @@ object Explorer {
     val title   = s"${Members.name(aggregate)} $id"
     val machine = aggregate.machineOf
     val seen    = mutable.HashSet(initial)
+    var depth   = 0
     // The transitions that no command has taken yet. The set keeps the order of the graph.
     val missed  = mutable.LinkedHashSet.from(machine.toList.flatMap(_.graph.transitions.flatMap(t => t.to.map((t.from, t.command, _)))))
 
@@ -52,15 +53,21 @@ object Explorer {
     def checkInvariants(reached: Either[aggregate.State, aggregate.AnyStep], path: => Path): Unit =
       aggregate.brokenInvariants(reached).foreach(broken => fail(s"breaks ${broken.rules}", broken.cause, path))
 
-    def finish(how: String): Nothing = {
+    def finish(how: String, warning: String = ""): Nothing = {
       val states  = machine.toList.flatMap(m => m.graph.states.filterNot(seen.map(m.stateName)))
       val missing = states.map(s => s"state $s") ++ missed.iterator.map((from, by, to) => s"$from --$by--> $to")
       val never   = if (missing.isEmpty) "" else missing.mkString(" Never reached: ", ", ", ".")
-      boundary.break(Exploration(s"$title: reached ${plural(seen.size, "state")} with the supplied samples$how.$never", None))
+      boundary.break(Exploration(s"$title: reached ${plural(seen.size, "state")} with the supplied samples$how.$never$warning", None))
     }
 
+    // `more` tells how to reach more states than the limit allows.
+    def stop(limit: String, more: String): Nothing =
+      finish(
+        s" within ${plural(depth, "command")}",
+        s"\n  Warning: it stopped at the limit of $limit, so it may have missed a broken rule. $more."
+      )
+
     var frontier = List[Path](Nil)
-    var depth    = 0
     checkInvariants(Left(initial), Nil)
     while (depth < upTo) {
       depth += 1
@@ -80,13 +87,13 @@ object Explorer {
             // Nothing follows the last command, so the paths to the states that it reaches, often most of them, aren't kept.
             if (seen.add(decided.after) && depth < upTo) next += longer
             checkInvariants(Right(new Step(before, command, decided.events, decided.after, call)), longer)
-            if (seen.size == limit) finish(s", and stopped there after ${plural(depth, "command")}")
+            if (seen.size == limit) stop(plural(limit, "state"), "Fewer samples go further")
         }
       }
       frontier = next.toList
       if (seen.size == known) finish(s". No new states after ${plural(depth - 1, "command")}")
     }
-    finish(s" within ${plural(upTo, "command")}")
+    stop(s"${plural(upTo, "command")} in a row", "A higher upTo goes further")
   }
 
   private def plural(n: Int, what: String): String = if (n == 1) s"1 $what" else s"$n ${what}s"

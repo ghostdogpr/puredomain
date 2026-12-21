@@ -80,33 +80,40 @@ class ExplorationSpec extends munit.FunSuite {
     assertEquals(Stock.explore().failure.flatMap(_.linesIterator.toList.lastOption), Some("  1. Restock(-2) → State(-2)"))
   }
 
-  test(
-    "exploring reports the states that the samples reached within its bound, and for a state machine the states and transitions it never reached"
-  ) {
-    assertEquals(
-      Job.explore(),
-      Exploration(
-        "Job a: reached 44 states with the supplied samples within 8 commands. Never reached: state Finished, Running --Advance--> Finished.",
-        None
-      )
-    )
-    assertEquals(
+  test("exploring a state machine reports the states and transitions that the samples never reached") {
+    assertNoDiff(
       Order.explore(upTo = 2).summary,
-      "Order a: reached 27 states with the supplied samples within 2 commands. Never reached: state Paid, state Shipped, state Delivered, state Refunded, Placed --Pay--> Paid, Placed --Cancel--> Cancelled, Paid --Ship--> Shipped, Paid --Refund--> Refunded, Paid --Refund--> Paid, Shipped --Deliver--> Delivered."
+      """|Order a: reached 27 states with the supplied samples within 2 commands. Never reached: state Paid, state Shipped, state Delivered, state Refunded, Placed --Pay--> Paid, Placed --Cancel--> Cancelled, Paid --Ship--> Shipped, Paid --Refund--> Refunded, Paid --Refund--> Paid, Shipped --Deliver--> Delivered.
+         |  Warning: it stopped at the limit of 2 commands in a row, so it may have missed a broken rule. A higher upTo goes further.
+         |""".stripMargin
     )
   }
 
-  test("exploring reports when the samples reach no new states within its bound") {
+  test("exploring ends when no command leads to a new state") {
     assertEquals(Review.explore().summary, "Review 0: reached 5 states with the supplied samples. No new states after 2 commands.")
   }
 
-  test("samples that reach further reach what the derived ones never reached") {
+  test("exploring goes through all the states that the samples reach, even after many commands") {
     given Sample[Int] = Sample(1, 100)
-    assertEquals(Job.explore().summary, "Job a: reached 19 states with the supplied samples within 8 commands.")
+    assertEquals(Job.explore().summary, "Job a: reached 204 states with the supplied samples. No new states after 101 commands.")
+  }
+
+  test("exploring warns when it stops after 1,000 commands in a row, and a check then passes") {
+    assertNoDiff(
+      Job.explore().summary,
+      """|Job a: reached 2201 states with the supplied samples within 1000 commands.
+         |  Warning: it stopped at the limit of 1000 commands in a row, so it may have missed a broken rule. A higher upTo goes further.
+         |""".stripMargin
+    )
+    Job.check()
+    Jobs.check()
   }
 
   test("a command that takes a duration is explored with the samples of durations") {
-    assertEquals(Reminder.explore(upTo = 2).summary, "Reminder a: reached 10 states with the supplied samples within 2 commands.")
+    assertEquals(
+      Reminder.explore(upTo = 2).summary.linesIterator.next(),
+      "Reminder a: reached 10 states with the supplied samples within 2 commands."
+    )
   }
 
   test("exploring a model explores each of its aggregates and state machines, and check fails with what breaks") {
@@ -164,10 +171,15 @@ class ExplorationSpec extends munit.FunSuite {
     )
   }
 
-  test("exploring stops when it has reached a million states") {
+  test("exploring warns when it stops at a million states") {
     val random        = new scala.util.Random(1)
     given Sample[Int] = Sample(0, List.fill(63)(random.nextInt(1 << 28))*)
-    assertEquals(Stock.explore(upTo = 4).summary, "Stock a: reached 1000000 states with the supplied samples, and stopped there after 4 commands.")
+    assertNoDiff(
+      Stock.explore().summary,
+      """|Stock a: reached 1000000 states with the supplied samples within 4 commands.
+         |  Warning: it stopped at the limit of 1000000 states, so it may have missed a broken rule. Fewer samples go further.
+         |""".stripMargin
+    )
   }
 }
 

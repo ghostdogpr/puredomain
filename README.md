@@ -51,7 +51,7 @@ object Account extends Aggregate[AccountId, Unit] {
 val Bank = Model(Account)
 ```
 
-A test runs it in memory. `Bank.check()` goes through the states that short sequences of sample commands reach, and fails if one of them breaks the rule:
+A test runs it in memory. `Bank.check()` goes through the states that sequences of sample commands reach, and fails if one of them breaks the rule:
 
 ```scala
 package bank
@@ -233,13 +233,28 @@ onCommand("a delivery that is cancelled, lost or returned is refunded once") { c
 
 The test runtime checks the invariants after each accepted command. The runtime of an application doesn't check them.
 
-`Shop.check()` looks for a sequence of commands that breaks one. It sends sample commands from sample customers, up to 8 in a row, to one instance of each aggregate, and goes through every state that they reach, up to a million of them. If `Inventory` forgot to check the quantity of a reservation, the test would fail with the shortest way to break the rule:
+`Shop.check()` looks for a sequence of commands that breaks one. It sends sample commands from sample customers to one instance of each aggregate, and goes through every state that they reach, the ones that take the fewest commands first. If `Inventory` forgot to check the quantity of a reservation, the test would fail with the shortest way to break the rule:
 
 ```
 Inventory Sku(a) breaks "every reservation is positive" after 1 command:
      State(0,Map())
   1. Reserve(OrderId(a),0) → State(0,Map(OrderId(a) -> 0))
 ```
+
+When every rule holds, it prints how many states of each aggregate it reached:
+
+```
+Delivery OrderId(a): reached 24 states with the supplied samples. No new states after 5 commands.
+```
+
+The states of many aggregates have no end, or are too many to go through, so the exploration of each one stops after 1,000 commands in a row or a million states. The test still passes, with a warning, since a rule may break further:
+
+```
+Inventory Sku(a): reached 1000000 states with the supplied samples within 31 commands.
+  Warning: it stopped at the limit of 1000000 states, so it may have missed a broken rule. Fewer samples go further.
+```
+
+`Shop.check(upTo = 8)` changes the number of commands in a row, for example when a check takes too long.
 
 The samples of each type are derived from its definition. A `given Sample[Int] = Sample(0, 1, 100)` in the test replaces those of a type, for a rule that only breaks with other values.
 
