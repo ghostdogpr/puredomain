@@ -38,7 +38,10 @@ trait Decider extends caps.Pure {
     * {{{
     * private def mustBeCustomer: Rule[NotYourOrder] = ensure(state.customer.forall(_ == context), NotYourOrder(id))
     * }}}
-    * A rule that rejects with a single case of an enum must name the type of this case, as in
+    * The diagram of a state machine shows every case of `E` for a transition that calls the rule. If the rule is an
+    * `inline def`, it only shows the rejections in the rule's body, where the same holds for the rules that it calls.
+    *
+    * A rule whose `E` is a single case of an enum must name the type of this case, as in
     * `ensure[NoParcels.type](parcels > 0, NoParcels)`, since Scala infers the type of the whole enum.
     */
   type Rule[E] = Read[E, Unit]

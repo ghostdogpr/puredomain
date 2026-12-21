@@ -180,6 +180,11 @@ class StateMachinesSpec extends CompileSuite {
         members = "private def mustStart: Rule[Error] = ensure(id.nonEmpty, Jammed)"
       )
     )
+    val inlined = machine(
+      transitions = "case Idle if { mustStart; true } => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done }",
+      members = "private inline def mustStart: Rule[Error] = ensure(id.nonEmpty, Jammed)"
+    )
+    assertErrors(inlined, Error(lineOf(inlined, "case Idle if"), guardError))
     val field   = machine(
       transitions = "case Idle => { case Start => Playing(0) }\n    case Playing(Jams()) => { case Stop => Done }",
       members = "private object Jams { def unapply(at: Int)(using abort: purelogic.Abort[Error]): Boolean = abort.fail(Jammed) }"

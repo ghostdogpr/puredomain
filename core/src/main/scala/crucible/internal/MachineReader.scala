@@ -175,9 +175,17 @@ private[crucible] object MachineReader {
       val abort                                                      = TypeRepr.of[Abort[?]].typeSymbol
       val either                                                     = TypeRepr.of[Either[?, ?]].typeSymbol
       val nodes                                                      = trees(body)
-      val proxies                                                    = nodes.collect {
-        case v @ ValDef(_, _, Some(rhs)) if !v.symbol.flags.is(Flags.Mutable) => v.symbol -> rhs
-        case d @ DefDef(_, Nil, _, Some(rhs))                                 => d.symbol -> rhs
+      // A call of an inline rule is a function whose body is the rule's, applied to the capabilities of the caller.
+      def parametersOf(function: Term): List[Symbol]                 = peel(function) match {
+        case Inlined(_, _, e) => parametersOf(e)
+        case Lambda(ps, _)    => ps.map(_.symbol)
+        case _                => Nil
+      }
+      val proxies                                                    = nodes.flatMap {
+        case Apply(Select(function, "apply"), args)                           => parametersOf(function).zip(args)
+        case v @ ValDef(_, _, Some(rhs)) if !v.symbol.flags.is(Flags.Mutable) => List(v.symbol -> rhs)
+        case d @ DefDef(_, Nil, _, Some(rhs))                                 => List(d.symbol -> rhs)
+        case _                                                                => Nil
       }.toMap
       // What functions inside the body receive, such as an Abort whose rejections are handled there.
       val received                                                   = nodes.collect { case d: DefDef => d.termParamss.flatMap(_.params.map(_.symbol)) }.flatten.toSet
@@ -208,21 +216,22 @@ private[crucible] object MachineReader {
         }
       }
       nodes.flatMap {
-        case Apply(fn, _) if fn.symbol.owner == abort && isLocal(fn) => Nil
-        case Apply(fn, _ :+ last) if fn.symbol.owner == abort        =>
+        case Apply(fn, _) if fn.symbol.owner == abort && isLocal(fn)                => Nil
+        case Apply(fn, _ :+ last) if fn.symbol.owner == abort                       =>
           // The branches of an `if` can be a Left and a Right, whose union has no type arguments.
           if (fn.symbol.name == "extractEither") union(resolve(last).tpe.widen).map(_.baseType(either)).flatMap {
             case AppliedType(_, List(left, _)) => labels(left)
             case _                             => Nil
           }
           else errorsIn(last, Set.empty)
-        case Apply(fn, args)                                         => abortsOf(fn.tpe, args)
-        case Unapply(fn, givens, _)                                  =>
+        case Apply(Select(function, "apply"), _) if parametersOf(function).nonEmpty => Nil
+        case Apply(fn, args)                                                        => abortsOf(fn.tpe, args)
+        case Unapply(fn, givens, _)                                                 =>
           fn.tpe.widen match {
             case MethodType(_, _, result) => abortsOf(result, givens)
             case _                        => Nil
           }
-        case _                                                       => Nil
+        case _                                                                      => Nil
       }.distinct
     }
 

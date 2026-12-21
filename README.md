@@ -563,6 +563,13 @@ stateDiagram-v2
 
 A test checks that this diagram is the one of the code.
 
+When a transition calls a rule, the diagram shows every case in the rule's type. If the rule is an `inline def`, the diagram only shows the rejections in its body, so the type can be the whole `Error` enum:
+
+```scala
+private inline def mustHaveParcels(parcels: Int): Rule[Error] =
+  ensure(parcels > 0, NoParcels)
+```
+
 The diagram shows every rejection that the code of a transition declares, even one that can't happen because an earlier command already checked for it. When a state needs a value that an earlier command checked, keep the value in the state. `Delivery` keeps the payment from `Ready` on, so `Cancel` can refund it without checking that there is one:
 
 ```scala

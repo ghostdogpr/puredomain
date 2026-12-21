@@ -313,6 +313,18 @@ class StateMachinesSpec extends munit.FunSuite {
     assertEquals(Player.machine.graph.transitions.map(_.rejections), List(all, all, List("NoTrack", "Stuck"), all, all))
   }
 
+  test("the graph shows the rejections in the body of an inline rule, and those in the type of any other") {
+    assertEquals(
+      Door.machine.graph.transitions.map(t => t.command -> t.rejections),
+      List(
+        "Close" -> List("Locked"),
+        "Swing" -> List("Blocked", "TooFast"),
+        "Lean"  -> List("TooFast"),
+        "Knock" -> List("Locked", "Blocked", "TooFast")
+      )
+    )
+  }
+
   test("a state machine declared in a method goes from state to state like any other, and reads the method's values") {
     def explorePlayer(tracks: Int): String = {
       object Player extends StateMachine[String, Unit] {
