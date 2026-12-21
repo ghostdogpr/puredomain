@@ -1,5 +1,7 @@
 package fixtures
 
+import java.time.Instant
+
 import crucible.*
 import crucible.testkit.*
 
@@ -42,8 +44,8 @@ class DeadlinesSpec extends munit.FunSuite {
 
   test("a command scheduled in many centuries leaves the others of its instance to be sent") {
     val runtime = TestRuntime(Alarms)
-    runtime.send(Alarm("tea", Alarm.Command.Ring(Int.MaxValue.days)))
-    runtime.send(Alarm("tea", Alarm.Command.Ring(1.day)))
+    runtime.send(Alarm("tea", Alarm.Command.Ring(runtime.now + Int.MaxValue.days)))
+    runtime.send(Alarm("tea", Alarm.Command.Ring(runtime.now + 1.day)))
     runtime.advance(400.days)
     assertEquals(runtime.state(Alarm, "tea").rings, 1)
   }
@@ -62,6 +64,23 @@ class DeadlinesSpec extends munit.FunSuite {
     runtime.send(Reminder("mug", Start((-1).hour)), "ann")
     assertEquals(runtime.read(Reminded("ann")), List("tea", "mug"))
   }
+
+  test("a command scheduled at a time is never sent before it, even by a part of a millisecond, and is sent at once if it has passed") {
+    val runtime                            = TestRuntime(Alarms)
+    val noon                               = runtime.now + 12.hours
+    def rings(alarm: String)               = runtime.state(Alarm, alarm).rings
+    def ringAt(alarm: String, at: Instant) = runtime.send(Alarm(alarm, Alarm.Command.Ring(at)))
+    ringAt("tea", noon)
+    ringAt("mug", noon.plusNanos(1))
+    runtime.advance(11.hours)
+    assertEquals((rings("tea"), rings("mug")), (0, 0))
+    runtime.advance(1.hour)
+    assertEquals((rings("tea"), rings("mug")), (1, 0))
+    runtime.advance(1.second)
+    assertEquals(rings("mug"), 1)
+    ringAt("cup", noon)
+    assertEquals(rings("cup"), 1)
+  }
 }
 
 // Rings later, or again and again at once, until it is stopped or gives up.
@@ -76,27 +95,27 @@ object Alarm extends Aggregate[String, Unit] {
   }
 
   enum Command[+E, +A] {
-    case Ring(after: Duration) extends Command[Nothing, Unit]
-    case Rung                  extends Command[Nothing, Unit]
-    case Repeat                extends Command[Nothing, Unit]
-    case Again                 extends Command[Nothing, Unit]
-    case Stop                  extends Command[Nothing, Unit]
+    case Ring(at: Instant) extends Command[Nothing, Unit]
+    case Rung              extends Command[Nothing, Unit]
+    case Repeat            extends Command[Nothing, Unit]
+    case Again             extends Command[Nothing, Unit]
+    case Stop              extends Command[Nothing, Unit]
   }
 
   def initial: State = State(rings = 0, isOn = true)
 
   def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
-    case Command.Ring(after) => schedule(after)(Command.Rung)
-    case Command.Rung        => update(_.ring)
-    case Command.Repeat      =>
+    case Command.Ring(at) => schedule(at)(Command.Rung)
+    case Command.Rung     => update(_.ring)
+    case Command.Repeat   =>
       emit(Event.Repeated)
       schedule(0.seconds)(Command.Again)
-    case Command.Again       =>
+    case Command.Again    =>
       if (state.isOn && state.rings < 100) {
         update(_.ring)
         schedule(0.seconds)(Command.Again)
       }
-    case Command.Stop        => update(_.stop)
+    case Command.Stop     => update(_.stop)
   }
 }
 

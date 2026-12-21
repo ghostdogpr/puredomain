@@ -30,7 +30,7 @@ object Loan extends Aggregate[String, Unit] {
       val dueAt = now + 14.days
       update(_.lend(dueAt))
       emit(Event.Lent(now))
-      schedule(14.days)(Command.Remind)
+      schedule(dueAt)(Command.Remind)
       dueAt
     case Command.Remind => update(_.remind(now))
   }

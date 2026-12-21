@@ -11,6 +11,7 @@ class DeadlinesSpec extends CompileSuite {
   test("a command and a transition schedule their own commands") {
     assertCompiles(aggregate(s"$again; amount"))
     assertCompiles(machine("case Idle => { case Start => schedule(1.hour)(Stop); Playing(0) }\n    case Playing(at) => { case Stop => Done }"))
+    assertCompiles(machine("case Idle => { case Start => schedule(now + 1.hour)(Stop); Playing(0) }\n    case Playing(at) => { case Stop => Done }"))
     val foreign = aggregate("schedule(30.minutes)(Event.Added(1)); amount", members = "enum Event { case Added(amount: Int) }")
     assertErrors(
       foreign,

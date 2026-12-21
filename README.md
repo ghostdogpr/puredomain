@@ -225,6 +225,12 @@ override val invariants = List(
 )
 ```
 
+`onCommand` and `onEvent` can read the states `before` and `after` the command, and all the `events` that it emitted. `Fulfillment` refunds the customer for each event of a delivery, so `Delivery` states how many there are:
+
+```scala
+onCommand("a delivery that is cancelled, lost or returned is refunded once") { case Cancel(_) | ReportLost | Return => events.size == 1 }
+```
+
 The test runtime checks the invariants after each accepted command. The runtime of an application doesn't check them.
 
 `Shop.check()` looks for a sequence of commands that breaks one. It sends sample commands from sample customers, up to 8 in a row, to one instance of each aggregate, and goes through every state that they reach, up to a million of them. If `Inventory` forgot to check the quantity of a reservation, the test would fail with the shortest way to break the rule:
@@ -246,6 +252,14 @@ schedule(30.minutes)(Command.Cancel("unpaid"))
 ```
 
 A deadline can't be called off, so the command checks that it still applies. Here, `Cancel` is refused when the order is already paid.
+
+A deadline can also be set for a time, such as the end of an auction:
+
+```scala
+schedule(closesAt)(Command.Close)
+```
+
+A deadline never runs before its time, but it can run a little later. A bid must then check that `now` is before `closesAt`, even if the auction isn't closed yet.
 
 ### Time
 

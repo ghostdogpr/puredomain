@@ -36,15 +36,12 @@ final private[crucible] case class MachineAnalysis[P](states: List[String], init
     dead.map((at, ps, _) => Problem(at, ps.flatMap(_.hidden))) ++ applying.flatMap(_._2)
   }
 
-  def graphProblems: List[(state: String, message: String)] = {
-    val next      = graph.transitions.groupMapReduce(_.from)(_.to.toSet)(_ ++ _)
-    val reachable = fixpoint(Set(initial))(seen => seen ++ seen.flatMap(next.getOrElse(_, Set.empty)))
-    val finishing = fixpoint(graph.finalStates.toSet)(done => done ++ graph.transitions.filter(_.to.exists(done)).map(_.from))
-    states.flatMap { state =>
-      if (!reachable(state)) List((state, s"$state can't be reached from the initial state."))
-      else if (!finishing(state)) List((state, s"$state never finishes: no final state, one that accepts no command, can be reached from it."))
-      else Nil
+  val reach: Set[String] = {
+    def grow(seen: Set[String]): Set[String] = {
+      val next = seen ++ graph.transitions.filter(t => seen(t.from)).flatMap(_.to)
+      if (next == seen) seen else grow(next)
     }
+    grow(Set(initial))
   }
 }
 
@@ -80,11 +77,6 @@ private[crucible] object MachineAnalysis {
         }
         s"This case never applies: ${handled.mkString("; ")}."
       }
-  }
-
-  private def fixpoint(start: Set[String])(grow: Set[String] => Set[String]): Set[String] = {
-    val next = grow(start)
-    if (next == start) start else fixpoint(next)(grow)
   }
 
   private def inOrder[K, V](pairs: List[(K, V)]): List[(K, List[V])] =

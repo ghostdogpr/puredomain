@@ -20,19 +20,16 @@ class StateMachinesSpec extends CompileSuite {
   test("the problems of a graph are reported together, at the start of the declaration") {
     val code = machine(
       transitions = """case Idle        => { case Start => Playing(0) }
-                      |    case Playing(at)  => {
-                      |      case Stop  => Done
-                      |      case Pause => if (at > 9) Stuck(at) else Paused(at)
-                      |    }
-                      |    case Paused(at)   => { case Pause => Paused(at + 1) }""".stripMargin,
-      moreStates = "case Stuck(at: Int)\n    case Paused(at: Int)\n    case Lost"
+                      |    case Playing(_)  => { case Stop => Done }
+                      |    case Lost        => { case Start => Stuck(0) }""".stripMargin,
+      moreStates = "case Stuck(at: Int)\n    case Lost"
     )
     assertErrors(
       code,
       graphError(
         code,
-        "case Paused(at: Int)" -> "Paused never finishes: no final state, one that accepts no command, can be reached from it.",
-        "case Lost"            -> "Lost can't be reached from the initial state."
+        "case Stuck(at: Int)" -> "Stuck can't be reached from the initial state.",
+        "case Lost"           -> "Lost can't be reached from the initial state."
       )
     )
   }

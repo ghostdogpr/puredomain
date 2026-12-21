@@ -290,7 +290,9 @@ private[crucible] object MachineReader {
     private def reportProblems(d: MachineAnalysis[Position]): Unit = {
       val call               = Position.ofMacroExpansion
       def place(p: Position) = s"${p.sourceFile.name}:${p.startLine + 1}"
-      val graph              = d.graphProblems.map(p => p.message + states.find(_.name == p.state).flatMap(_.symbol.pos).fold("")(at => s" (${place(at)})"))
+      val graph              = states
+        .filterNot(s => d.reach(s.name))
+        .map(s => s"${s.name} can't be reached from the initial state." + s.symbol.pos.fold("")(at => s" (${place(at)})"))
       if (graph.nonEmpty) {
         val declaring = Iterator.iterate(Symbol.spliceOwner)(_.owner).takeWhile(!_.isNoSymbol).find(_.isClassDef)
         val name      = declaring.fold("?")(_.name.stripSuffix("$"))

@@ -112,6 +112,22 @@ class StateMachinesSpec extends munit.FunSuite {
     assertEquals(Job.machine.graph.finalStates.toSet, Set("Finished", "Failed", "Cancelled"))
   }
 
+  test("a state machine without a final state goes round as long as commands come, and its diagram has no end") {
+    import Card.Command.*, Card.State.*
+    val runtime = TestRuntime(Loyalty)
+    List(Block("lost"), Unblock, Block("stolen")).foreach(command => assertEquals(runtime.send(Card("ann", command)), Right(())))
+    assertEquals(runtime.state(Card, "ann"), Blocked("stolen"))
+    assertEquals(runtime.send(Card("ann", Block("lost"))), Left(Card.NotAllowed(Blocked("stolen"), Block("lost"))))
+    assertEquals(
+      Card.mermaid,
+      """stateDiagram-v2
+        |  direction LR
+        |  [*] --> Active
+        |  Active --> Blocked : Block
+        |  Blocked --> Active : Unblock""".stripMargin
+    )
+  }
+
   test("a command whose case has a guard that doesn't hold is not allowed") {
     import Ticket.Command.*
     val runtime = TestRuntime(Helpdesk)

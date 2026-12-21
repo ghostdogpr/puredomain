@@ -82,8 +82,8 @@ trait Decider extends caps.Pure {
     new Invariant(name, reached => holds.applyOrElse(reached.fold(identity, _.after), _ => true))
 
   /**
-    * A rule about every accepted command. It can read the states `before` and `after` the command, and its `context`,
-    * `id` and `now`.
+    * A rule about every accepted command. It can read the states `before` and `after` the command, the `events` that it
+    * emitted, and its `context`, `id` and `now`.
     */
   final protected def onCommand(name: String)(
     holds: (step: Reader[AnyStep]) ?-> PartialFunction[AnyCommand, Boolean]^{step}
@@ -108,6 +108,11 @@ trait Decider extends caps.Pure {
     * The state after the command, in `onCommand` and `onEvent`.
     */
   final protected def after(using @implicitNotFound(Decider.outsideStep) step: Reader[AnyStep]): State = step.read.after
+
+  /**
+    * All the events that the command emitted, in order, in `onCommand` and `onEvent`.
+    */
+  final protected def events(using @implicitNotFound(Decider.outsideStep) step: Reader[AnyStep]): Vector[Event] = step.read.events
 
   final private[crucible] def brokenInvariants(reached: Either[State, AnyStep]): Option[(rules: String, cause: Option[Throwable])] = {
     val broken = invariants.flatMap { invariant =>
@@ -157,6 +162,22 @@ trait Decider extends caps.Pure {
   final protected def schedule(after: Duration)(command: AnyCommand)(
     using @implicitNotFound("schedule can only be called inside a command or a transition.") deadlines: Writer[Deadline[AnyCommand]]
   ): Unit = deadlines.write(new Deadline(after, command))
+
+  /**
+    * Sends `command` to this instance at the time `at`, or at once if it has passed, with the same context:
+    * {{{
+    * schedule(closesAt)(Command.Close)
+    * }}}
+    * The command never runs before `at`, but it can run after it, so another command may come in between.
+    */
+  final protected def schedule(at: Instant)(command: AnyCommand)(
+    using @implicitNotFound("schedule can only be called inside a command or a transition.") deadlines: Writer[Deadline[AnyCommand]],
+    call: Reader[Call[Context, Id]]
+  ): Unit = {
+    // `now` is in whole milliseconds, so a time between two of them is rounded up.
+    val due = at.plusNanos(999_999).toEpochMilli
+    schedule(Duration(due - now.toEpochMilli))(command)
+  }
 
   /**
     * The current state of the instance.
@@ -209,7 +230,7 @@ object Decider {
   final private[crucible] val outsideCall =
     "id, context and now can only be read inside a command, a query, a transition, a rule (a method returning Rule, Read or Decide), onCommand or onEvent."
 
-  final private[crucible] val outsideStep = "before and after can only be read inside onCommand or onEvent."
+  final private[crucible] val outsideStep = "before, after and events can only be read inside onCommand or onEvent."
 
   final private[crucible] val outsideDecision = "emit can only be called inside a command or a transition."
 }

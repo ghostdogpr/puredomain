@@ -81,7 +81,8 @@ object Delivery extends StateMachine[OrderId, Customer] {
           case Received(_, by, at) => by == context && at == now
           case _                   => false
         }
-    }
+    },
+    onCommand("a delivery that is cancelled, lost or returned is refunded once") { case Cancel(_) | ReportLost | Return => events.size == 1 }
   )
 
   def status(order: Id): Query[Nothing, State] = query(order)(state)

@@ -46,7 +46,7 @@ object Points extends EventSourced[String, Unit] {
   )
 }
 
-// It deliberately lets members refer themselves, and several friends at once, so that its rules break.
+// It deliberately lets members refer themselves, and several friends at once, so that its rules on events break.
 object Referral extends Aggregate[String, Unit] {
   final case class State(friends: List[String]) {
     def refer(friend: String): State = State(friends :+ friend)
@@ -74,6 +74,7 @@ object Referral extends Aggregate[String, Unit] {
   }
 
   override val invariants = List(
+    onCommand("each friend is in an event, in order") { case Command.Refer(friends) => events == friends.map(Event.Referred(_)) },
     onEvent("a member refers someone else") { case Event.Referred(friend) => friend != id },
     onEvent("a member refers at most two friends at once") { case Event.Referred(_) => after.friends.size <= before.friends.size + 2 }
   )
@@ -91,17 +92,19 @@ object Card extends StateMachine[String, Unit] {
 
   enum Command {
     case Block(reason: String)
+    case Unblock
   }
 
   import Command.*
   import State.*
 
   val machine = states(Active) {
-    case Active => {
+    case Active     => {
       case Block(reason) =>
         emit(Event.Blocked(reason))
         Blocked(reason)
     }
+    case Blocked(_) => { case Unblock => Active }
   }
 }
 
