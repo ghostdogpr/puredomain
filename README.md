@@ -606,14 +606,16 @@ case Ready(payment) => {
 
 ## Run the shop
 
-[`examples/app`](examples/app/src/main/scala/shop/app) is a small HTTP server that runs the shop on Postgres, with [Tapir](https://tapir.softwaremill.com). You need a JDK, sbt, Docker and curl.
+[`examples/app`](examples/app) is a small HTTP server that runs the shop on Postgres, with [Tapir](https://tapir.softwaremill.com). It is written twice: in [direct style](examples/app/direct/src/main/scala/shop/app) and with [ZIO](examples/app/zio/src/main/scala/shop/app). You need a JDK, sbt, Docker and curl.
 
 Start Postgres, then the server, from the root of this repository:
 
 ```console
 $ docker compose up --detach --wait
-$ sbt examplesApp/run
+$ sbt examplesDirect/run
 ```
+
+For the ZIO server, run `sbt examplesZio/run` instead.
 
 The server is ready when it prints `The shop is open on http://localhost:8080`. It connects to the database that [`compose.yaml`](compose.yaml) starts. The environment variables `DATABASE_URL`, `DATABASE_USER`, `DATABASE_PASSWORD` and `PORT` replace its settings.
 

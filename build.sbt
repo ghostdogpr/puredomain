@@ -39,9 +39,10 @@ lazy val core = (projectMatrix in file("core"))
     name                                           := "crucible-core",
     commonSettings,
     librarySettings,
-    libraryDependencies += "com.github.ghostdogpr" %% "purelogic" % purelogicVersion
+    libraryDependencies += "com.github.ghostdogpr" %% "purelogic" % purelogicVersion,
+    libraryDependencies += "org.scalameta"         %% "munit"     % munitVersion % Test
   )
-  .jvmPlatform(Seq(scala3Version), jvmSettings)
+  .jvmPlatform(Seq(scala3Version), jvmSettings ++ testSettings)
   .jsPlatform(Seq(scala3Version), javaTime)
   .nativePlatform(Seq(scala3Version), javaTime :+ (bspEnabled := false))
 
@@ -64,7 +65,7 @@ lazy val runtime = library(project in file("runtime"), "crucible-runtime")
 
 lazy val zio = library(project in file("zio"), "crucible-zio")
   .dependsOn(runtime)
-  .settings(libraryDependencies += "dev.zio" %% "zio" % zioVersion, publish / skip := true)
+  .settings(libraryDependencies += "dev.zio" %% "zio" % zioVersion)
 
 lazy val postgres = library(project in file("postgres"), "crucible-postgres")
   .dependsOn(runtime)
@@ -116,18 +117,33 @@ lazy val examplesApp = project
   .settings(
     applicationSettings,
     libraryDependencies ++= Seq(
-      "com.softwaremill.sttp.tapir" %% "tapir-jsoniter-scala"    % tapirVersion,
-      "com.softwaremill.sttp.tapir" %% "tapir-netty-server-sync" % tapirVersion,
-      "com.zaxxer"                   % "HikariCP"                % hikariVersion,
-      "org.postgresql"               % "postgresql"              % postgresqlVersion,
+      "com.softwaremill.sttp.tapir" %% "tapir-jsoniter-scala" % tapirVersion,
+      "com.zaxxer"                   % "HikariCP"             % hikariVersion,
+      "org.postgresql"               % "postgresql"           % postgresqlVersion,
       // Tapir and HikariCP log through SLF4J, which prints nothing without a logger.
-      "org.slf4j"                    % "slf4j-simple"            % slf4jVersion % Runtime,
-      "org.scalameta"               %% "munit"                   % munitVersion % Test
+      "org.slf4j"                    % "slf4j-simple"         % slf4jVersion,
+      "org.scalameta"               %% "munit"                % munitVersion % Test
     ),
-    run / fork  := true,
     // ReadmeSpec reads README.md, so an incremental `test` wouldn't run it again when the file changes.
     Test / test := Def.uncached((Test / testFull).value)
   )
+
+lazy val examplesDirect = server(project in file("examples/app/direct"))
+  .settings(libraryDependencies += "com.softwaremill.sttp.tapir" %% "tapir-netty-server-sync" % tapirVersion)
+
+lazy val examplesZio = server(project in file("examples/app/zio"))
+  .dependsOn(zio)
+  .settings(
+    libraryDependencies ++= Seq(
+      "com.softwaremill.sttp.tapir" %% "tapir-netty-server-zio" % tapirVersion,
+      "com.github.poslegm"          %% "munit-zio"              % munitZioVersion % Test
+    )
+  )
+
+def server(app: Project): Project =
+  app
+    .dependsOn(examplesApp % "compile->compile;test->test")
+    .settings(applicationSettings, run / fork := true)
 
 lazy val compileTests = project
   .in(file("integration-tests/compile"))
