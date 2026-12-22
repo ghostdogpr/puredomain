@@ -82,7 +82,7 @@ trait Decider extends caps.Pure {
     * A rule about every state, including the initial one. An error shows its `name`.
     */
   final protected def onState(name: String)(holds: PartialFunction[State, Boolean]): Invariant[State, AnyStep] =
-    new Invariant(name, reached => holds.applyOrElse(reached.fold(identity, _.after), _ => true))
+    new Invariant(name, isOnState = true, reached => holds.applyOrElse(reached.fold(identity, _.after), _ => true))
 
   /**
     * A rule about every accepted command. It can read the states `before` and `after` the command, the `events` that it
@@ -91,7 +91,7 @@ trait Decider extends caps.Pure {
   final protected def onCommand(name: String)(
     holds: (step: Reader[AnyStep]) ?-> PartialFunction[AnyCommand, Boolean]^{step}
   ): Invariant[State, AnyStep] =
-    new Invariant(name, _.forall(step => Reader(step)(holds.applyOrElse(step.command, _ => true))))
+    new Invariant(name, isOnState = false, _.forall(step => Reader(step)(holds.applyOrElse(step.command, _ => true))))
 
   /**
     * A rule about every event that an accepted command emits. It can read what `onCommand` can, where `before` and
@@ -100,7 +100,7 @@ trait Decider extends caps.Pure {
   final protected def onEvent(name: String)(
     holds: (step: Reader[AnyStep]) ?-> PartialFunction[Event, Boolean]^{step}
   ): Invariant[State, AnyStep] =
-    new Invariant(name, _.forall(step => Reader(step)(step.events.forall(holds.applyOrElse(_, _ => true)))))
+    new Invariant(name, isOnState = false, _.forall(step => Reader(step)(step.events.forall(holds.applyOrElse(_, _ => true)))))
 
   /**
     * The state before the command, in `onCommand` and `onEvent`.
@@ -117,7 +117,10 @@ trait Decider extends caps.Pure {
     */
   final protected def events(using @implicitNotFound(Decider.outsideStep) step: Reader[AnyStep]): Vector[Event] = step.read.events
 
-  final private[crucible] def brokenInvariants(reached: Either[State, AnyStep]): Option[(rules: String, cause: Option[Throwable])] = {
+  final private[crucible] def brokenInvariants(
+    reached: Either[State, AnyStep],
+    invariants: List[Invariant[State, AnyStep]] = invariants
+  ): Option[(rules: String, cause: Option[Throwable])] = {
     val broken = invariants.flatMap { invariant =>
       Decider.attempt(invariant.holds(reached)) match {
         case Success(true)  => None
@@ -130,10 +133,17 @@ trait Decider extends caps.Pure {
 
   private[crucible] def request(id: Id, command: AnyCommand): Request[this.type, Any, Any]
 
+  // A decision that writes its state and its events where the caller tells it, so that an exploration can reuse them.
+  private[crucible] type Stored[+E, +A] =
+    (purelogic.State[State], Abort[E], Reader[Call[Context, Id]], Writer[Event], Writer[Deadline[AnyCommand]]) ?-> A
+
+  private[crucible] def stored[E, A](body: Decide[E, A]): Stored[E, A]
+
   // After a rejection, `after` is `state`, and there are no events and no deadlines.
-  private[crucible] def run[E, A](state: State, call: Call[Context, Id])(
+  final private[crucible] def run[E, A](state: State, call: Call[Context, Id])(
     body: Decide[E, A]
-  ): (outcome: Either[E, A], after: State, events: Vector[Event], deadlines: Vector[Deadline[AnyCommand]])
+  ): (outcome: Either[E, A], after: State, events: Vector[Event], deadlines: Vector[Deadline[AnyCommand]]) =
+    Decider.runStored(state, call)(stored(body))
 
   private[crucible] def machineOf: Option[Machine[State, AnyCommand, ?, ?, ?, ?]] = None
 

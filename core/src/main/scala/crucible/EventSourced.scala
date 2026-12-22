@@ -59,6 +59,5 @@ trait EventSourced[I, C] extends Commands[I, C] {
     def run(event: Event): (purelogic.State[State], Abort[Nothing]) ?-> Unit = purelogic.State.update(evolve(_, event))
   }
 
-  final private[crucible] def run[E, A](state: State, call: Call[Context, Id])(body: Decide[E, A]) =
-    Decider.runStored[State, Event, AnyCommand, Context, Id, E, A](state, call)(EventSourcing[Event, State, Nothing, A](body))
+  final private[crucible] def stored[E, A](body: Decide[E, A]): Stored[E, A] = EventSourcing[Event, State, Nothing, A](body)
 }

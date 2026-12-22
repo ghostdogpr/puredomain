@@ -249,11 +249,11 @@ When every rule holds, it prints how many states of each aggregate it reached:
 Delivery OrderId(a): reached 24 states with the supplied samples. No new states after 5 commands.
 ```
 
-The states of many aggregates have no end, or are too many to go through, so the exploration of each one stops after 1,000 commands in a row or a million states. The test still passes, with a warning, since a rule may break further:
+The states of many aggregates have no end, or are too many to go through, so the exploration of each one stops after 10,000 commands in a row or ten million states. The test still passes, with a warning, since a rule may break further:
 
 ```
-Inventory Sku(a): reached 1000000 states with the supplied samples within 31 commands.
-  Warning: it stopped at the limit of 1000000 states, so it may have missed a broken rule. Fewer samples go further.
+Inventory Sku(a): reached 10003796 states with the supplied samples within 47 commands.
+  Warning: it stopped at the limit of 10000000 states, so it may have missed a broken rule. Fewer samples go further.
 ```
 
 `Shop.check(upTo = 8)` changes the number of commands in a row, for example when a check takes too long.
@@ -265,6 +265,8 @@ assert(Delivery.explore().isComplete)
 ```
 
 The samples of each type are derived from its definition. A `given Sample[Int] = Sample(0, 1, 100)` in the test replaces those of a type, for a rule that only breaks with other values.
+
+Samples also decide how many states there are. The shop holds at most 100,000 of an item, which restocking 1 or 100 at a time reaches in more states than any exploration can go through. With `given Sample[Int] = Sample(0, 1_000, 10_000, 20_000, -1)`, the exploration of `Inventory` is complete, and it covers the full shop.
 
 ### Deadline
 

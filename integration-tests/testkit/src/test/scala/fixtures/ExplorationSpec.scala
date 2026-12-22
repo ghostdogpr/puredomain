@@ -75,6 +75,20 @@ class ExplorationSpec extends munit.FunSuite {
     )
   }
 
+  test("states with the same hash keep the first shortest path, even when a rejected command changed the state") {
+    given Sample[Int] = Sample(1, 2)
+    assertEquals(
+      CounterWithCollisions.explore().failure,
+      Some(
+        """|CounterWithCollisions a breaks "three is final" after 3 commands:
+           |     State(0)
+           |  1. Add(1) → State(1)
+           |  2. Add(2) → State(3)
+           |  3. Add(1) → State(4)""".stripMargin
+      )
+    )
+  }
+
   test("given samples replace the derived ones") {
     given Sample[Int] = Sample(3, -2)
     assertEquals(Stock.explore().failure.flatMap(_.linesIterator.toList.lastOption), Some("  1. Restock(-2) → State(-2)"))
@@ -98,11 +112,11 @@ class ExplorationSpec extends munit.FunSuite {
     assertEquals(Job.explore().summary, "Job a: reached 204 states with the supplied samples. No new states after 101 commands.")
   }
 
-  test("exploring warns when it stops after 1,000 commands in a row, and a check then passes") {
+  test("exploring warns when it stops after 10,000 commands in a row, and a check then passes") {
     assertNoDiff(
       Job.explore().summary,
-      """|Job a: reached 2201 states with the supplied samples within 1000 commands.
-         |  Warning: it stopped at the limit of 1000 commands in a row, so it may have missed a broken rule. A higher upTo goes further.
+      """|Job a: reached 20201 states with the supplied samples within 10000 commands.
+         |  Warning: it stopped at the limit of 10000 commands in a row, so it may have missed a broken rule. A higher upTo goes further.
          |""".stripMargin
     )
     Job.check()
@@ -177,18 +191,42 @@ class ExplorationSpec extends munit.FunSuite {
     )
   }
 
-  test("exploring warns when it stops at a million states") {
+  test("exploring warns when it stops at ten million states") {
     val random        = new scala.util.Random(1)
     given Sample[Int] = Sample(0, List.fill(63)(random.nextInt(1 << 28))*)
     val exploration   = Stock.explore()
     assert(!exploration.isComplete)
     assertNoDiff(
       exploration.summary,
-      """|Stock a: reached 1000000 states with the supplied samples within 4 commands.
-         |  Warning: it stopped at the limit of 1000000 states, so it may have missed a broken rule. Fewer samples go further.
+      """|Stock a: reached 10032280 states with the supplied samples within 5 commands.
+         |  Warning: it stopped at the limit of 10000000 states, so it may have missed a broken rule. Fewer samples go further.
          |""".stripMargin
     )
   }
+}
+
+object CounterWithCollisions extends Aggregate[String, Unit] {
+  final case class State(value: Int) {
+    override def hashCode(): Int = 0
+    def add(n: Int): State       = State(value + n)
+  }
+  type Event = Int
+  enum Command[+E, +A]               {
+    case Reject      extends Command[Unit, Unit]
+    case Add(n: Int) extends Command[Nothing, Unit]
+  }
+  def initial = State(0)
+  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
+    case Command.Reject =>
+      update(_.add(10))
+      emit(10)
+      fail(())
+    case Command.Add(n) => update(_.add(n))
+  }
+  override val invariants                                = List(
+    onCommand("three is final")(_ => before.value != 3),
+    onCommand("no events")(_ => events.isEmpty)
+  )
 }
 
 object Meter extends Aggregate[String, Unit] {
