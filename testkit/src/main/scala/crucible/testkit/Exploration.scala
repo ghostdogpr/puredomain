@@ -52,7 +52,7 @@ extension (aggregate: Decider) {
     * [[TestRuntime]].
     *
     * It ends once no command leads to a new state. It stops before that after `upTo` commands in a row, or once it has
-    * reached 10,000,000 states, and the summary then has a warning. A state that keeps a list of what it was sent can
+    * reached 2,000,000 states, and the summary then has a warning. A state that keeps a list of what it was sent can
     * reach that many quickly. With fewer samples, the exploration goes further.
     *
     * It uses all the processors, so several threads run the commands and the invariants at once.

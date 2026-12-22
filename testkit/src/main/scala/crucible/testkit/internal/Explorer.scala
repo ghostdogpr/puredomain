@@ -20,7 +20,7 @@ import crucible.testkit.{explore, Exploration}
 // Goes through the states breadth first, so that the first failure that it finds is the shortest.
 object Explorer {
   // Limits how many states an exploration keeps in memory.
-  private val limit = 10_000_000
+  private val limit = 2_000_000
 
   // How many commands several threads send before the limits are checked. It doesn't depend on the machine, so that the
   // reports don't either.

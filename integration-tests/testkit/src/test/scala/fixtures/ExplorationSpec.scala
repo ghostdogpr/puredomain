@@ -191,15 +191,15 @@ class ExplorationSpec extends munit.FunSuite {
     )
   }
 
-  test("exploring warns when it stops at ten million states") {
+  test("exploring warns when it stops at two million states") {
     val random        = new scala.util.Random(1)
     given Sample[Int] = Sample(0, List.fill(63)(random.nextInt(1 << 28))*)
     val exploration   = Stock.explore()
     assert(!exploration.isComplete)
     assertNoDiff(
       exploration.summary,
-      """|Stock a: reached 10032280 states with the supplied samples within 5 commands.
-         |  Warning: it stopped at the limit of 10000000 states, so it may have missed a broken rule. Fewer samples go further.
+      """|Stock a: reached 2007767 states with the supplied samples within 4 commands.
+         |  Warning: it stopped at the limit of 2000000 states, so it may have missed a broken rule. Fewer samples go further.
          |""".stripMargin
     )
   }

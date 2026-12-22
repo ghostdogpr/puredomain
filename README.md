@@ -249,11 +249,11 @@ When every rule holds, it prints how many states of each aggregate it reached:
 Delivery OrderId(a): reached 24 states with the supplied samples. No new states after 5 commands.
 ```
 
-The states of many aggregates have no end, or are too many to go through, so the exploration of each one stops after 10,000 commands in a row or ten million states. The test still passes, with a warning, since a rule may break further:
+The states of many aggregates have no end, or are too many to go through, so the exploration of each one stops after 10,000 commands in a row or two million states. The test still passes, with a warning, since a rule may break further:
 
 ```
-Inventory Sku(a): reached 10003796 states with the supplied samples within 47 commands.
-  Warning: it stopped at the limit of 10000000 states, so it may have missed a broken rule. Fewer samples go further.
+Inventory Sku(a): reached 2002360 states with the supplied samples within 36 commands.
+  Warning: it stopped at the limit of 2000000 states, so it may have missed a broken rule. Fewer samples go further.
 ```
 
 `Shop.check(upTo = 8)` changes the number of commands in a row, for example when a check takes too long.
