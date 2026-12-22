@@ -61,6 +61,7 @@ export default defineConfig({
       {
         text: 'Running them',
         items: [
+          { text: 'Project setup', link: '/project-setup' },
           { text: 'Runtime', link: '/runtime' },
           { text: 'Deploying changes', link: '/deploying-changes' }
         ]
