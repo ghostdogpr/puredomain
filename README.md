@@ -436,6 +436,32 @@ A rejection ends the `Abort` block, which returns an `Either` with all the rejec
 
 Several runtimes, on one node or on many, can share a store. Each does a part of the background work: views, policies and deadlines. When one stops, the others take over its work.
 
+### ZIO
+
+`crucible-zio` has a runtime whose methods return ZIO effects. They fail with the rejections, or with a `RuntimeFailure` when the store fails. Its layer closes the runtime with its scope:
+
+```scala
+val shop = ZioRuntime.layer(Shop, store, BankPayments(bank))
+
+ZIO.serviceWithZIO[ZioRuntime[Shop]](_.send(Order(order, Order.Command.CheckOut), ann))
+```
+
+A capability runs its `Task`s with `await`:
+
+```scala
+def refund(payment: String)(using call: CallKey): Unit = bank.refund(payment, call.key).await
+```
+
+### Ox
+
+The runtime is in direct style, so it works with [Ox](https://ox.softwaremill.com) without another module. The scope of the application closes it:
+
+```scala
+val shop = useCloseableInScope(Runtime(Shop, store, BankPayments(bank)))
+```
+
+Policies run on the threads of the runtime, so a capability can't start a fork in the scope of the application. It opens its own scope with `supervised`, and closing the runtime interrupts the forks in it.
+
 ### Store
 
 A store is where runtimes keep their data. `Store.inMemory()` is for tests and for trying a model. `PostgresStore(dataSource)` keeps it in Postgres, and creates its own tables. The application opens the pool of connections, and closes it after the runtime.
@@ -606,7 +632,7 @@ case Ready(payment) => {
 
 ## Run the shop
 
-[`examples/app`](examples/app) is a small HTTP server that runs the shop on Postgres, with [Tapir](https://tapir.softwaremill.com). It is written twice: in [direct style](examples/app/direct/src/main/scala/shop/app) and with [ZIO](examples/app/zio/src/main/scala/shop/app). You need a JDK, sbt, Docker and curl.
+[`examples/app`](examples/app) is a small HTTP server that runs the shop on Postgres, with [Tapir](https://tapir.softwaremill.com). It is written twice: in [direct style with Ox](examples/app/direct/src/main/scala/shop/app) and with [ZIO](examples/app/zio/src/main/scala/shop/app). You need a JDK, sbt, Docker and curl.
 
 Start Postgres, then the server, from the root of this repository:
 

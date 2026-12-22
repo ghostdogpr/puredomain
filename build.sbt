@@ -8,6 +8,7 @@ val jsoniterVersion       = "2.45.0"
 val magnumVersion         = "2.0.0"
 val munitVersion          = "1.3.7"
 val munitZioVersion       = "0.4.1"
+val oxVersion             = "1.1.2"
 val postgresqlVersion     = "42.7.15"
 val purelogicVersion      = "0.4.1"
 val slf4jVersion          = "2.0.20"
@@ -93,6 +94,12 @@ lazy val zioTests = project
   .in(file("integration-tests/zio"))
   .dependsOn(zio, runtimeTests % "test->test")
   .settings(applicationSettings, libraryDependencies += "com.github.poslegm" %% "munit-zio" % munitZioVersion % Test)
+
+// An Ox application, whose tests cover what depends on Ox, with the fixtures of runtimeTests.
+lazy val oxTests = project
+  .in(file("integration-tests/ox"))
+  .dependsOn(runtimeTests % "test->test")
+  .settings(applicationSettings, libraryDependencies += "com.softwaremill.ox" %% "core" % oxVersion % Test)
 
 lazy val testkitTests = userProject(project in file("integration-tests/testkit"))
 
