@@ -246,19 +246,17 @@ Inventory Sku(a) breaks "every reservation is positive" after 1 command:
 When every rule holds, it prints how many states of each aggregate it reached:
 
 ```
-Delivery OrderId(a): reached 24 states with the supplied samples. No new states after 5 commands.
+Delivery OrderId(a): reached 30 states with the supplied samples. No new states after 5 commands.
 ```
 
-The states of many aggregates have no end, or are too many to go through, so the exploration of each one stops after 1,000 commands in a row or a million states. The test still passes, with a warning, since a rule may break further:
+The states of many aggregates have no end, or are too many to go through, so the exploration of each one stops after about two million states. `Shop.check(maxStates = 100_000)` changes this limit: fewer states when a check takes too long, or more to go further, which takes more time and memory. The test still passes when it stops at the limit, with a warning, since a rule may break further:
 
 ```
-Inventory Sku(a): reached 1000000 states with the supplied samples within 31 commands.
-  Warning: it stopped at the limit of 1000000 states, so it may have missed a broken rule. Fewer samples go further.
+Inventory Sku(a): reached 100025 states with the supplied samples within 12 commands.
+  Warning: it stopped at the limit of 100000 states, so it may have missed a broken rule. A higher maxStates or fewer samples go further.
 ```
 
-`Shop.check(upTo = 8)` changes the number of commands in a row, for example when a check takes too long.
-
-`Shop.explore()` returns what `check` prints, one `Exploration` for each aggregate. Its `isComplete` is false when a limit or a failure stopped it, so a test can require that an aggregate is explored to the end:
+`Shop.explore()` returns what `check` prints, one `Exploration` for each aggregate. Its `isComplete` is false when the limit or a failure stopped it, so a test can require that an aggregate is explored to the end:
 
 ```scala
 assert(Delivery.explore().isComplete)
