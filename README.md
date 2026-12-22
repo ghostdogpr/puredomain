@@ -249,11 +249,11 @@ When every rule holds, it prints how many states of each aggregate it reached:
 Delivery OrderId(a): reached 30 states with the supplied samples. No new states after 5 commands.
 ```
 
-The states of many aggregates have no end, or are too many to go through, so the exploration of each one stops after about two million states. `Shop.check(maxStates = 500_000)` changes this limit: fewer states when a check takes too long, or more to go further, which takes more time and memory. The test still passes when it stops at the limit, with a warning, since a rule may break further:
+The states of many aggregates have no end, or are too many to go through, so the exploration of each one stops after about two million states. `Shop.check(maxStates = 100_000)` changes this limit: fewer states when a check takes too long, or more to go further, which takes more time and memory. The test still passes when it stops at the limit, with a warning, since a rule may break further:
 
 ```
-Inventory Sku(a): reached 500314 states with the supplied samples within 15 commands.
-  Warning: it stopped at the limit of 500000 states, so it may have missed a broken rule. A higher maxStates or fewer samples go further.
+Inventory Sku(a): reached 100025 states with the supplied samples within 12 commands.
+  Warning: it stopped at the limit of 100000 states, so it may have missed a broken rule. A higher maxStates or fewer samples go further.
 ```
 
 `Shop.explore()` returns what `check` prints, one `Exploration` for each aggregate. Its `isComplete` is false when the limit or a failure stopped it, so a test can require that an aggregate is explored to the end:

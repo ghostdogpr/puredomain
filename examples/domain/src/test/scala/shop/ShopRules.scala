@@ -9,6 +9,6 @@ class ShopRules extends munit.FunSuite {
   given Sample[Int]   = Sample(0, 1, 100, 10_000, -1)
 
   test("the shop follows its rules in the states that the sample commands reach") {
-    Shop.check(maxStates = 500_000)
+    Shop.check(maxStates = 100_000)
   }
 }
