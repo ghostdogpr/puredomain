@@ -96,9 +96,9 @@ class ExplorationSpec extends munit.FunSuite {
 
   test("exploring a state machine reports the states and transitions that the samples never reached") {
     assertNoDiff(
-      Order.explore(upTo = 2).summary,
-      """|Order a: reached 27 states with the supplied samples within 2 commands. Never reached: state Paid, state Shipped, state Delivered, state Refunded, Placed --Pay--> Paid, Placed --Cancel--> Cancelled, Paid --Ship--> Shipped, Paid --Refund--> Refunded, Paid --Refund--> Paid, Shipped --Deliver--> Delivered.
-         |  Warning: it stopped at the limit of 2 commands in a row, so it may have missed a broken rule. A higher upTo goes further.
+      Order.explore(maxStates = 20).summary,
+      """|Order a: reached 22 states with the supplied samples within 2 commands. Never reached: state Paid, state Shipped, state Delivered, state Refunded, Placed --Pay--> Paid, Placed --Cancel--> Cancelled, Paid --Ship--> Shipped, Paid --Refund--> Refunded, Paid --Refund--> Paid, Shipped --Deliver--> Delivered.
+         |  Warning: it stopped at the limit of 20 states, so it may have missed a broken rule. A higher maxStates or fewer samples go further.
          |""".stripMargin
     )
   }
@@ -112,26 +112,27 @@ class ExplorationSpec extends munit.FunSuite {
     assertEquals(Job.explore().summary, "Job a: reached 204 states with the supplied samples. No new states after 101 commands.")
   }
 
-  test("exploring warns when it stops after 10,000 commands in a row, and a check then passes") {
+  test("exploring warns when it stops at the limit of states, and a check then passes") {
     assertNoDiff(
-      Job.explore().summary,
-      """|Job a: reached 20201 states with the supplied samples within 10000 commands.
-         |  Warning: it stopped at the limit of 10000 commands in a row, so it may have missed a broken rule. A higher upTo goes further.
+      Job.explore(maxStates = 1000).summary,
+      """|Job a: reached 1001 states with the supplied samples within 400 commands.
+         |  Warning: it stopped at the limit of 1000 states, so it may have missed a broken rule. A higher maxStates or fewer samples go further.
          |""".stripMargin
     )
-    Job.check()
-    Jobs.check()
+    Job.check(maxStates = 1000)
+    Jobs.check(maxStates = 1000)
   }
 
-  test("an exploration is complete unless a limit or a failure stopped it") {
+  test("an exploration is complete unless the limit or a failure stopped it") {
     assert(Review.explore().isComplete)
-    assert(!Review.explore(upTo = 1).isComplete)
+    assert(Review.explore(maxStates = 5).isComplete)
+    assert(!Review.explore(maxStates = 4).isComplete)
     assert(!Stock.explore().isComplete)
   }
 
   test("a command that takes a duration is explored with the samples of durations") {
     assertEquals(
-      Reminder.explore(upTo = 2).summary.linesIterator.next(),
+      Reminder.explore(maxStates = 9).summary.linesIterator.next(),
       "Reminder a: reached 10 states with the supplied samples within 2 commands."
     )
   }
@@ -139,7 +140,7 @@ class ExplorationSpec extends munit.FunSuite {
   test("exploring a model explores each of its aggregates and state machines, and check fails with what breaks") {
     assertEquals(Wallet.explore().map(_.summary), List("Stock a: fails.", "Gift a: fails."))
     assertNoDiff(
-      intercept[AssertionError](Wallet.check(upTo = 1)).getMessage,
+      intercept[AssertionError](Wallet.check(maxStates = 1)).getMessage,
       """|Stock a breaks "the stock is never negative" after 1 command:
          |     State(0)
          |  1. Restock(-1) → State(-1)
@@ -187,19 +188,6 @@ class ExplorationSpec extends munit.FunSuite {
       """|error: both given instance two and given instance one match type crucible.testkit.Sample[Int]
          |      compileErrors("given one: Sample[Int] = Sample(1); given two: Sample[Int] = Sample(2); Sample.of[Int]"),
          |                   ^
-         |""".stripMargin
-    )
-  }
-
-  test("exploring warns when it stops at two million states") {
-    val random        = new scala.util.Random(1)
-    given Sample[Int] = Sample(0, List.fill(63)(random.nextInt(1 << 28))*)
-    val exploration   = Stock.explore()
-    assert(!exploration.isComplete)
-    assertNoDiff(
-      exploration.summary,
-      """|Stock a: reached 2007767 states with the supplied samples within 4 commands.
-         |  Warning: it stopped at the limit of 2000000 states, so it may have missed a broken rule. Fewer samples go further.
          |""".stripMargin
     )
   }

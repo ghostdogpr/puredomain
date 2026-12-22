@@ -19,12 +19,8 @@ import crucible.testkit.{explore, Exploration}
 
 // Goes through the states breadth first, so that the first failure that it finds is the shortest.
 object Explorer {
-  // Limits how many states an exploration keeps in memory.
-  private val limit = 2_000_000
-
-  // How many commands several threads send before the limits are checked. It doesn't depend on the machine, so that the
-  // reports don't either.
-  private val batch = 1 << 18
+  // How many commands several threads send at most before the limit of states is checked.
+  private val maxBatch = 1 << 18
 
   def check(explorations: List[Exploration]): Unit = {
     explorations.foreach(e => println(e.summary))
@@ -36,7 +32,7 @@ object Explorer {
     id: aggregate.Id,
     commands: List[aggregate.AnyCommand],
     contexts: List[aggregate.Context],
-    upTo: Int
+    maxStates: Int
   ): Exploration = boundary {
     // `last` is the command that failed after `path`, with the state that it led to if it has one.
     type Failed = (problem: String, cause: Option[Throwable], path: Path[aggregate.State], last: String)
@@ -68,7 +64,7 @@ object Explorer {
       boundary.break(Exploration(s"$title: fails.", isComplete = false, Some(report.mkString("\n")), cause))
     }
 
-    // A `warning` says which limit stopped the exploration before its end.
+    // A `warning` says that the limit stopped the exploration before its end.
     def finish(how: String, warning: Option[String] = None): Nothing = {
       val states  = machine.toList.flatMap(m => m.graph.states.filterNot(seen.states.map(m.stateName).toSet))
       val missing = states.map(s => s"state $s") ++ moves.filter(missed.contains).map((from, by, to) => s"$from --$by--> $to")
@@ -76,13 +72,6 @@ object Explorer {
       val summary = s"$title: reached ${plural(seen.size, "state")} with the supplied samples$how.$never${warning.fold("")(w => s"\n  Warning: $w")}"
       boundary.break(Exploration(summary, isComplete = warning.isEmpty, None))
     }
-
-    // `more` tells how to reach more states than the limit allows.
-    def stop(limit: String, more: String): Nothing =
-      finish(
-        s" within ${plural(depth, "command")}",
-        Some(s"it stopped at the limit of $limit, so it may have missed a broken rule. $more.")
-      )
 
     // Sends each command to the state of `from`, and returns the paths that are the first to a state so far, or the first
     // failure. `start` is the order of the first command. The commands share what a decision reads and writes, since
@@ -129,23 +118,35 @@ object Explorer {
     var frontier = Vector(seen.root)
     var order    = 0L
     aggregate.brokenInvariants(Left(initial)).foreach(broken => fail(s"breaks ${broken.rules}", broken.cause, Nil))
-    while (depth < upTo) {
+    while (frontier.nonEmpty) {
       depth += 1
-      frontier = frontier.grouped((batch / sends.length).max(1)).toVector.flatMap { paths =>
+      val next = Vector.newBuilder[Path[aggregate.State]]
+      var done = 0
+      while (done < frontier.size) {
+        // A batch is smaller near the limit, so that it goes at most 1% over it, or by the commands sent to one state. It
+        // doesn't depend on the machine, so that the reports don't either.
+        val batch   = (maxStates - seen.size).max(maxStates / 100).min(maxBatch)
+        val paths   = frontier.slice(done, done + (batch / sends.length).max(1))
         val start   = order
+        done += paths.size
         order += paths.size.toLong * sends.length
         val results = inParallel(paths.size)(i => follow(paths(i), start + i.toLong * sends.length))
         results.collectFirst { case Left(failed) => failed }.foreach { failed =>
           val before = failed.path.steps.map(path => s"${show((path.order % sends.length).toInt)} → ${path.state}")
           fail(failed.problem, failed.cause, before :+ failed.last)
         }
-        val kept    = seen.keep(results.map(_.getOrElse(Nil)))
-        if (seen.size >= limit) stop(plural(limit, "state"), "Fewer samples go further")
-        kept
+        next ++= seen.keep(results.map(_.getOrElse(Nil)))
+        if (seen.size > maxStates)
+          finish(
+            s" within ${plural(depth, "command")}",
+            Some(
+              s"it stopped at the limit of ${plural(maxStates, "state")}, so it may have missed a broken rule. A higher maxStates or fewer samples go further."
+            )
+          )
       }
-      if (frontier.isEmpty) finish(s". No new states after ${plural(depth - 1, "command")}")
+      frontier = next.result()
     }
-    stop(s"${plural(upTo, "command")} in a row", "A higher upTo goes further")
+    finish(s". No new states after ${plural(depth - 1, "command")}")
   }
 
   // The commands that lead to a state. `order` is the rank of the last one among all those that the exploration sends,
@@ -246,7 +247,7 @@ object Explorer {
 
   private def plural(n: Int, what: String): String = if (n == 1) s"1 $what" else s"$n ${what}s"
 
-  def model[G: Type](upTo: Expr[Int])(using Quotes): Expr[List[Exploration]] = {
+  def model[G: Type](maxStates: Expr[Int])(using Quotes): Expr[List[Exploration]] = {
     import quotes.reflect.*
     val aggregates                                  = Members.objects(TypeRepr.of[G]) { other =>
       report.errorAndAbort(
@@ -254,7 +255,7 @@ object Explorer {
       )
     }
     def explore(aggregate: Term): Expr[Exploration] = aggregate.tpe.asType match {
-      case '[d] => '{ ${ aggregate.asExprOf[d & Decider] }.explore($upTo) }
+      case '[d] => '{ ${ aggregate.asExprOf[d & Decider] }.explore($maxStates) }
     }
     Expr.ofList(aggregates.map(a => explore(Ref(a))))
   }
