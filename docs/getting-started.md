@@ -13,7 +13,7 @@ Crucible requires Scala 3.9 or later, and JDK 21 or later.
 //> using test.dep com.github.ghostdogpr::crucible-testkit:@VERSION@
 ```
 
-```scala [sbt]
+```scala ignore [sbt]
 libraryDependencies ++= Seq(
   "com.github.ghostdogpr" %% "crucible-runtime" % "@VERSION@",
   "com.github.ghostdogpr" %% "crucible-testkit" % "@VERSION@" % Test

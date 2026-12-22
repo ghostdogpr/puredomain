@@ -21,6 +21,8 @@ The library is built on Scala 3.9 (`scala3Version`) with capture checking. User 
 - `examples/domain` (`examplesDomain`, JVM): a user project with a full domain, a small shop. Its tests are stories that use the domain through the test runtime. Each behaviour is tested once, in `testkitTests`, so the stories show how the parts work together.
 - `examples/app` (JVM): the HTTP server of the shop of `examples/domain`, with Tapir, on Postgres, which `compose.yaml` starts. There are two, which wire a runtime, so they aren't in safe mode: `direct` (`examplesDirect`), in direct style with Ox, and `zio` (`examplesZio`), on `ZioRuntime`. A change to one usually applies to the other. `examplesApp` has what they share: the endpoints, the settings and `ShopAppSpec`, which each server runs on the store in memory. It makes the calls of `README.md`, so change both together. `examplesApp` also checks that the diagram in `README.md` is the one of `Delivery`.
 
+`docs/check.scala` checks the Scala code of the documentation's pages in CI. A page has one complete example, whose blocks have a file name, such as `[Account.scala]`, and which runs with Scala CLI. The other Scala blocks must be excerpts of it, or be marked with `ignore`, as in "```scala ignore". To run it, publish the library as version `docs` and pass this version, as the `docs` job of `ci.yml` does.
+
 Scaladoc is only for the public API of the library's modules. Internal code, tests and examples use `//` comments.
 
 User code should be short and read like the business's rules:
