@@ -46,9 +46,13 @@ object Inventory extends EventSourced[Sku, Unit] {
       emit(Event.Reserved(order, quantity))
       state.stock
     case Command.Release(order)           =>
-      state.reservations.get(order).foreach(quantity => emit(Event.Released(order, quantity)))
+      state.reservations.get(order).foreach { quantity =>
+        emit(Event.Released(order, quantity))
+      }
     case Command.Sell(order)              =>
-      state.reservations.get(order).foreach(quantity => emit(Event.Sold(order, quantity)))
+      state.reservations.get(order).foreach { quantity =>
+        emit(Event.Sold(order, quantity))
+      }
   }
 
   def evolve(state: State, event: Event): State = event match {

@@ -1,1 +1,134 @@
 # Events and views
+
+An **event** records something that happened when an aggregate accepted a command. A **view** uses events to maintain a value for each key.
+
+Use a [query](/aggregates#queries) when one instance already has the answer in its current state. Use a view when the answer depends on past events or combines information from several instances.
+
+In the [example shop](https://github.com/ghostdogpr/crucible/tree/main/examples/domain/src/main/scala/shop), the query `Inventory.stock(tea)` tells you how much tea is available. The shop reserves tea at checkout and removes the reservation when the customer pays. `Inventory` keeps no running total of sales. The `Sales` view does.
+
+## What belongs in an event?
+
+A view receives the instance id, the event and the time it was emitted. It can't read the aggregate's state or the command's context, so include any other facts it needs in the event.
+
+For example, the shop sends `Sell(order)` to the inventory instance for tea. The command needs only the order id because `Inventory` knows how many boxes it reserved. The `Sold` event also carries the quantity so `Sales` can count them.
+
+```scala
+enum Event {
+  case Restocked(quantity: Int)
+  case Reserved(order: OrderId, quantity: Int)
+  case Released(order: OrderId, quantity: Int)
+  case Sold(order: OrderId, quantity: Int)
+}
+```
+
+The `Sell` case in `handle` looks up the quantity before [`evolve`](/aggregates#choosing-between-aggregate-and-eventsourced) removes the reservation.
+
+```scala
+case Command.Sell(order)              =>
+  state.reservations.get(order).foreach { quantity =>
+    emit(Event.Sold(order, quantity))
+  }
+```
+
+The product code (`Sku`) is the instance id, so `Sold` doesn't have to repeat it.
+
+A command can emit any number of events. Here `Sell` succeeds without emitting anything if there's no reservation. If a command is refused, Crucible discards all the events it emitted.
+
+## Defining a view
+
+In `View[K, V]`, `K` is the key the caller will look up and `V` is the answer for that key. `Sales` keeps one pair of counts per product. Each product starts with the same `initial` value.
+
+```scala
+object Sales extends View[Sku, Sales.Item] {
+  final case class Item(reserved: Int, sold: Int) {
+    def reserve(quantity: Int): Item =
+      copy(reserved = reserved + quantity)
+    def release(quantity: Int): Item =
+      copy(reserved = reserved - quantity)
+    def sell(quantity: Int): Item    =
+      Item(reserved - quantity, sold + quantity)
+  }
+
+  def initial = Item(0, 0)
+
+  val on = from(Inventory) {
+    case (sku, Inventory.Event.Reserved(_, quantity)) =>
+      at(sku)(_.reserve(quantity))
+    case (sku, Inventory.Event.Released(_, quantity)) =>
+      at(sku)(_.release(quantity))
+    case (sku, Inventory.Event.Sold(_, quantity))     =>
+      at(sku)(_.sell(quantity))
+  }
+}
+```
+
+Each case in `from(Inventory)` matches a pair, `(sku, event)`. `at(sku)` applies a function to the current value for that key. The view ignores the order id because it totals quantities across all orders.
+
+When the shop sells three boxes of tea, the view moves them from one count to the other.
+
+| Event for `tea` | Reserved | Sold |
+| --- | ---: | ---: |
+| `Restocked(20)` | 0 | 0 |
+| `Reserved(order, 3)` | 3 | 0 |
+| `Sold(order, 3)` | 0 | 3 |
+
+`Sales` ignores `Restocked` because no case matches it. If the order is cancelled instead of paid, `Released(order, 3)` brings both counts back to zero.
+
+## Reading a view
+
+Register the view in the second argument list of `Model`, alongside any policies. The first list must include every aggregate the view reads. Here `Sales` reads `Inventory`. `Fulfillment` is the policy that sends `Sell` when an order is paid.
+
+```scala
+val Shop = Model(Inventory, Order, Delivery)(Sales, Fulfillment)
+```
+
+Call `shop.read(Sales(tea))` on the runtime with `tea` set to `Sku("tea")`. `read` takes no context and returns the value directly. For tea, that's `Sales.Item(reserved = 0, sold = 3)` once the view processes the sale. For a key that no event has changed, it's `initial`.
+
+The runtime updates views in the background. A read just after a command can still show the previous counts. Keep decisions that need current information in the aggregate. `Inventory` checks the stock in the same command that reserves it.
+
+Crucible saves the new counts and the view's progress together. If the runtime crashes and retries an update, the same sale still counts only once.
+
+In tests, `TestRuntime.send` processes the events before it returns. You can [assert the counts immediately](https://github.com/ghostdogpr/crucible/blob/main/examples/domain/src/test/scala/shop/ShopStories.scala).
+
+## Choosing keys and sources
+
+`read` looks up one key at a time. Choose a key that gives the caller the whole answer. For example, to count sales of one product in one month, use the pair `(Sku, YearMonth)`.
+
+```scala ignore
+import java.time.{YearMonth, ZoneOffset}
+
+object MonthlySales extends View[(Sku, YearMonth), Int] {
+  def initial = 0
+
+  val on = from(Inventory) {
+    case (sku, Inventory.Event.Sold(_, quantity)) =>
+      val month = YearMonth.from(time.atZone(ZoneOffset.UTC))
+      at((sku, month))(_ + quantity)
+  }
+}
+```
+
+Inside a `from` case, `time` is the `Instant` the command read as `now` when it emitted the event. A sale at 23:59 UTC on 31 January counts towards January even if the view processes it in February.
+
+One case can call `at` several times. For example, a view of orders by product could handle `Order.Event.Paid` and update one key for each product in the order.
+
+A view can listen to several aggregates by combining `from` blocks with `orElse`, as in `from(Order) { ... } orElse from(Delivery) { ... }`. Only the first matching case handles each event. If no case matches, the view ignores it.
+
+Crucible preserves the order of events from one instance. Events from different instances can arrive in either order, even when they update the same key. Adding quantities gives the same total either way. Keeping the last value to arrive can give different answers each time the view is rebuilt.
+
+## Adding or changing a view
+
+Each source determines how far back a new view can look.
+
+- An [`EventSourced` aggregate](/aggregates#choosing-between-aggregate-and-eventsourced) keeps its history. When you add `Sales`, Crucible fills it from the history of `Inventory`, so earlier sales count too.
+- An `Aggregate` or a `StateMachine` keeps only its current state. A new view receives events from commands handled by runtimes that include the view. It can't count earlier events from these sources.
+
+If you change what a view stores or computes, existing values still reflect the old definition. Raise the view's `version` to rebuild it from history. For the first change, add `override val version = 2` to the view. The runtime accepts a version above `1` only if **every** source is event-sourced.
+
+Each runtime updates only the version it runs. If you restore an earlier definition, give it a new, higher version.
+
+### While the view is being built
+
+Crucible reads the history twice, both for a new view and for a new version. Until the first pass finishes, `Runtime.read` for that view throws `RebuildInProgress`. Commands, queries and other views can continue.
+
+Crucible schedules a second pass for one hour after the rebuild starts. It picks up events written by nodes still running the old code. During a rolling deployment, stop those nodes within that hour or the view can miss later events.
