@@ -103,7 +103,3 @@ assertEquals(status, Right(Order.Status.Placed))
 shop.advance(1.minute)
 assertEquals(status, Right(Order.Status.Cancelled("unpaid")))
 ```
-
-If a scheduled command throws, the exception reaches the test on the call that runs it.
-
-`check` [tries sequences of commands against your invariants](/modelling#can-we-overbook-a-lesson) with the clock fixed at the starting time. Use `advance` to test rules that depend on time passing.

@@ -91,7 +91,7 @@ case (order, Order.Event.Placed(customer, items, total)) =>
 
 `Inventory` takes no [context](/aggregates#identity-and-context). `Order` needs a `Customer`, so `Placed` carries the customer who checked out. The policy passes that customer to `Pay` and `Cancel`.
 
-At checkout, the shop [schedules a cancellation](/time-and-deadlines#when-the-deadline-arrives) if the order is still unpaid after 30 minutes. That deadline can pass while the bank processes the payment. If the bank approves the charge but the order refuses `Pay`, the policy refunds the customer.
+The shop can [cancel an unpaid order](/time-and-deadlines#when-the-deadline-arrives) while the bank processes the payment. If the bank approves the charge but the order refuses `Pay`, the policy refunds the customer.
 
 A refusal doesn't trigger a retry. If the policy needs to act on a refusal, check the result of `send`. When a case ends with `send`, as it does for a declined card, the policy ignores the result.
 
@@ -118,17 +118,13 @@ Suppose the shop reserves the tea but runs out of mugs. The `Placed` case sends 
 
 ## Running a policy
 
-List the policy alongside the views in the second argument list of `Model`. Include every aggregate it listens to or sends commands to in the first list.
-
-```scala
-val Shop = Model(Inventory, Order, Delivery)(Sales, Fulfillment)
-```
+Register `Fulfillment` in the [second argument list of `Model`](/events-and-views#reading-a-view), alongside `Sales`. The first list must include every aggregate the policy listens to or sends commands to.
 
 A new policy receives events from commands handled by runtimes that include it. Adding a policy to the model doesn't replay past events, even for an event-sourced aggregate.
 
 Supply the implementation when you create the runtime, as in `Runtime(Shop, store, BankPayments(bank))`. The runtime uses the first implementation it finds for each capability and refuses to start if one is missing.
 
-In tests, pass a fake with `TestRuntime(Shop, payments)`. `TestRuntime.send` runs the policies due now before returning. Use `shop.advance(1.second)` to move the test clock forward and run retries that become due.
+In tests, [replace the bank with a fake](/testing#setting-up-a-test) to simulate an outage and check what happens on the next attempt.
 
 ## Retries
 
@@ -160,4 +156,4 @@ Inspect `shop.deadLetters` to see what failed. After fixing the cause, use `shop
 
 `Runtime.replay` queues the event and returns without waiting for the policy. `TestRuntime.replay` runs the work due now before returning.
 
-In the [shop tests](https://github.com/ghostdogpr/crucible/blob/main/examples/domain/src/test/scala/shop/ShopStories.scala), the bank stays down long enough for the policy to give up. After 30 minutes the order cancels itself and the stock is released. Replaying the event once the bank recovers charges the customer, but the cancelled order refuses `Pay`. That's when the refund in the `Placed` case matters.
+In the [shop tests](https://github.com/ghostdogpr/crucible/blob/main/examples/domain/src/test/scala/shop/ShopStories.scala), the bank stays down long enough for the policy to give up. By the time the bank recovers, the order has been cancelled. Replaying the event charges the customer, but the cancelled order refuses `Pay`. That's when the refund in the `Placed` case matters.

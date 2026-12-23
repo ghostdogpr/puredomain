@@ -75,7 +75,7 @@ Define `def handle[E, A](command: Command[E, A]): Decide[E, A]` and match on the
 | `state` | The current state of this instance. |
 | `id` | The instance's id, of type `I`. |
 | `context` | The value of type `C` supplied by the caller. |
-| `now` | The time of the decision as a `java.time.Instant`. It stays the same throughout the decision. |
+| `now` | The [time of the decision](/time-and-deadlines#reading-the-clock) as a `java.time.Instant`. |
 
 Use `update` to apply a function to the current state, or `set(newState)` to replace it. Subsequent reads of `state` see the new value. The last expression in the case gives the reply.
 
@@ -119,9 +119,7 @@ Choose the helper's return type according to what it needs to do.
 | `Read[E, A]` | Read `state`, `id`, `context` and `now`. Return an `A` or refuse with `E`. |
 | `Decide[E, A]` | Also change state, emit events and schedule commands. |
 
-## Invariants
-
-An aggregate can also declare [invariants](/invariants), conditions that must always hold. For example, a paid order must never change. Crucible checks these conditions during testing.
+To test a rule across commands, such as "a paid order never changes", [declare an invariant](/invariants).
 
 ## Queries
 
@@ -138,7 +136,7 @@ Here `Id` is an alias for `OrderId`. A caller asks for the status with `shop.que
 
 A query sees the results of commands that have already returned, even on another server sharing the store. Another command can still arrive between the query and the caller's next request. Even if a query just returned `Status.Open`, `AddItem` has to check again.
 
-For a different way to look up the data, such as listing every order placed by one customer, use a [view](/events-and-views). Views can combine events from many instances and may lag behind recent commands.
+For a different way to look up the data, such as listing every order placed by one customer, use a [view](/events-and-views).
 
 ## Events and deadlines
 

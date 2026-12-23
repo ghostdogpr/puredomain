@@ -88,7 +88,7 @@ The runtime updates views in the background. A read just after a command can sti
 
 Crucible saves the new counts and the view's progress together. If the runtime crashes and retries an update, the same sale still counts only once.
 
-In tests, `TestRuntime.send` processes the events before it returns. You can [assert the counts immediately](https://github.com/ghostdogpr/crucible/blob/main/examples/domain/src/test/scala/shop/ShopStories.scala).
+In a [test](/testing#following-a-command-through-the-model), you can assert the counts immediately after `send`.
 
 ## Choosing keys and sources
 

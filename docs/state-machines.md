@@ -155,7 +155,7 @@ If you move the packing logic into a helper, give it the return type [`Read[Erro
 
 Keep `emit` and `schedule` in the transition. You can't call a `Decide` helper here because it requires write access to the state.
 
-These checks cover the structure of the machine. To test the rules inside the transitions, [declare invariants and run `check`](/modelling#can-we-overbook-a-lesson).
+These checks cover the structure of the machine. To test the rules inside the transitions, [declare invariants and run `check`](/invariants).
 
 ## Diagrams
 
