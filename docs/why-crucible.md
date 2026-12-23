@@ -1,18 +1,20 @@
 # Why Crucible?
 
-Can a customer cancel an order once it's been paid for? In many applications, answering that question means reading an HTTP endpoint, a SQL query and a scheduled job. Changing the answer means finding every place that can update the order.
+Crucible keeps the rules for each business decision in one place. You can read them in a few lines of Scala, change them without touching the storage code and ask Crucible to find mistakes your tests missed.
 
-Crucible brings two familiar ideas together. **Domain-driven design** groups related data and rules into aggregates. **Functional programming** separates pure business decisions from side effects. With Crucible you write those decisions in Scala, have the compiler check their purity and leave persistence and concurrency to the runtime.
+The library combines two familiar ideas. **Domain-driven design** groups related data and rules into aggregates. **Functional programming** separates pure business decisions from side effects. With Crucible you write those decisions in Scala, have the compiler check their purity and leave persistence and concurrency to the runtime.
 
 ## Local reasoning
 
-An order owns its state. A customer can ask to cancel it, and so can a scheduled job. Both requests go through the same command, so you only need to read the order's rules to know when it can be cancelled.
+An aggregate owns its state. To understand when a particular change is allowed, you can read the rules in that aggregate, even if several parts of the application can request the change.
+
+In the [example shop](https://github.com/ghostdogpr/crucible/tree/main/examples/domain/src/main/scala/shop) that comes with Crucible, an order can be cancelled if an item is out of stock or if the customer hasn't paid after 30 minutes. Both paths use the same `Cancel` command, so you can change the cancellation rules in one place.
 
 Even if a payment and a cancellation arrive at the same time on different servers, Crucible guarantees the same result as if the order had handled them one after the other. You can reason about one command at a time without writing any locking code.
 
 ## Readable code
 
-You describe a decision with a handful of operations. You can check a condition, change the state, announce what happened and schedule a command. Here's the entire checkout in the [example shop](https://github.com/ghostdogpr/crucible/tree/main/examples/domain/src/main/scala/shop).
+A handful of operations let you check a condition, change the state, announce what happened and schedule a command. Here's the shop's entire checkout rule.
 
 ```scala
 private def checkOut(): Decide[CheckoutError, Receipt] = {
@@ -47,7 +49,7 @@ onCommand("a paid order never changes") {
 
 Suppose someone changes `Cancel` to accept any order that has been checked out. A test that cancels an unpaid order still passes. What about an order that's already been paid for?
 
-Crucible's `check` tries sequences of sample commands and reports the shortest one it finds that breaks a rule. Here's the result with that mistake and samples for a customer buying tea. We've omitted the order's state at each step.
+Crucible's `check` tries sequences of sample commands and reports the shortest one it finds that breaks a rule.
 
 ```
 Order OrderId(42) breaks "a paid order never changes"
@@ -64,11 +66,9 @@ You can test rules that depend on time, too. In a test, `shop.advance(30.minutes
 
 ## Guardrails for AI agents
 
-Ask a coding agent to cancel unpaid orders after 30 minutes. It might write a job that updates the order status directly. Now you have two places to check every time the cancellation rules change.
+Crucible makes an agent's changes easier to review by limiting what each part of the code can do. An aggregate decides whether to accept a command, a policy reacts to events and a view keeps data for display. In the shop, only `Order` can change an order's status. If an agent tries to update the order from a query, the compiler rejects the change.
 
-Crucible narrows the agent's choices. An aggregate decides whether to accept a command, a policy reacts to events and a view keeps data for display. Only the order can change its status.
-
-The agent can reuse the existing cancellation rules by adding one line at checkout.
+Take the 30-minute deadline. If the shop already has a `Cancel` command, an agent can add the deadline by scheduling that command at checkout.
 
 ```scala
 schedule(30.minutes)(Command.Cancel("unpaid"))
@@ -90,7 +90,7 @@ Crucible is a good fit for applications where business rules matter. Orders, pay
 
 The more rules you have, and the more often they change, the more valuable it becomes to have them in one place, expressed clearly and checked automatically. This is especially useful when several developers or AI agents work on the same codebase.
 
-You can start with a single aggregate. As your application grows, Crucible can also take care of concurrency, deadlines, persistence and coordination with external services.
+You can start with a single [aggregate](/aggregates). As your application grows, Crucible can also take care of concurrency, deadlines, persistence and coordination with external services.
 
 There are two trade-offs to consider. A command changes one aggregate instance at a time, and you read data by id or through predefined views. If your application mostly reads and writes records, there's less to gain.
 

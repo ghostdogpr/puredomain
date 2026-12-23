@@ -1,12 +1,24 @@
 # Getting started
 
-Crucible is a Scala library for writing and running the rules of a business. You write the rules as pure Scala code. Crucible takes care of storing the data and coordinating requests that arrive at the same time.
+Alice has 10 in her account and asks to withdraw 20. Here's how you write the withdrawal rule in Scala with Crucible.
 
-Let's build a bank account. Alice deposits 10 and tries to withdraw 20. The bank should refuse, and Alice should still have 10 to spend. We'll run those commands, then see how Crucible can find a bug our test missed.
+```scala
+case Command.Withdraw(amount) =>
+  mustBePositive(amount)
+  ensure(state.balance >= amount, Insufficient(state.balance))
+  update(_.withdraw(amount))
+  state.balance
+```
 
-## Installation
+The amount is positive, but the balance is too low. The bank refuses with `Insufficient(10)` and leaves Alice's money in her account. If she asks for 3 instead, both checks pass and she gets her new balance of 7.
 
-You'll need Scala 3.9 or later and JDK 21 or later. With Scala CLI, create an empty directory and save the following as `project.scala`. Put all the files on this page in that directory.
+**Can you overdraw an account without making a withdrawal?** We'll build a bank account and test Alice's example. Then we'll introduce a bug that slips past that test and let Crucible find it.
+
+## Set up the project
+
+You'll need Scala 3.9 or later and JDK 21 or later. We'll use Scala CLI through the `scala` command. Create an empty directory for the files. You can follow along or copy the [complete example](#the-complete-example).
+
+Save this as `project.scala`.
 
 ```scala
 //> using scala 3.10.1
@@ -28,18 +40,12 @@ libraryDependencies ++= Seq(
 )
 ```
 
-Put `Account.scala` and `BankApp.scala` in `src/main/scala` and `BankSpec.test.scala` in `src/test/scala`. Use `sbt run` and `sbt test` in place of the Scala CLI commands below.
+Put `Account.scala` and `BankApp.scala` in `src/main/scala` and `BankSpec.test.scala` in `src/test/scala`. Use `sbt test` and `sbt run` in place of the Scala CLI commands below.
 :::
 
 ## Write the rules
 
-An account starts with a balance of zero. Deposits and withdrawals must be positive, and a withdrawal can't exceed the balance.
-
-The account keeps its own data and decides which requests to accept. In Crucible, we call that an **aggregate**. The following snippets go in `Account.scala`. You can also copy the [complete example](#the-complete-example), which includes the invariant we'll use in the tests.
-
-### What does an account remember?
-
-Each `AccountId` identifies a separate account. Its **state** is everything we need to remember about it between requests. Here that's just the balance.
+An account keeps its own balance and decides which requests to accept. We call this an **aggregate**. Create `Account.scala` with the following code.
 
 ```scala
 import scala.language.experimental.safe
@@ -56,62 +62,146 @@ object Account extends Aggregate[AccountId, Unit] {
 
   def initial: State = State(0)
 
-  // The commands and rules go here.
+  // Add the commands, rules and invariant here.
 }
 ```
 
-`initial` is the state of a new account. The second type in `Aggregate[AccountId, Unit]` is the context supplied with each request, such as the customer making it. Our rules don't need any extra information, so we use `Unit`.
+Each `AccountId` identifies a separate account. Its **state** is the balance, which starts at zero. The second type in `Aggregate[AccountId, Unit]` is for extra information the application supplies with each request, such as the customer making it. We don't need any here, so we use `Unit`.
 
 ### What can Alice ask for?
 
-A request to change the account is a **command**. Inside `Account`, we define two commands and the reasons for refusing them. Both return the new balance on success. Only a withdrawal can be refused for lack of funds.
+Alice can deposit or withdraw money. Each request is a **command**. Replace the comment inside `Account` with these definitions.
 
 ```scala
-case class InvalidAmount(amount: Int)
-case class Insufficient(balance: BigInt)
+  case class InvalidAmount(amount: Int)
+  case class Insufficient(balance: BigInt)
 
-enum Command[+E, +A] {
-  case Deposit(amount: Int) extends Command[InvalidAmount, BigInt]
-  case Withdraw(amount: Int) extends Command[InvalidAmount | Insufficient, BigInt]
-}
+  enum Command[+E, +A] {
+    case Deposit(amount: Int)
+        extends Command[InvalidAmount, BigInt]
+    case Withdraw(amount: Int)
+        extends Command[InvalidAmount | Insufficient, BigInt]
+  }
 ```
 
-In `Command[E, A]`, `E` lists the possible reasons for refusal and `A` is the reply on success. The compiler checks that each command can only be refused for the reasons it declares.
+In `Command[E, A]`, `E` lists the reasons the bank can refuse and `A` is the reply on success. Both commands return the new balance. Both can refuse an invalid amount, but only a withdrawal can fail for lack of funds.
+
+The compiler enforces that distinction. If you try to refuse a deposit with `Insufficient`, the code won't compile.
 
 ### How does the account decide?
 
-`handle` decides what to do with each command. Both cases share a `Rule` called `mustBePositive`.
+Add `handle` and `mustBePositive` inside `Account`. Here's the withdrawal rule again, alongside the rule for deposits.
 
 ```scala
-def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
-  case Command.Deposit(amount) =>
-    mustBePositive(amount)
-    update(_.deposit(amount))
-    state.balance
-  case Command.Withdraw(amount) =>
-    mustBePositive(amount)
-    ensure(state.balance >= amount, Insufficient(state.balance))
-    update(_.withdraw(amount))
-    state.balance
-}
+  def handle[E, A](cmd: Command[E, A]): Decide[E, A] = cmd match {
+    case Command.Deposit(amount) =>
+      mustBePositive(amount)
+      update(_.deposit(amount))
+      state.balance
+    case Command.Withdraw(amount) =>
+      mustBePositive(amount)
+      ensure(state.balance >= amount, Insufficient(state.balance))
+      update(_.withdraw(amount))
+      state.balance
+  }
 
-private def mustBePositive(amount: Int): Rule[InvalidAmount] =
-  ensure(amount > 0, InvalidAmount(amount))
+  private def mustBePositive(amount: Int): Rule[InvalidAmount] =
+    ensure(amount > 0, InvalidAmount(amount))
 ```
 
-Follow Alice's withdrawal through `handle`. Her request for 20 passes the first check, but the account only has 10. The second `ensure` refuses the withdrawal with `Insufficient(10)`. A refused command changes nothing.
+Both commands share a `Rule` called `mustBePositive`. If an `ensure` fails, the command stops and leaves the account unchanged. Otherwise, `update` changes the state and the last line reads the new balance.
 
-If Alice asks for 3 instead, both checks pass. `update` changes the state, and the last line reads the new balance, 7.
+### No side effects
 
-A **model** lists the parts of the business that run together. Ours only has accounts. We define it outside `Account`.
+Suppose you ask a coding agent to log each successful withdrawal. It adds `println(state.balance)` just after `update`. The first import in `Account.scala` turns on Scala's safe mode, so the compiler rejects that change.
+
+```text
+Cannot refer to method println in object Predef
+from safe code since it is tagged @rejectSafe
+```
+
+You can try it with `scala compile .` (or `sbt compile`). Remove the `println` before continuing.
+
+Imagine two requests to withdraw 7 arrive at the same time. Both might see Alice's balance of 10. When the first withdrawal goes through, Crucible can retry the second against the new balance of 3 and refuse it. A `println` inside `handle` could have logged two successful withdrawals.
+
+We'll print the result in the application once we know which commands succeeded.
+
+Safe mode also keeps file access, database calls and mutable collections out of your rules. It's optional, but we recommend enabling it.
+
+## Check the balance
+
+The bank has a rule that applies to every command, including any we add later. **The balance must never be negative.** A condition that must always hold is an **invariant**. Add it inside `Account`.
+
+```scala
+  override val invariants = List(
+    onState("the balance is never negative")(_.balance >= 0)
+  )
+```
+
+Outside `Account`, define the **model**. It lists the parts of the business that run together. Our bank only has accounts.
 
 ```scala
 val Bank = Model(Account)
 ```
 
+In `BankSpec.test.scala`, write two tests. The first runs Alice's example with `TestRuntime`, which keeps the accounts in memory. Each `send` returns either a refusal (`Left`) or a reply (`Right`). The second asks Crucible to look for a way to break the invariant.
+
+```scala
+import crucible.testkit.*
+
+class BankSpec extends munit.FunSuite {
+  import Account.Command.*
+
+  test("a refused withdrawal leaves Alice's deposit intact") {
+    val bank = TestRuntime(Bank)
+    val alice = AccountId("alice")
+
+    val deposited = bank.send(Account(alice, Deposit(10)))
+    assertEquals(deposited, Right(BigInt(10)))
+    val refused = bank.send(Account(alice, Withdraw(20)))
+    assertEquals(refused, Left(Account.Insufficient(10)))
+    val withdrawn = bank.send(Account(alice, Withdraw(3)))
+    assertEquals(withdrawn, Right(BigInt(7)))
+  }
+
+  test("the balance is never negative") {
+    Bank.check(maxStates = 10_000)
+  }
+}
+```
+
+Run the tests.
+
+```sh
+scala test .
+```
+
+Both tests should pass. You'll also see a warning about the limit of 10,000 states. Starting at zero, `Bank.check` tries sample deposits and withdrawals from each balance it reaches. The balance can grow forever, so we gave the search a limit. A passing check means the invariant held for the states it visited.
+
+### Can a deposit overdraw the account?
+
+Remove `mustBePositive(amount)` from the `Deposit` case only and run `scala test .` again. Alice's test still passes. The second test fails and shows the shortest sequence of commands Crucible found that breaks the rule.
+
+```text
+Account AccountId(a) breaks "the balance is never negative"
+after 1 command:
+     State(0)
+  1. Deposit(-1) → State(-1)
+```
+
+Without that check, a single deposit was enough to overdraw the account. The bank added a negative amount to a balance of zero.
+
+Where did `-1` come from? Crucible chooses samples from the types of your commands. The amount is an `Int`, so by default it tries 0, 1, 2 and -1 for both deposits and withdrawals.
+
+Put `mustBePositive(amount)` back and run the tests again. The testkit checks the invariant. The running application doesn't, so it relies on `handle` to refuse negative deposits.
+
 ## Run the application
 
-A **runtime** runs the model and keeps its data in a store. In `BankApp.scala` we use a store in memory. Each call to `send` names the account that should receive the command.
+Now we can run the same `Bank` with Crucible's **runtime**. It stores the accounts and coordinates requests that arrive at the same time.
+
+In the tests, each call to `send` returned an `Either`. With `Runtime`, we need an `Abort` in scope to handle refusals. We can group several calls in one `Abort` block and get a single `Either` for the whole block.
+
+Save this as `BankApp.scala`.
 
 ```scala
 import scala.util.Using
@@ -131,7 +221,7 @@ import crucible.runtime.*
   }
 ```
 
-With `project.scala`, `Account.scala` and `BankApp.scala` in the same directory, run the application.
+Run the application.
 
 ```sh
 scala run .
@@ -139,7 +229,7 @@ scala run .
 
 You should see two lines.
 
-```
+```text
 Left(Insufficient(10))
 Right(7)
 ```
@@ -148,89 +238,13 @@ Inside `Abort`, `send` returns the reply directly. The first refusal stops the b
 
 Notice the `7`. The refusal left Alice's deposit intact. Each command takes effect separately, even when you send several in one `Abort` block.
 
-`Using.resource` closes the runtime when the block ends. The in-memory store goes away when the application stops. You can use [Postgres](/runtime) to keep the accounts between runs without changing `Account.scala`.
-
-## Test the account
-
-We want to check what happens to Alice's money. We also want to know whether any sequence of deposits and withdrawals could leave an account overdrawn.
-
-An **invariant** is a condition that must always hold. This one goes inside `Account`, alongside `handle`.
-
-```scala
-override val invariants = List(
-  onState("the balance is never negative")(_.balance >= 0)
-)
-```
-
-In `BankSpec.test.scala`, we run the same model with `TestRuntime`. It keeps everything in memory and returns an `Either` from each `send`, so we can check the replies individually.
-
-```scala
-import crucible.testkit.*
-
-class BankSpec extends munit.FunSuite {
-  import Account.Command.*
-
-  test("a refused withdrawal leaves Alice's deposit intact") {
-    val bank = TestRuntime(Bank)
-    val alice = AccountId("alice")
-
-    assertEquals(bank.send(Account(alice, Deposit(10))), Right(BigInt(10)))
-    val refused = bank.send(Account(alice, Withdraw(20)))
-    assertEquals(refused, Left(Account.Insufficient(10)))
-    assertEquals(bank.send(Account(alice, Withdraw(3))), Right(BigInt(7)))
-  }
-
-  test("the balance is never negative") {
-    Bank.check(maxStates = 10_000)
-  }
-}
-```
-
-Run both tests.
-
-```sh
-scala test .
-```
-
-Both should pass. You'll also see a warning about the limit of 10,000 states.
-
-### What did the second test check?
-
-Alice's test tries one sequence of commands. `Bank.check` looks for a sequence that breaks the invariant. Starting at zero, it tries sample deposits and withdrawals from each balance it reaches.
-
-The balance can grow forever, so we gave the search a limit. The warning means that it stopped with more states to explore. A passing test tells us the invariant held for the states it visited.
-
-Try removing `mustBePositive(amount)` from the `Deposit` case only, then run `scala test .` again. Alice's test still passes. The second test finds a way to overdraw the account without making a withdrawal.
-
-```
-Account AccountId(a) breaks "the balance is never negative" after 1 command:
-     State(0)
-  1. Deposit(-1) → State(-1)
-```
-
-Put the check back and run the tests again. The application relies on the rules in `handle` to refuse invalid requests. The testkit checks the invariant to catch mistakes in those rules.
-
-## No side effects
-
-Why did we put the account and the application in separate files? The first import in `Account.scala` turns on Scala's safe mode for that file.
-
-```scala
-import scala.language.experimental.safe
-```
-
-Safe code can only call other safe code or code marked as safe. The compiler rejects file and database access, mutable collections and casts in your rules. Even a `println` in `handle` is a compile error. The application can still print the result in `BankApp.scala`.
-
-Safe mode is optional. We recommend it for all your rules. In a larger project you can [enable it for a whole module](/project-setup).
-
-Suppose two servers try to withdraw money from Alice's account at the same time. Crucible may run one command again with the updated balance and refuse it the second time. If `handle` sent a confirmation email on the first attempt, Alice would get a receipt for a withdrawal that never went through.
-
-The account can emit an event when it accepts a withdrawal. A [policy](/modelling#how-do-we-send-a-confirmation) can then send the confirmation after the runtime has saved the withdrawal.
+`Using.resource` closes the runtime when the block ends. The in-memory store goes away when the application stops. You can use Postgres to keep the accounts between runs without changing `Account.scala`.
 
 ## The complete example
 
 :::: details Show the files
 
-With Scala CLI, put these four files in one directory. Run `scala run .` for the application and `scala test .` for the tests.
+With Scala CLI, put these four files in an empty directory. Run `scala test .` for the tests and `scala run .` for the application.
 
 ::: code-group
 
@@ -260,11 +274,13 @@ object Account extends Aggregate[AccountId, Unit] {
   case class Insufficient(balance: BigInt)
 
   enum Command[+E, +A] {
-    case Deposit(amount: Int) extends Command[InvalidAmount, BigInt]
-    case Withdraw(amount: Int) extends Command[InvalidAmount | Insufficient, BigInt]
+    case Deposit(amount: Int)
+        extends Command[InvalidAmount, BigInt]
+    case Withdraw(amount: Int)
+        extends Command[InvalidAmount | Insufficient, BigInt]
   }
 
-  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
+  def handle[E, A](cmd: Command[E, A]): Decide[E, A] = cmd match {
     case Command.Deposit(amount) =>
       mustBePositive(amount)
       update(_.deposit(amount))
@@ -287,6 +303,30 @@ object Account extends Aggregate[AccountId, Unit] {
 val Bank = Model(Account)
 ```
 
+```scala [BankSpec.test.scala]
+import crucible.testkit.*
+
+class BankSpec extends munit.FunSuite {
+  import Account.Command.*
+
+  test("a refused withdrawal leaves Alice's deposit intact") {
+    val bank = TestRuntime(Bank)
+    val alice = AccountId("alice")
+
+    val deposited = bank.send(Account(alice, Deposit(10)))
+    assertEquals(deposited, Right(BigInt(10)))
+    val refused = bank.send(Account(alice, Withdraw(20)))
+    assertEquals(refused, Left(Account.Insufficient(10)))
+    val withdrawn = bank.send(Account(alice, Withdraw(3)))
+    assertEquals(withdrawn, Right(BigInt(7)))
+  }
+
+  test("the balance is never negative") {
+    Bank.check(maxStates = 10_000)
+  }
+}
+```
+
 ```scala [BankApp.scala]
 import scala.util.Using
 
@@ -303,28 +343,6 @@ import crucible.runtime.*
     println(result)
     println(Abort(bank.send(Account(alice, Withdraw(3)))))
   }
-```
-
-```scala [BankSpec.test.scala]
-import crucible.testkit.*
-
-class BankSpec extends munit.FunSuite {
-  import Account.Command.*
-
-  test("a refused withdrawal leaves Alice's deposit intact") {
-    val bank = TestRuntime(Bank)
-    val alice = AccountId("alice")
-
-    assertEquals(bank.send(Account(alice, Deposit(10))), Right(BigInt(10)))
-    val refused = bank.send(Account(alice, Withdraw(20)))
-    assertEquals(refused, Left(Account.Insufficient(10)))
-    assertEquals(bank.send(Account(alice, Withdraw(3))), Right(BigInt(7)))
-  }
-
-  test("the balance is never negative") {
-    Bank.check(maxStates = 10_000)
-  }
-}
 ```
 
 :::

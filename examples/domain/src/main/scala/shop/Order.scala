@@ -26,7 +26,11 @@ object Order extends Aggregate[OrderId, Customer] {
 
   final case class Line(quantity: Int, price: Money)
 
-  final case class State(customer: Option[Customer], items: Map[Sku, Line], status: Status) {
+  final case class State(
+    customer: Option[Customer],
+    items: Map[Sku, Line],
+    status: Status
+  ) {
     def isCheckedOut: Boolean                             = status != Status.Open
     def total: Money                                      = items.values.foldLeft(Money(0))((sum, line) => sum + line.price * line.quantity)
     def quantities: Map[Sku, Int]                         = items.transform((_, line) => line.quantity)
