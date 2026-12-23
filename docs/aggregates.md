@@ -138,23 +138,13 @@ Here `Id` is an alias for `OrderId`. A caller asks for the status with `shop.que
 
 A query sees the results of commands that have already returned, even on another server sharing the store. Another command can still arrive between the query and the caller's next request. Even if a query just returned `Status.Open`, `AddItem` has to check again.
 
-For a different way to look up the data, such as listing every order placed by one customer, use a [view](/modelling#which-lessons-have-i-booked). Views can combine events from many instances and may lag behind recent commands.
+For a different way to look up the data, such as listing every order placed by one customer, use a [view](/events-and-views). Views can combine events from many instances and may lag behind recent commands.
 
 ## Events and deadlines
 
-Define `Event` when a command needs to announce what happened. Use `emit` to send an event to the views and policies in the model. Leave out `Event` if the aggregate emits nothing.
+To tell [views](/events-and-views) and [policies](/policies) what happened, define an `Event` type and call `emit` from the command handler.
 
-Use `schedule` to send a command to the same instance later, with the same context. You can pass a duration or an absolute `Instant`. The duration helpers, such as `30.minutes`, come from `import crucible.*`.
-
-```scala
-update(_.checkOut)
-emit(Event.Placed(context, state.quantities, state.total))
-schedule(30.minutes)(Command.Cancel("unpaid"))
-```
-
-The [checkout rule](/why-crucible#readable-code) changes the order's status, announces that the customer placed the order and schedules a cancellation. A policy reacts to `Placed` by sending a separate command to `Inventory` to reserve stock.
-
-A scheduled command can run late and can't be cancelled, so it must check that it still applies. If the customer has paid in the meantime, the order refuses `Cancel`. The runtime leaves the order alone and doesn't retry the refused command.
+Use `schedule` to [send a command to the same instance later](/time-and-deadlines#scheduling-a-command).
 
 ## Choosing between Aggregate and EventSourced
 

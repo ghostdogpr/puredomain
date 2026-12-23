@@ -86,7 +86,7 @@ val machine = states(Waiting) {
 
 Return `state` to accept a command and stay in the current state. Crucible sets the state from the value you return, so there's no `set` or `update` inside a transition.
 
-A transition can [emit events and schedule commands](/aggregates#events-and-deadlines). When the shop cancels a delivery, the event carries the payment id so a policy can refund the customer. The new state keeps the reason for cancellation.
+A transition can [emit events](/events-and-views) and [schedule commands](/time-and-deadlines#scheduling-a-command). When the shop cancels a delivery, the event carries the payment id so a policy can refund the customer. The new state keeps the reason for cancellation.
 
 ## Refusing a command
 
@@ -126,7 +126,7 @@ def status(order: Id): Query[Nothing, State] = query(order)(state)
 
 ## Time and context
 
-Transitions can read `id`, `context` and `now`. The shop records the customer and the time when it accepts `Receive`. It then compares the time of a return request with the recorded time.
+Transitions can read `id`, `context` and `now`. The shop records the customer and the time when it accepts `Receive`.
 
 ```scala
 case Shipped(payment, _, tracking) => {
@@ -135,15 +135,9 @@ case Shipped(payment, _, tracking) => {
     emit(Event.Lost(payment))
     Lost(tracking)
 }
-case Received(payment, _, at)      => {
-  case Return =>
-    ensure(now.isBefore(at + 14.days), TooLate)
-    emit(Event.Returned(payment))
-    Returned
-}
 ```
 
-`isBefore` makes the deadline exclusive. A return one minute before the deadline succeeds. At exactly 14 days the delivery refuses `Return` with `TooLate` and emits no `Returned` event.
+The `Return` command uses that time to [check the return window](/time-and-deadlines#reading-the-clock).
 
 ## Compile-time checks
 

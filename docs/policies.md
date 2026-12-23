@@ -91,7 +91,7 @@ case (order, Order.Event.Placed(customer, items, total)) =>
 
 `Inventory` takes no [context](/aggregates#identity-and-context). `Order` needs a `Customer`, so `Placed` carries the customer who checked out. The policy passes that customer to `Pay` and `Cancel`.
 
-At checkout, the shop [schedules a cancellation](/aggregates#events-and-deadlines) if the order is still unpaid after 30 minutes. That deadline can pass while the bank processes the payment. If the bank approves the charge but the order refuses `Pay`, the policy refunds the customer.
+At checkout, the shop [schedules a cancellation](/time-and-deadlines#when-the-deadline-arrives) if the order is still unpaid after 30 minutes. That deadline can pass while the bank processes the payment. If the bank approves the charge but the order refuses `Pay`, the policy refunds the customer.
 
 A refusal doesn't trigger a retry. If the policy needs to act on a refusal, check the result of `send`. When a case ends with `send`, as it does for a declined card, the policy ignores the result.
 
