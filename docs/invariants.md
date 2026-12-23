@@ -50,7 +50,11 @@ Calling `check` on a model explores one instance of each aggregate independently
 
 The testkit provides samples for `Unit`, `Boolean`, `Int`, `Long`, `String` and `Duration`. For `Option` and `List`, it tries the empty case and each sample element on its own.
 
-For enums, sealed traits and case classes, the testkit derives samples from their cases and fields, keeping up to 64 combinations per case class. Use `Sample.of[A].values` to see the samples for a type.
+For enums, sealed traits and case classes, the testkit derives samples from their cases and fields, keeping up to 64 combinations per case class.
+
+::: tip Inspecting the samples
+Use `Sample.of[A].values` to see the samples for a type. For example, `Sample.of[Inventory.AnyCommand].values` shows the commands the search will try with the givens in scope.
+:::
 
 If the testkit can't derive samples, supply them in the test. For example, `Money` wraps a `BigInt`, which has no default samples. To run `Shop.check()`, the [shop tests](https://github.com/ghostdogpr/crucible/blob/main/examples/domain/src/test/scala/shop/ShopRules.scala) define `given Sample[Money] = Sample(Money(450), Money(1200))`.
 
@@ -80,7 +84,11 @@ With one order and quantities of 10,000, there are eleven possible stock levels 
 
 A completed search covers every state reachable with those samples. For a [state machine](/state-machines), the summary also lists any states and transitions the samples never reached.
 
-By default, the testkit explores up to about two million states **per aggregate**. Set `maxStates` to change that limit. If the search stops there, `check` prints a warning and the test still passes. Raising the limit costs time and memory. Fewer samples can let the search go further within the same limit.
+By default, the testkit explores up to about two million states **per aggregate**. Set `maxStates` to change that limit. Raising the limit costs time and memory. Fewer samples can let the search go further within the same limit.
+
+::: warning A passing check can be incomplete
+If the search stops at `maxStates`, `check` prints a warning and the test still passes. A longer sequence could still break a rule.
+:::
 
 `explore` runs the same search and returns the result without printing it or failing the test. With the same samples in scope, you can require the search to finish.
 

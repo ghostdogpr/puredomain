@@ -131,4 +131,6 @@ Each runtime updates only the version it runs. If you restore an earlier definit
 
 Crucible reads the history twice, both for a new view and for a new version. Until the first pass finishes, `Runtime.read` for that view throws `RebuildInProgress`. Commands, queries and other views can continue.
 
-Crucible schedules a second pass for one hour after the rebuild starts. It picks up events written by nodes still running the old code. During a rolling deployment, stop those nodes within that hour or the view can miss later events.
+::: warning Stop old nodes within an hour
+Crucible schedules a second pass for one hour after the rebuild starts. It picks up events written by nodes still running the old code. The view can miss events those nodes write after the second pass.
+:::

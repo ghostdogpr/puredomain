@@ -140,7 +140,11 @@ The [shop's payment implementation](https://github.com/ghostdogpr/crucible/blob/
 
 ### Keeping keys stable
 
-Crucible assigns keys by position. Make the same calls and send the same commands in the same order on every attempt, including after a deployment. Inserting a call before `charge` shifts its key, so the bank could treat a retry as a new charge.
+Crucible assigns keys by position. Make the same calls and send the same commands in the same order on every attempt, including after a deployment.
+
+::: warning A retry can charge the customer twice
+Inserting a call before `charge` changes the key for `charge`. When the policy retries a payment that already went through, the bank may treat it as a new charge.
+:::
 
 Sending a different command or context to the same instance in the same position makes the event a [dead letter](#dead-letters) immediately. Sending to a different instance can change both instances.
 

@@ -1,1 +1,66 @@
 # Project setup
+
+Keep the business rules in a `domain` module and the code that runs them in an `app` module. That gives the compiler a clear boundary. You can require safe Scala throughout the domain and still use libraries for HTTP, database connections and logging in the application.
+
+Use Scala 3.9 or later and JDK 21 or later. For a single project with Scala CLI, follow [Getting started](/getting-started#set-up-the-project).
+
+## An sbt build
+
+Put this `build.sbt` at the root of your project.
+
+```scala ignore
+ThisBuild / scalaVersion := "3.10.1"
+
+val crucibleVersion = "@VERSION@"
+
+lazy val domain = project.in(file("domain")).settings(
+  libraryDependencies ++= Seq(
+    "com.github.ghostdogpr" %% "crucible-core" % crucibleVersion,
+    "com.github.ghostdogpr" %% "crucible-testkit" % crucibleVersion % Test,
+    "org.scalameta" %% "munit" % "1.3.7" % Test
+  ),
+  // Test inherits Compile's options. Remove safe mode so tests can use MUnit.
+  Compile / scalacOptions += "-language:experimental.safe",
+  Test / scalacOptions -= "-language:experimental.safe"
+)
+
+lazy val app = project.in(file("app")).dependsOn(domain).settings(
+  libraryDependencies +=
+    "com.github.ghostdogpr" %% "crucible-runtime" % crucibleVersion
+)
+```
+
+The [example shop](https://github.com/ghostdogpr/crucible/tree/main/examples) illustrates what belongs in each source directory.
+
+| Directory | What to put there |
+| --- | --- |
+| `domain/src/main/scala` | The aggregates, views, policies, capability traits such as `Payments` and the `Shop` model. |
+| `domain/src/test/scala` | [Tests](/testing), fake services and [samples for `check`](/invariants#choosing-samples). |
+| `app/src/main/scala` | The implementation of `Payments`, the store, the runtime and the server that handles requests. |
+
+Safe mode applies to every main source file in `domain`, so you can omit `import scala.language.experimental.safe` from those files. Tests can use mutable fakes.
+
+From the project root, run `sbt domain/test` to test the rules. Once the application has a main method, start it with `sbt app/run`.
+
+## Where to declare the model
+
+Define aggregates, state machines, views and policies at the top level or inside an object. Give each a distinct name, even across packages. The runtime [uses those names in the store](/deploying-changes#names-and-keys).
+
+Let Scala infer the type of [the `Shop` model](/events-and-views#reading-a-view). It records exactly which objects belong to it so the compiler can check calls to the runtime. The shop declares `type Shop = Shop.type` alongside the `val` so the application can write `Runtime[Shop]` in method signatures.
+
+## Choosing the application dependencies
+
+`crucible-runtime` includes an in-memory store. To use [Postgres](/runtime#using-postgres), add `crucible-postgres` and a JDBC driver to `app`. For a connection pool with HikariCP, replace the `libraryDependencies` setting in `app` with this one.
+
+```scala ignore
+libraryDependencies ++= Seq(
+  "com.github.ghostdogpr" %% "crucible-runtime" % crucibleVersion,
+  "com.github.ghostdogpr" %% "crucible-postgres" % crucibleVersion,
+  "org.postgresql" % "postgresql" % "42.7.15",
+  "com.zaxxer" % "HikariCP" % "7.1.0"
+)
+```
+
+For [ZIO](/runtime#zio), add `"com.github.ghostdogpr" %% "crucible-zio" % crucibleVersion` to the same list. [Ox](/runtime#ox) works with the direct runtime.
+
+`crucible-core` also runs on Scala.js and Scala Native. You can share the domain with a client on those platforms and keep the testkit and the application runtime on the JVM.
