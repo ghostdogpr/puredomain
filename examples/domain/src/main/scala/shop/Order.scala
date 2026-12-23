@@ -92,7 +92,9 @@ object Order extends Aggregate[OrderId, Customer] {
     onState("a checked-out order has items") { case state if state.isCheckedOut => state.items.nonEmpty },
     onCommand("only its customer changes an order")(_ => before.customer.forall(_ == context)),
     onCommand("a checked-out order keeps its items and their prices") { case _ if before.isCheckedOut => after.items == before.items },
-    onCommand("a paid order never changes") { case _ if before.isPaid => after == before }
+    onCommand("a paid order never changes") {
+      case _ if before.isPaid => after == before
+    }
   )
 
   def summary(order: Id): Query[NotYourOrder, Summary] = query(order) {
