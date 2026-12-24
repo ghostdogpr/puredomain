@@ -43,12 +43,16 @@ abstract class PoliciesSpec extends RuntimeSuite {
   }
 
   private def crash[R <: Runtime[?]](node: WatchedStore, runtime: => R)(start: R => Unit = (_: R) => ()): Unit = {
-    val crashed = new AtomicBoolean(false)
-    node.crashBeforeNextFinish(crashed)
-    val opened  = runtime
+    val finish = new Gate
+    node.before = {
+      // A poll that reaches the store after endLeases could reclaim the job for the closed runtime.
+      case Call.Take if node.isHolding => new Gate().pass()
+      case Call.Finish(_)              => finish.pass()
+    }
+    val opened = runtime
     useRuntimes(opened) {
       start(opened)
-      eventually(crashed.get, true)
+      finish.waitUntilReached()
     }
     node.endLeases()
   }
