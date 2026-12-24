@@ -129,8 +129,8 @@ Each runtime updates only the version it runs. If you restore an earlier definit
 
 ### While the view is being built
 
-Crucible reads the history twice, both for a new view and for a new version. Until the first pass finishes, `Runtime.read` for that view throws `RebuildInProgress`. Commands, queries and other views can continue.
+When you add a view or raise its version, Crucible makes a first pass over the histories of the instances that existed when the rebuild started. Until that pass finishes, `Runtime.read` for that view throws `RebuildInProgress`. Commands, queries and other views can continue.
 
 ::: warning Stop old servers within an hour
-Crucible schedules a second pass for one hour after the rebuild starts. It picks up events written by servers still running the old code. The view can miss events those servers write after the second pass.
+Old servers still record events, but they don't update the new view. One hour after the rebuild starts, Crucible goes through the instances again and applies only the events the view hasn't processed yet. The view can miss events that old servers write after this second pass.
 :::

@@ -4,6 +4,10 @@ A `StateMachine` is an [aggregate](./aggregates.md) with a fixed set of named st
 
 Use a state machine when the rules depend on the stage of a process. The [example shop](https://github.com/ghostdogpr/crucible/blob/main/examples/domain/src/main/scala/shop/Delivery.scala) accepts cancellations from the moment a delivery is ready to pack until it ships.
 
+Each arrow below shows the command that moves a delivery between two states. Final states are green. The names after ✗ tell you why a transition might reject the command.
+
+<img src="./images/delivery.svg" width="562" style="margin: 1.5rem auto" alt="Prepare, Pack, Ship, Receive and Return take a delivery from Waiting to Returned. Ready and Packed allow Cancel. Shipped allows ReportLost. The machine can reject Receive and Return with NotYourDelivery, and the other commands with WarehouseOnly. It can also reject Pack with NoParcels and Return with TooLate." />
+
 ## States and commands
 
 Declare a `StateMachine[I, C]` with the same [id and context](./aggregates.md#identity-and-context) as any other aggregate. Define `State` and `Command` as enums or sealed types.
@@ -14,7 +18,12 @@ object Delivery extends StateMachine[OrderId, User] {
     case Waiting
     case Ready(payment: String, customer: Customer)
     case Packed(payment: String, customer: Customer, parcels: Int)
-    case Shipped(payment: String, customer: Customer, parcels: Int, tracking: String)
+    case Shipped(
+      payment: String,
+      customer: Customer,
+      parcels: Int,
+      tracking: String
+    )
     case Received(payment: String, by: Customer, at: Instant)
     case Returned
     case Cancelled(reason: String)
@@ -152,7 +161,7 @@ private inline def mustBeWarehouse: Rule[Error]            = ensure(context == W
 private inline def mustBe(customer: Customer): Rule[Error] = ensure(context == customer, NotYourDelivery)
 ```
 
-They are `inline` so that [the diagram](#diagrams) shows only the rejection of each one.
+They are `inline` so that [the diagram](#diagrams) lists only the reasons each rule can reject a command.
 
 The `Return` command uses the time of receipt to [check the return window](./time-and-deadlines.md#reading-the-clock).
 
@@ -165,7 +174,7 @@ For example, remove the `ReportLost` transition but keep `Lost` in `State`. The 
 ```text
 The graph of Delivery has problems:
   - Lost can't be reached from the initial state.
-    (Delivery.scala:16)
+    (Delivery.scala:21)
 ```
 
 If you move the packing logic into a helper, give it the return type [`Read[Error, Packed]`](./aggregates.md#reusable-rules). This tells the compiler that a successful transition leads to `Packed`. If several destinations are possible, use a union of their types.
@@ -176,11 +185,7 @@ These checks cover the structure of the machine. To test the rules inside the tr
 
 ## Diagrams
 
-`Delivery.mermaid` returns the machine as Mermaid text. The [shop README](https://github.com/ghostdogpr/crucible/blob/main/examples/README.md#delivery-diagram) shows how GitHub renders it. `Delivery.machine.graph` gives you the states and transitions as Scala values.
-
-Each arrow below shows the command that moves a delivery between two states. Final states are green. The names after ✗ tell you why a transition might reject the command.
-
-<img src="./images/delivery.svg" width="562" style="margin: 1.5rem auto" alt="Prepare, Pack, Ship, Receive and Return take a delivery from Waiting to Returned. Ready and Packed allow Cancel. Shipped allows ReportLost. The machine can reject Receive and Return with NotYourDelivery, and the other commands with WarehouseOnly. It can also reject Pack with NoParcels and Return with TooLate." />
+To generate the diagram at the top of this page, call `Delivery.mermaid`. It returns Mermaid text. The [shop README](https://github.com/ghostdogpr/crucible/blob/main/examples/README.md#delivery-diagram) shows how GitHub renders it. `Delivery.machine.graph` gives you the states and transitions as Scala values.
 
 The diagram shows possible transitions. It doesn't guarantee that a guard will ever match or that a command will pass every check.
 

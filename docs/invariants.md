@@ -54,13 +54,9 @@ The shop accepts at most 10,000 boxes in one restock. How does `check` know to t
 
 Starting from the initial state, `check` tries sample commands with sample contexts. It repeats this for each new state it reaches. A rejection leaves the state unchanged. Only accepted commands and their events count for `onCommand` and `onEvent`. An `onState` rule can fail even in the initial state.
 
-Consider `AddItem(sku, quantity, price)`. Trying every combination at each step can exhaust the state limit before the order reaches checkout. To make room for longer sequences, `check` runs up to three searches from the initial state. Each uses up to 64 combinations per case class.
+To leave room for longer sequences, `check` runs up to three searches that try individual field values, then pairs, then all combinations. Each search tries at most 64 combinations per case class, such as `AddItem(sku, quantity, price)`.
 
-1. The first search aims to use each sample of each field at least once.
-2. The second aims to cover every pair of samples from different fields. It can catch a bug that only occurs at a particular quantity and price.
-3. The last tries all combinations of product, quantity and price, up to the same limit.
-
-Each search tries shorter sequences first. As soon as one finds a violation, `check` stops exploring that aggregate and fails the test. The [failure report](./modelling.md#can-we-overbook-a-lesson) names the rule and shows the shortest sequence that broke it in that search. A later search might have found a shorter one. `check` also reports commands and invariants that throw.
+As soon as a search finds a violation, `check` stops exploring that aggregate and fails the test. The [failure report](./modelling.md#can-we-overbook-a-lesson) names the rule and shows the sequence that broke it. A later search might have found a shorter one. `check` also reports commands and invariants that throw.
 
 ## Reading the result
 

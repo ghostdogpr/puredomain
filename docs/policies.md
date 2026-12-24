@@ -158,8 +158,6 @@ send(Account(id, Credit(bonus)))(using key("bonus"))
 
 Commands to different instances can share a key, so reserving several products needs no suffix. If a later attempt sends a command to another instance, both instances can change.
 
-You can also pass a `CallKey("...")` of your own, which is then the same for every event that uses it.
-
 ::: warning A retry can charge the customer twice
 Adding, changing or removing a suffix changes the key. When the policy retries a payment that already went through, the bank may treat it as a new charge. Keep the suffixes of released policies.
 :::

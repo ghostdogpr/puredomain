@@ -21,6 +21,8 @@ def runShop(store: Store, payments: Payments)(
 
 Use `Store.inMemory()` to try the application locally. Each call creates a fresh store. To keep orders across restarts, [use Postgres](#using-postgres) or implement the [store interface](https://github.com/ghostdogpr/crucible/blob/main/runtime/src/main/scala/crucible/runtime/Store.scala) for another database.
 
+The runtime stores values as JSON. Crucible derives the codecs with jsoniter-scala where you create the runtime. To choose how a type `A` is stored, bring a `given JsonValueCodec[A]` into scope there.
+
 `Using.resource` closes the runtime when `serve` returns or throws. Let the server finish its requests before leaving the block. Closing interrupts the background threads and waits for them to finish. Make sure calls to external services respond to interruption. Another runtime sharing the store can pick up unfinished work, including one that starts later.
 
 ## Sending a command
@@ -59,17 +61,7 @@ On a retry, Crucible compares the command and context with the saved ones. Each 
 
 ## Concurrent commands
 
-Crucible uses **optimistic concurrency**. The runtime reads an instance's state and version, decides the command, then asks the store to save the result only if the version still matches.
-
-Suppose Ann and Bob both try to reserve the last box of tea. Two servers read version 7 of the same `Inventory` instance. Both see one box available.
-
-1. Ann's reservation reaches the store first. The store saves it and advances the version to 8.
-2. Bob's server tries to write against version 7. The store detects the version conflict and saves none of Bob's changes.
-3. Bob's server decides the command again against version 8. This time `Inventory` rejects the reservation with `OutOfStock`.
-
-The callers see the same results as if the commands had run one after the other. Under heavy contention, one command may need several attempts.
-
-This is where [safe mode](./getting-started.md#no-side-effects) pays off. The compiler ensures that deciding a command has no external side effects, so Crucible can run the decision again as many times as necessary. Only the successful write makes the changes visible.
+Commands to the same instance give the same results as if they ran one after the other. If Ann and Bob both try to reserve the last box of tea, only one succeeds. Crucible uses **optimistic concurrency**: when the instance changes before the runtime can save a decision, it decides the command again against the new state. Under heavy contention this can happen several times. It's safe to retry because [safe mode](./getting-started.md#no-side-effects) rules out external side effects during the decision.
 
 ::: tip Reducing contention on a busy instance
 If many commands target the same instance, you can reduce contention by processing them one at a time. Different instances can still proceed in parallel.
