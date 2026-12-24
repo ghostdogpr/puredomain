@@ -4,12 +4,12 @@ import java.time.Instant
 
 import crucible.*
 
-object Delivery extends StateMachine[OrderId, Customer] {
+object Delivery extends StateMachine[OrderId, User] {
   enum State {
     case Waiting
-    case Ready(payment: String)
-    case Packed(payment: String, parcels: Int)
-    case Shipped(payment: String, parcels: Int, tracking: String)
+    case Ready(payment: String, customer: Customer)
+    case Packed(payment: String, customer: Customer, parcels: Int)
+    case Shipped(payment: String, customer: Customer, parcels: Int, tracking: String)
     case Received(payment: String, by: Customer, at: Instant)
     case Returned
     case Cancelled(reason: String)
@@ -23,12 +23,14 @@ object Delivery extends StateMachine[OrderId, Customer] {
   }
 
   enum Error {
+    case WarehouseOnly
+    case NotYourDelivery
     case NoParcels
     case TooLate
   }
 
   enum Command {
-    case Prepare(payment: String)
+    case Prepare(payment: String, customer: Customer)
     case Pack(parcels: Int)
     case Ship(tracking: String)
     case Receive
@@ -42,39 +44,63 @@ object Delivery extends StateMachine[OrderId, Customer] {
   import State.*
 
   val machine = states(Waiting) {
-    case Waiting                       => {
-      case Prepare(payment) => Ready(payment)
+    case Waiting                                 => {
+      case Prepare(payment, customer) =>
+        mustBeWarehouse
+        Ready(payment, customer)
     }
-    case Ready(payment)                => {
+    case Ready(payment, customer)                => {
       case Pack(parcels)  =>
+        mustBeWarehouse
         ensure(parcels > 0, NoParcels)
-        Packed(payment, parcels)
+        Packed(payment, customer, parcels)
       case Cancel(reason) =>
+        mustBeWarehouse
         emit(Event.Cancelled(payment))
         Cancelled(reason)
     }
-    case Packed(payment, parcels)      => {
-      case Ship(tracking) => Shipped(payment, parcels, tracking)
+    case Packed(payment, customer, parcels)      => {
+      case Ship(tracking) =>
+        mustBeWarehouse
+        Shipped(payment, customer, parcels, tracking)
       case Cancel(reason) =>
+        mustBeWarehouse
         emit(Event.Cancelled(payment))
         Cancelled(reason)
     }
-    case Shipped(payment, _, tracking) => {
-      case Receive    => Received(payment, context, now)
+    case Shipped(payment, customer, _, tracking) => {
+      case Receive    =>
+        mustBe(customer)
+        Received(payment, customer, now)
       case ReportLost =>
+        mustBeWarehouse
         emit(Event.Lost(payment))
         Lost(tracking)
     }
-    case Received(payment, _, at)      => {
+    case Received(payment, by, at)               => {
       case Return =>
+        mustBe(by)
         ensure(now.isBefore(at + 14.days), TooLate)
         emit(Event.Returned(payment))
         Returned
     }
   }
 
+  // Inline, so that the diagram only shows the rejection of each rule.
+  private inline def mustBeWarehouse: Rule[Error]            = ensure(context == Warehouse, WarehouseOnly)
+  private inline def mustBe(customer: Customer): Rule[Error] = ensure(context == customer, NotYourDelivery)
+
   override val invariants = List(
-    onState("a packed delivery has parcels") { case Packed(_, parcels) => parcels > 0 },
+    onState("a packed delivery has parcels") { case Packed(_, _, parcels) => parcels > 0 },
+    onCommand("a delivery is received and returned by its customer, and the warehouse does the rest") {
+      case Receive | Return =>
+        before match {
+          case Shipped(_, customer, _, _) => context == customer
+          case Received(_, by, _)         => context == by
+          case _                          => false
+        }
+      case _                => context == Warehouse
+    },
     onCommand("a received delivery records who received it and when") {
       case Receive =>
         after match {

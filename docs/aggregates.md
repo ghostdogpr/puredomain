@@ -11,7 +11,7 @@ Declare an aggregate as an object that extends `Aggregate[I, C]`. The first type
 ```scala
 final case class OrderId(value: String)
 
-final case class Customer(name: String)
+final case class Customer(name: String) extends User
 
 object Order extends Aggregate[OrderId, Customer] {
 
@@ -19,7 +19,7 @@ object Order extends Aggregate[OrderId, Customer] {
 }
 ```
 
-In the [example shop](https://github.com/ghostdogpr/crucible/tree/main/examples/domain/src/main/scala/shop), `OrderId` identifies the order and `Customer` identifies the customer making the request. The same customer can have several orders, each with its own state.
+In the [example shop](https://github.com/ghostdogpr/crucible/tree/main/examples/domain/src/main/scala/shop), `OrderId` identifies the order and `Customer` identifies the customer making the request. A `Customer` is a `User`, like the warehouse that handles the [deliveries](./state-machines.md#states-and-commands). The same customer can have several orders, each with its own state.
 
 Choose the id by asking which requests must see each other's changes. Payment and cancellation compete for the same order, so both go to its `OrderId`. Two different orders can compete for the last item in stock. That decision belongs to `Inventory`, which keeps one instance per product code (`Sku`).
 

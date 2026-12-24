@@ -30,7 +30,7 @@ $ curl -X POST localhost:8080/items/mug/restock \
 {"sku":"mug","price":12.00,"stock":5}
 ```
 
-The `Customer` header says who sends the request. It is the context of the commands, and a real shop would find it from a session or a token.
+The `Customer` header says who sends the request, a customer or the warehouse. It is the context of the commands, and a real shop would find it from a session or a token.
 
 Ann adds two teas and a mug to order 42, and Bob can't read it.
 
@@ -77,7 +77,7 @@ $ curl localhost:8080/items/tea \
 
 ## Delivery and returns
 
-The warehouse packs the order. It can't be received before it is shipped. Successful delivery updates return HTTP 204 with an empty body.
+The warehouse packs and ships the order. It can't be received before it is shipped, and only Ann can receive it. Successful delivery updates return HTTP 204 with an empty body.
 
 ```console
 $ curl -X PATCH localhost:8080/orders/42/delivery \
@@ -90,6 +90,10 @@ $ curl -X PATCH localhost:8080/orders/42/delivery \
 $ curl -X PATCH localhost:8080/orders/42/delivery \
   -H 'Customer: warehouse' \
   -d '{"status":"shipped","tracking":"XY123"}'
+$ curl -X PATCH localhost:8080/orders/42/delivery \
+  -H 'Customer: bob' \
+  -d '{"status":"received"}'
+{"error":"This delivery belongs to another customer."}
 $ curl -X PATCH localhost:8080/orders/42/delivery \
   -H 'Customer: ann' \
   -d '{"status":"received"}'
@@ -148,14 +152,14 @@ The [delivery state machine](domain/src/main/scala/shop/Delivery.scala) generate
 stateDiagram-v2
   direction LR
   [*] --> Waiting
-  Waiting --> Ready : Prepare
-  Ready --> Packed : Pack / ✗ NoParcels
-  Ready --> Cancelled : Cancel
-  Packed --> Shipped : Ship
-  Packed --> Cancelled : Cancel
-  Shipped --> Received : Receive
-  Shipped --> Lost : ReportLost
-  Received --> Returned : Return / ✗ TooLate
+  Waiting --> Ready : Prepare / ✗ WarehouseOnly
+  Ready --> Packed : Pack / ✗ WarehouseOnly, NoParcels
+  Ready --> Cancelled : Cancel / ✗ WarehouseOnly
+  Packed --> Shipped : Ship / ✗ WarehouseOnly
+  Packed --> Cancelled : Cancel / ✗ WarehouseOnly
+  Shipped --> Received : Receive / ✗ NotYourDelivery
+  Shipped --> Lost : ReportLost / ✗ WarehouseOnly
+  Received --> Returned : Return / ✗ NotYourDelivery, TooLate
   Returned --> [*]
   Cancelled --> [*]
   Lost --> [*]

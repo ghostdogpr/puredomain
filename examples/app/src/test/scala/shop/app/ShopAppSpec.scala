@@ -87,6 +87,14 @@ trait ShopAppSpec extends munit.FunSuite {
       shop.patch("/orders/42/delivery", """{"status":"cancelled","reason":"too late"}""", customer = "warehouse"),
       (409, """{"error":"The delivery is shipped, so this change isn't possible."}""")
     )
+    assertEquals(
+      shop.patch("/orders/42/delivery", """{"status":"received"}""", customer = "bob"),
+      (403, """{"error":"This delivery belongs to another customer."}""")
+    )
+    assertEquals(
+      shop.patch("/orders/42/delivery", """{"status":"lost"}"""),
+      (403, """{"error":"Only the warehouse can make this change."}""")
+    )
     assertEquals(shop.patch("/orders/42/delivery", """{"status":"received"}"""), (204, ""))
     assertEquals(shop.get("/orders/42"), (200, s"""{"order":"42","status":"paid","payment":"pay-42",$items,"delivery":"received"}"""))
     assertEquals(shop.patch("/orders/42/delivery", """{"status":"returned"}"""), (204, ""))

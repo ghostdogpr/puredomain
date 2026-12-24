@@ -9,12 +9,12 @@ Use a state machine when the rules depend on the stage of a process. The [exampl
 Declare a `StateMachine[I, C]` with the same [id and context](./aggregates.md#identity-and-context) as any other aggregate. Define `State` and `Command` as enums or sealed types.
 
 ```scala
-object Delivery extends StateMachine[OrderId, Customer] {
+object Delivery extends StateMachine[OrderId, User] {
   enum State {
     case Waiting
-    case Ready(payment: String)
-    case Packed(payment: String, parcels: Int)
-    case Shipped(payment: String, parcels: Int, tracking: String)
+    case Ready(payment: String, customer: Customer)
+    case Packed(payment: String, customer: Customer, parcels: Int)
+    case Shipped(payment: String, customer: Customer, parcels: Int, tracking: String)
     case Received(payment: String, by: Customer, at: Instant)
     case Returned
     case Cancelled(reason: String)
@@ -25,7 +25,7 @@ object Delivery extends StateMachine[OrderId, Customer] {
 }
 ```
 
-Each state carries just the data available at that stage. A `Shipped` delivery always has a tracking number. A `Waiting` delivery doesn't need a field for one. Once the customer receives the delivery, the shop needs the time of receipt to decide whether a return is still possible.
+The context of a delivery is a `User`, which is either a `Customer` or the `Warehouse`. Each state carries just the data available at that stage. A `Shipped` delivery always has a tracking number. A `Waiting` delivery doesn't need a field for one. Once the customer receives the delivery, the shop needs the time of receipt to decide whether a return is still possible.
 
 Every state machine command returns `Unit` on success. If the command is unavailable in the current state, Crucible rejects it with `NotAllowed`.
 
@@ -39,12 +39,14 @@ enum Event {
 }
 
 enum Error {
+  case WarehouseOnly
+  case NotYourDelivery
   case NoParcels
   case TooLate
 }
 
 enum Command {
-  case Prepare(payment: String)
+  case Prepare(payment: String, customer: Customer)
   case Pack(parcels: Int)
   case Ship(tracking: String)
   case Receive
@@ -66,14 +68,18 @@ import Error.*
 import State.*
 
 val machine = states(Waiting) {
-  case Waiting                       => {
-    case Prepare(payment) => Ready(payment)
+  case Waiting                                 => {
+    case Prepare(payment, customer) =>
+      mustBeWarehouse
+      Ready(payment, customer)
   }
-  case Ready(payment)                => {
+  case Ready(payment, customer)                => {
     case Pack(parcels)  =>
+      mustBeWarehouse
       ensure(parcels > 0, NoParcels)
-      Packed(payment, parcels)
+      Packed(payment, customer, parcels)
     case Cancel(reason) =>
+      mustBeWarehouse
       emit(Event.Cancelled(payment))
       Cancelled(reason)
   }
@@ -82,7 +88,7 @@ val machine = states(Waiting) {
 }
 ```
 
-`states(Waiting)` sets the initial state. When the order is paid, the shop sends `Prepare` with the payment id. The delivery becomes `Ready`. A successful `Pack` carries that payment id forward and adds the parcel count.
+`states(Waiting)` sets the initial state. When the order is paid, the shop sends `Prepare` with the payment id and the customer. The delivery becomes `Ready`. A successful `Pack` carries both forward and adds the parcel count. `mustBeWarehouse` is a rule that [checks who sends the command](#time-and-context).
 
 Return `state` to accept a command and stay in the current state. Crucible sets the state from the value you return, so there's no `set` or `update` inside a transition.
 
@@ -90,11 +96,12 @@ A transition can [emit events](./events-and-views.md) and [schedule commands](./
 
 ## Rejecting a command
 
-Send a command as you would to any aggregate, for example `shop.send(Delivery(order, Pack(2)), ann)`. The rejection type is `Delivery.NotAllowed | Delivery.Error`.
+Send a command as you would to any aggregate, for example `shop.send(Delivery(order, Pack(2)), Warehouse)`. The rejection type is `Delivery.NotAllowed | Delivery.Error`.
 
 - In `Waiting`, packing isn't available yet. The machine rejects `Pack(1)` with `NotAllowed(Waiting, Pack(1))`.
-- In `Ready("pay-42")`, the machine rejects `Pack(0)` with `NoParcels`. A delivery needs at least one parcel.
-- In the same state, `Pack(2)` succeeds. The delivery becomes `Packed("pay-42", 2)` and the caller receives `()`.
+- In `Ready("pay-42", ann)`, the machine rejects `Pack(0)` with `NoParcels`. A delivery needs at least one parcel.
+- In the same state, the machine rejects `Pack(2)` with `WarehouseOnly` if Ann sends it.
+- If the warehouse sends `Pack(2)`, the command succeeds. The delivery becomes `Packed("pay-42", ann, 2)` and the caller receives `()`.
 
 A rejected command leaves the state unchanged, emits no events and schedules no commands.
 
@@ -108,7 +115,7 @@ For example, if the shop used `case Pack(parcels) if parcels > 0 =>` with no fal
 
 ## Shared cases
 
-An outer pattern can name several states. For example, `case Ready(_) | Packed(_, _) =>` can share a transition that needs no payment id. In the shop, each case binds `payment` because the refund needs it.
+An outer pattern can name several states. For example, `case Ready(_, _) | Packed(_, _, _) =>` can share a transition that needs no payment id. In the shop, each case binds `payment` because the refund needs it.
 
 A wildcard `case _ =>` applies only to states that another outer case names.
 
@@ -124,18 +131,30 @@ def status(order: Id): Query[Nothing, State] = query(order)(state)
 
 ## Time and context
 
-Transitions can read `id`, `context` and `now`. The shop records the customer and the time when it accepts `Receive`.
+Transitions can read `id`, `context` and `now`. Only the customer who placed the order can receive the delivery, and only the warehouse can report it lost. The shop records the time when it accepts `Receive`.
 
 ```scala
-case Shipped(payment, _, tracking) => {
-  case Receive    => Received(payment, context, now)
+case Shipped(payment, customer, _, tracking) => {
+  case Receive    =>
+    mustBe(customer)
+    Received(payment, customer, now)
   case ReportLost =>
+    mustBeWarehouse
     emit(Event.Lost(payment))
     Lost(tracking)
 }
 ```
 
-The `Return` command uses that time to [check the return window](./time-and-deadlines.md#reading-the-clock).
+Two [rules](./aggregates.md#reusable-rules) compare the context with who can send the command.
+
+```scala
+private inline def mustBeWarehouse: Rule[Error]            = ensure(context == Warehouse, WarehouseOnly)
+private inline def mustBe(customer: Customer): Rule[Error] = ensure(context == customer, NotYourDelivery)
+```
+
+They are `inline` so that [the diagram](#diagrams) shows only the rejection of each one.
+
+The `Return` command uses the time of receipt to [check the return window](./time-and-deadlines.md#reading-the-clock).
 
 ## Compile-time checks
 
@@ -161,8 +180,8 @@ These checks cover the structure of the machine. To test the rules inside the tr
 
 Each arrow below shows the command that moves a delivery between two states. Final states are green. The names after ✗ tell you why a transition might reject the command.
 
-<img src="./images/delivery.svg" width="468" style="margin: 1.5rem auto" alt="Prepare, Pack, Ship, Receive and Return take a delivery from Waiting to Returned. Ready and Packed allow Cancel. Shipped allows ReportLost. The machine can reject Pack with NoParcels and Return with TooLate." />
+<img src="./images/delivery.svg" width="562" style="margin: 1.5rem auto" alt="Prepare, Pack, Ship, Receive and Return take a delivery from Waiting to Returned. Ready and Packed allow Cancel. Shipped allows ReportLost. The machine can reject Receive and Return with NotYourDelivery, and the other commands with WarehouseOnly. It can also reject Pack with NoParcels and Return with TooLate." />
 
 The diagram shows possible transitions. It doesn't guarantee that a guard will ever match or that a command will pass every check.
 
-If you move the packing logic into a helper returning `Read[Error, Packed]`, the diagram will also list `TooLate` under `Pack`, because Crucible considers every case of `Error`. Use `inline def` to let Crucible inspect the helper's body and show only the reasons it can reject the command.
+If you move the packing logic into a helper returning `Read[Error, Packed]`, the diagram will also list `NotYourDelivery` and `TooLate` under `Pack`, because Crucible considers every case of `Error`. Use `inline def` to let Crucible inspect the helper's body and show only the reasons it can reject the command.

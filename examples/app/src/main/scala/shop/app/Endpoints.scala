@@ -16,13 +16,21 @@ object Endpoints {
   private val route = endpoint.in(header[String]("Customer").map(Customer(_))(_.name)).errorOut(statusCode.and(failure))
   private val order = path[String].map(OrderId(_))(_.value)
 
+  private val userRoute = route.mapIn[User] {
+    case Customer("warehouse") => Warehouse
+    case customer              => customer
+  } {
+    case Warehouse          => Customer("warehouse")
+    case customer: Customer => customer
+  }
+
   val restock  = route.post.in("items" / path[String] / "restock").in(jsonBody[Body.Restock]).out(jsonBody[Body.Item])
   val item     = route.get.in("items" / path[String]).out(jsonBody[Body.Item])
   val sales    = route.get.in("items" / path[String] / "sales").out(jsonBody[Sales.Item])
   val addItem  = route.post.in("orders" / order / "items").in(jsonBody[Body.AddItem]).out(jsonBody[Body.Line])
   val checkOut = route.post.in("orders" / order / "checkout").in(header[String]("Idempotency-Key")).out(jsonBody[Body.Receipt])
   val summary  = route.get.in("orders" / order).out(jsonBody[Body.Summary])
-  val deliver  = route.patch.in("orders" / order / "delivery").in(jsonBody[Body.Delivery]).out(statusCode(StatusCode.NoContent))
+  val deliver  = userRoute.patch.in("orders" / order / "delivery").in(jsonBody[Body.Delivery]).out(statusCode(StatusCode.NoContent))
 
   final case class UnknownItem(sku: String)
   final case class UnknownOrder(order: OrderId)
@@ -43,6 +51,8 @@ object Endpoints {
     case Delivery.Error.NoParcels               => (StatusCode.UnprocessableEntity, "A delivery needs at least one parcel.")
     case IdReuse(_, _, key)                     => (StatusCode.UnprocessableEntity, s"The idempotency key $key was used for another request.")
     case Order.NotYourOrder(order)              => (StatusCode.Forbidden, s"Order ${order.value} belongs to another customer.")
+    case Delivery.Error.NotYourDelivery         => (StatusCode.Forbidden, "This delivery belongs to another customer.")
+    case Delivery.Error.WarehouseOnly           => (StatusCode.Forbidden, "Only the warehouse can make this change.")
     case Order.CheckedOut(order)                => (StatusCode.Conflict, s"Order ${order.value} is already checked out.")
     case Order.EmptyOrder(order)                => (StatusCode.Conflict, s"Order ${order.value} has no items.")
     case Delivery.Error.TooLate                 => (StatusCode.Conflict, "The delivery was received too long ago, so it can't be returned.")
