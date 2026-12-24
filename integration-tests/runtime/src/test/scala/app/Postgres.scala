@@ -2,6 +2,7 @@ package app
 
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
+import javax.sql.DataSource
 
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
@@ -17,6 +18,8 @@ trait Postgres extends munit.FunSuite with Stores {
 
   // The isolation level of the pools, or None for the default one of Postgres.
   protected def isolation: Option[String] = None
+
+  protected def newStore(dataSource: DataSource): PostgresStore = PostgresStore(dataSource)
 
   def open(): () => PostgresStore = {
     val schema = Postgres.schema()
@@ -38,8 +41,18 @@ trait Postgres extends munit.FunSuite with Stores {
 
   private def connect(pool: HikariDataSource): PostgresStore = {
     pools.add(pool): Unit
-    PostgresStore(pool)
+    newStore(pool)
   }
+
+  // The names of the tables and of the indexes that `create` makes in a new schema.
+  protected def relations(create: DataSource => Unit): Set[String] =
+    Using.resource(Postgres.pool(Postgres.schema(), isolation)) { pool =>
+      create(pool)
+      Using.resource(pool.getConnection()) { connection =>
+        val rows = connection.createStatement().executeQuery("SELECT relname FROM pg_class WHERE relnamespace::regnamespace::text = current_schema()")
+        Iterator.continually(rows).takeWhile(_.next()).map(_.getString(1)).toSet
+      }
+    }
 
   override def afterEach(context: AfterEach): Unit = {
     pools.asScala.foreach(_.close())

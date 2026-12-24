@@ -1,5 +1,8 @@
 package app
 
+import javax.sql.DataSource
+
+import crucible.postgres.PostgresStore
 import crucible.runtime.Store.{Change, Key}
 
 class PostgresStoreSpec extends StoreSpec with Postgres {
@@ -13,6 +16,23 @@ class PostgresStoreSpec extends StoreSpec with Postgres {
     assert(second.write(Map(key -> Change(put = Some("2")))))
     assertEquals(first.get(Set(key)), Map.empty)
   }
+
+  test("a store with another name for one of its tables creates it, with its index") {
+    val names   = relations { dataSource =>
+      PostgresStore(dataSource): Unit
+      PostgresStore(dataSource, keys = "Tbl.Key"): Unit
+      PostgresStore(dataSource, entries = "Tbl\"StreamEntry"): Unit
+    }
+    val keys    = Set("crucible_keys", "Tbl.Key").flatMap(name => Set(name, s"${name}_pkey", s"${name}_wake"))
+    val entries = Set("crucible_stream_entries", "Tbl\"StreamEntry").flatMap(name => Set(name, s"${name}_pkey"))
+    assertEquals(names, keys ++ entries)
+  }
+}
+
+// Names that Postgres would change or refuse without quotes.
+class PostgresNamesSpec extends PostgresStoreSpec {
+  override protected def newStore(dataSource: DataSource): PostgresStore =
+    PostgresStore(dataSource, keys = "Tbl.Key", entries = "Tbl\"StreamEntry")
 }
 
 class PostgresConcurrencySpec extends ConcurrencySpec with Postgres

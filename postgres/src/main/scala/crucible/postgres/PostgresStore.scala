@@ -26,7 +26,7 @@ import crucible.runtime.Store.*
   * }}}
   * The application owns `dataSource`, such as a pool of connections, and closes it after its runtimes.
   */
-final class PostgresStore private (transactor: Transactor) extends Store {
+final class PostgresStore private (transactor: Transactor, tables: Tables) extends Store {
   import PostgresStore.{*, given}
 
   // For an operation that is a single statement, which then commits by itself in one round trip. A pool may turn
@@ -35,7 +35,7 @@ final class PostgresStore private (transactor: Transactor) extends Store {
 
   def get(keys: Set[Key]): Map[Key, Value] = attempt {
     single.connect {
-      sql"""SELECT name, id, version, value FROM crucible_keys
+      sql"""SELECT name, id, version, value FROM ${tables.keys}
             WHERE place = ANY (ARRAY(SELECT json_array_elements_text(${Texts.encode(keys.toList.map(place))}::json))) AND version > 0"""
         .query[(Key, Value)]
         .run()
@@ -45,7 +45,7 @@ final class PostgresStore private (transactor: Transactor) extends Store {
 
   def read(stream: Key, after: Long, limit: Int): Vector[Entry] = attempt {
     single.connect {
-      sql"""SELECT position, entry FROM crucible_stream_entries
+      sql"""SELECT position, entry FROM ${tables.entries}
             WHERE place = ${place(stream)} AND position > $after ORDER BY position LIMIT $limit""".query[Entry].run()
     }
   }
@@ -78,23 +78,23 @@ final class PostgresStore private (transactor: Transactor) extends Store {
   private def part(key: Key, change: Change, i: Int, last: SqlLiteral): Frag = {
     val at      = place(key)
     val wake    = change.wake match {
-      case None                      => (delay = None, time = sql"crucible_keys.wake")
-      case Some(Wake.Start)          => (delay = Some(Duration.Zero), time = sql"coalesce(crucible_keys.wake, EXCLUDED.wake)")
+      case None                      => (delay = None, time = sql"keys.wake")
+      case Some(Wake.Start)          => (delay = Some(Duration.Zero), time = sql"coalesce(keys.wake, EXCLUDED.wake)")
       // `least` ignores NULL.
-      case Some(Wake.Advance(delay)) => (delay = Some(delay), time = sql"least(crucible_keys.wake, EXCLUDED.wake)")
+      case Some(Wake.Advance(delay)) => (delay = Some(delay), time = sql"least(keys.wake, EXCLUDED.wake)")
       case Some(Wake.Set(delay))     => (delay = delay, time = sql"EXCLUDED.wake")
     }
     val follows = if (i == 0) sql"" else sql" AND EXISTS (SELECT FROM ${upsertOf(i - 1)})"
     // A key without a row has the version 0.
-    val upsert  = sql"""INSERT INTO crucible_keys (place, name, id, version, value, wake)
+    val upsert  = sql"""INSERT INTO ${tables.keys} AS keys (place, name, id, version, value, wake)
           SELECT $at, ${key.name}, ${key.id}, ${change.put.size + change.append.size}, ${change.put},
             $Now + ${wake.delay.map(_.toMillis)}
-          WHERE (${change.expect.forall(_ == 0)} OR EXISTS (SELECT FROM crucible_keys WHERE place = $at))$follows
+          WHERE (${change.expect.forall(_ == 0)} OR EXISTS (SELECT FROM ${tables.keys} WHERE place = $at))$follows
           ON CONFLICT (place) DO UPDATE SET
-            version = crucible_keys.version + EXCLUDED.version,
-            value = coalesce(EXCLUDED.value, crucible_keys.value),
+            version = keys.version + EXCLUDED.version,
+            value = coalesce(EXCLUDED.value, keys.value),
             wake = ${wake.time}
-          WHERE crucible_keys.version = coalesce(${change.expect}, crucible_keys.version)
+          WHERE keys.version = coalesce(${change.expect}, keys.version)
           RETURNING version"""
     // The entries change in the same statement, which saves a round trip. An insert does nothing if the upsert of its
     // key conflicts, and a delete does nothing if any key conflicts. Neither sees what the other does, so an entry that
@@ -103,13 +103,13 @@ final class PostgresStore private (transactor: Transactor) extends Store {
       if (change.append.isEmpty) sql""
       else
         sql""", ${SqlLiteral(s"insert$i")} AS (
-            INSERT INTO crucible_stream_entries (place, position, entry)
+            INSERT INTO ${tables.entries} (place, position, entry)
             SELECT $at, version - ${change.append.size} + n, entry
             FROM ${upsertOf(i)}, json_array_elements_text(${Texts.encode(change.append.toList)}::json) WITH ORDINALITY AS entries (entry, n)
             WHERE version - ${change.append.size} + n > ${change.trim.getOrElse(0L)}
           )"""
     val delete  = change.trim.fold(sql"") { position =>
-      sql""", ${SqlLiteral(s"delete$i")} AS (DELETE FROM crucible_stream_entries USING $last WHERE place = $at AND position <= $position)"""
+      sql""", ${SqlLiteral(s"delete$i")} AS (DELETE FROM ${tables.entries} USING $last WHERE place = $at AND position <= $position)"""
     }
     sql"${upsertOf(i)} AS ($upsert)$insert$delete"
   }
@@ -118,11 +118,11 @@ final class PostgresStore private (transactor: Transactor) extends Store {
   // in the end. Looking for one name at a time lets the index skip the keys of the others.
   def take(names: Set[String], lease: FiniteDuration): Option[Claim] = attempt {
     single.connect {
-      sql"""UPDATE crucible_keys SET wake = $Now + ${lease.toMillis}, version = version + 1
+      sql"""UPDATE ${tables.keys} SET wake = $Now + ${lease.toMillis}, version = version + 1
             WHERE place = (
               SELECT place FROM json_array_elements_text(${Texts.encode(Random.shuffle(names.toList))}::json) AS names (candidate)
               CROSS JOIN LATERAL (
-                SELECT place FROM crucible_keys
+                SELECT place FROM ${tables.keys}
                 WHERE name = candidate AND wake <= $Now ORDER BY wake LIMIT 1 FOR UPDATE SKIP LOCKED
               ) AS first
               LIMIT 1
@@ -137,14 +137,19 @@ object PostgresStore {
   /**
     * A store whose tables are in the database of `dataSource`. It creates them if they don't exist, and throws if it
     * can't. It blocks the calling thread, so wrap it in `ZIO.attemptBlocking` with ZIO.
+    *
+    * `keys` and `entries` are the names of the two tables, used exactly as given, case included. Other names make new,
+    * empty tables. To keep the data of an application when its names change, first stop its nodes, then rename
+    * the tables and the index, which has the name of the `keys` table with `_wake` added.
     */
-  def apply(dataSource: DataSource): PostgresStore = {
+  def apply(dataSource: DataSource, keys: String = "crucible_keys", entries: String = "crucible_stream_entries"): PostgresStore = {
     val transactor = Transactor(dataSource)
-    def create()   = transactor.transact(Tables.create())
+    val tables     = Tables(keys, entries)
+    def create()   = transactor.transact(tables.create())
     // When several nodes create the tables at the same time, all but one can fail. The second attempt finds the tables.
     try create()
     catch { case NonFatal(_) => create() }
-    new PostgresStore(transactor)
+    new PostgresStore(transactor, tables)
   }
 
   // The time of the database in milliseconds, so that the nodes agree on it. Unlike `clock_timestamp()`, it doesn't
