@@ -29,7 +29,7 @@ onCommand("a paid order never changes") {
 
 - **Review the rules in one place.** The order decides who can change it and when. A missed deadline, a declined card and an out-of-stock item all trigger the same cancellation rule.
 - **Let the compiler catch mistakes.** Enable Scala's safe mode and the compiler will reject side effects in your rules, whether you or a coding agent wrote the code.
-- **Find bugs your tests missed.** `check` tries sequences of sample commands. If a change allows cancellation after payment, `check` can show you the shortest sequence it found that breaks the rule.
+- **Find bugs your tests missed.** [`Shop.check()`](docs/invariants.md#searching-for-a-violation) chooses sample commands and tries them in different orders. If a change allows cancellation after payment, it can show you how to reproduce the bug.
 
 ## Try it
 

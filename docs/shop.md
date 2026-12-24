@@ -143,4 +143,4 @@ You can run the shop's [tests](./testing.md) without Postgres or either server.
 sbt examplesDomain/test
 ```
 
-The suite also runs `Shop.check(maxStates = 100_000)` to look for [invariant violations](./invariants.md). Expect a warning when it reaches that limit. The states it explored passed the checks, but it stopped before exploring every reachable state.
+The suite also runs `Shop.check()` to look for [invariant violations](./invariants.md#searching-for-a-violation). It finds the shop's restock limit on its own and tries deliveries of both 10,000 and 10,001 boxes. Expect [warnings about the state limit](./invariants.md#reading-the-result) for `Inventory` and `Order`. Both passed the checks in the states the testkit reached.

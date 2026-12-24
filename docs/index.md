@@ -24,6 +24,6 @@ features:
     details: A small set of operations and strict compiler checks leave agents fewer ways to implement a feature incorrectly.
     link: /why-crucible#guardrails-for-ai-agents
   - title: Checked by Crucible
-    details: You describe what must always be true. Crucible tries sample commands and reports the shortest sequence it finds that breaks a rule.
+    details: You describe what must always be true. Crucible tries sequences of commands and shows you how to reproduce any violation it finds.
     link: /why-crucible#finding-bugs
 ---
