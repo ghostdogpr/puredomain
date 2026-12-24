@@ -156,7 +156,7 @@ Use `Aggregate` when the current state is enough. Crucible stores the latest sta
 
 If the rules depend on a fixed set of stages, consider a [state machine](./state-machines.md). It also stores just the current state.
 
-Use `EventSourced` when you need the history. Every state change goes through an event. Crucible keeps those events and can use them to populate a new view or rebuild an existing one. When an instance isn't in the cache, the runtime replays its history from `initial` to recover the current state.
+Use `EventSourced` when you need the history. Every state change goes through an event. Crucible keeps those events and can use them to populate a new view or rebuild an existing one. The runtime can recover the current state by replaying the events in order from `initial`.
 
 Commands, rules, queries and deadlines work the same way with both kinds of aggregate. In an event-sourced aggregate, `emit` changes state by calling `evolve` immediately. There is no `update` or `set`.
 

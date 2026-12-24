@@ -9,7 +9,12 @@ object Delivery extends StateMachine[OrderId, User] {
     case Waiting
     case Ready(payment: String, customer: Customer)
     case Packed(payment: String, customer: Customer, parcels: Int)
-    case Shipped(payment: String, customer: Customer, parcels: Int, tracking: String)
+    case Shipped(
+      payment: String,
+      customer: Customer,
+      parcels: Int,
+      tracking: String
+    )
     case Received(payment: String, by: Customer, at: Instant)
     case Returned
     case Cancelled(reason: String)

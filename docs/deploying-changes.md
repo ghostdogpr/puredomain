@@ -18,7 +18,7 @@ If you [rename the Postgres tables](./runtime.md#choosing-table-names), plan for
 
 ## Testing stored values
 
-The runtime derives JSON codecs with jsoniter-scala where you create the runtime. To control how it stores a type `A`, provide a `JsonValueCodec[A]` there. You can put compatibility tests in `domain/src/test/scala` with the testkit. If the application supplies custom codecs, run the tests in `app` with those codecs in scope. If you use MUnit there, add the same test dependency as in [`domain`](./project-setup.md#an-sbt-build).
+You can put compatibility tests in `domain/src/test/scala` with the testkit. If the application supplies [custom codecs](./runtime.md#opening-and-closing-a-runtime), run the tests in `app` with those codecs in scope. If you use MUnit there, add the same test dependency as in [`domain`](./project-setup.md#an-sbt-build).
 
 Keep examples of the JSON written by the released application. Test that the next version can read them and that the values still mean the same thing. For ids and keys, also check what the new version writes.
 
@@ -76,4 +76,4 @@ For policies, both the server that accepts the command and the one that handles 
 - **Adding a policy.** If you add a policy that responds to `Sold`, sales handled by servers without that policy never reach it. If every sale must count, pause those writes during the change or arrange to process the missing sales separately.
 - **Changing a policy.** Servers running different versions of the same policy can handle or retry each other's events. If you add a case for an existing event, an old server can take it, find no matching case and mark it handled. Make sure both versions can handle the work that arrives while they overlap.
 - **Moving a case to another policy.** If you move `Returned` from `Fulfillment` to [a separate refund policy](./policies.md#when-a-policy-gives-up), old and new servers could both issue a refund or both skip it. Pause returns, let pending refunds finish and resolve any dead letters for returns. Replace every server before accepting returns again.
-- **Disabling retries.** Switching to `Retries.none` can give an event that's already retrying one more attempt. Let pending work finish before switching. Runtimes that predate `onFailure` can run `on` again after another server has given up, so upgrade every server before relying on a single attempt.
+- **Disabling retries.** Switching to `Retries.none` can give an event that's already retrying one more attempt. Let pending work finish before switching.
