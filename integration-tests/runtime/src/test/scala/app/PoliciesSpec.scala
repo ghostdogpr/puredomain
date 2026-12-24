@@ -70,8 +70,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
       eventually(notices.told.size, 2)
       assertEquals(transfers.payments, List(("ann", 10), ("ann", 10)))
       val (transferred, told) = (transfers.calls.asScala.map(_.key).toList, notices.told.asScala.map(_.key).toList)
-      assertEquals((transferred.distinct.size, told.distinct.size), (1, 1))
-      assertNotEquals(transferred, told)
+      assertEquals((transferred.distinct.size, told), (1, transferred))
       assertEquals(refunding.query(Refund.transfers("ann")), List("t-ann-10"))
     }
   }
@@ -174,7 +173,20 @@ abstract class PoliciesSpec extends RuntimeSuite {
     }
   }
 
-  test("a rerun that sends another command where the first run sent one dead-letters its job at once, even if it catches the failure") {
+  test("a rerun of a newer version, with a command before the others and the calls in another order, keeps their keys") {
+    val (shared, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
+    val (first, second)              = (shared.node(), shared.node())
+    crash(first, Runtime(Refunding, first, transfers, notices))(_.send(Refund("ann", Ask(10))))
+    val after                        = Runtime(Rewarding.Refunding, second, transfers, notices)
+    useRuntimes(after) {
+      eventually((transfers.calls.size, second.isHolding), (2, false))
+      val keys = transfers.calls.asScala.map(_.key).toList
+      assertEquals((keys.distinct.size, notices.told.asScala.map(_.key).toList), (1, keys))
+      assertEquals((after.query(Refund.transfers("ann")), after.deadLetters), (List("t-ann-10"), Nil))
+    }
+  }
+
+  test("a rerun that sends another command with the key of the first one dead-letters its job at once, even if it catches the failure") {
     val shared                      = newStore()
     val (first, transfers, notices) = (shared.node(), FakeTransfers(), FakeNotices())
     crash(first, Runtime(Refunding, first, transfers, notices))(_.send(Refund("ann", Ask(10))))
@@ -182,7 +194,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
     val after                       = Runtime(Doubled.Refunding, shared.node(), transfers, notices)
     useRuntimes(after) {
       eventually(after.deadLetters.map(l => (l.policy, l.instance, l.attempts)), List(("Refunds", "ann", 1)))
-      val error = "java.lang.IllegalStateException: An earlier run sent another command, or another context, to Refund ann in the same place"
+      val error = "java.lang.IllegalStateException: Another command, or another context, was already sent to Refund ann with the key Refunds/"
       assert(after.deadLetters.forall(_.error.startsWith(error)))
       assertEquals(transfers.payments, List(("ann", 10), ("ann", 20)))
       assertEquals(notices.told.size, 1)
@@ -323,7 +335,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
     }
   }
 
-  test("a send of onFailure is applied once, and its event is a dead letter at once when a rerun sends another command in its place") {
+  test("a send of onFailure is applied once, and its event is a dead letter at once when a rerun sends another command with its key") {
     val (shared, transfers) = (newStore(), FakeTransfers())
     val (first, second)     = (shared.node(), shared.node())
     crash(first, Runtime(Unsure.Refunding, first, transfers))(_.send(Refund("ann", Ask(10))))
@@ -331,7 +343,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
     val after               = Runtime(Sorry.Refunding, shared.node(), transfers)
     useRuntimes(after) {
       eventually(after.deadLetters.map(_.attempts), List(1))
-      assert(after.deadLetters.forall(_.error.contains("An earlier run sent another command")))
+      assert(after.deadLetters.forall(_.error.contains("Another command, or another context, was already sent")))
       assertEquals(after.query(Refund.transfers("ann")), List("t-ann-10", "unknown"))
       assertEquals(transfers.payments, List(("ann", 10)))
     }
@@ -516,6 +528,18 @@ object Doubled {
     }
   }
   val Refunding = crucible.Model(Refund)(Refunds)
+}
+
+object Rewarding {
+  object Refunds extends crucible.Policy[(Transfers, Notices)] {
+    val on = from(Refund) {
+      case (refund, Refund.Event.Asked(amount)) =>
+        send(Points(refund, Points.Command.Earn(1)))
+        Notices.tell(refund, s"refunded $amount")
+        send(Refund(refund, Refund.Command.Settle(Transfers.transfer(refund, amount))))
+    }
+  }
+  val Refunding = crucible.Model(Refund, Points)(Refunds)
 }
 
 object Recovering {

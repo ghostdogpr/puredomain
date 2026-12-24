@@ -48,7 +48,7 @@ class PoliciesSpec extends munit.FunSuite {
     assertEquals(mail.written.toList, List("ann" -> "confirmed"))
   }
 
-  test("each call of a policy has its own key, which is the same when the policy is tried again") {
+  test("the calls of a policy for an event share a key, which is the same when the policy is tried again") {
     val (transfers, notices) = (new FakeTransfers, new FakeNotices)
     val runtime              = TestRuntime(Refunding, transfers, notices)
     notices.isDown = true
@@ -56,22 +56,31 @@ class PoliciesSpec extends munit.FunSuite {
     notices.isDown = false
     runtime.advance(1.second)
     runtime.send(Refund("bob", Refund.Command.Ask(20)))
-    (transfers.calls.map(_.key).toList, notices.keys.toList) match {
-      case (List(paid, paidAgain, other), List(told, toldAgain, otherTold)) =>
-        assertEquals((paidAgain, toldAgain), (paid, told))
-        assertEquals(Set(paid, told, other, otherTold).size, 4)
-      case calls                                                            => fail(s"three calls of each were expected: $calls")
-    }
+    val keys                 = transfers.calls.map(_.key)
+    assertEquals(keys.map(keys.indexOf(_)).toList, List(0, 0, 2))
+    assertEquals(notices.keys, keys)
     // The command that is sent between the calls is applied once.
     assertEquals(runtime.query(Refund.transfers("ann")), Right(List("t-ann-10")))
   }
 
-  test("each call in a method that a policy's cases share has its own key") {
+  test("each suffix gives another key, also in a method that a policy's cases share") {
     val (transfers, notices) = (new FakeTransfers, new FakeNotices)
     val runtime              = TestRuntime(Model(Refund)(Halves), transfers, notices)
     runtime.send(Refund("ann", Refund.Command.Ask(5)))
     assertEquals(transfers.calls.map(_.amount).toList, List(2, 3))
-    assertEquals((transfers.calls.map(_.key) ++ notices.keys).toSet.size, 4)
+    assertEquals(transfers.calls.map(_.key).distinct.size, 2)
+    assertEquals(notices.keys, transfers.calls.map(_.key))
+  }
+
+  test("a policy that sends two commands to an instance with the same key gives up at once, even if they are equal or it catches the failure") {
+    for (amount <- List(1, 2)) {
+      val runtime = TestRuntime(Model(Refund)(Duplicates))
+      runtime.send(Refund("ann", Refund.Command.Ask(amount)))
+      assertEquals(runtime.query(Refund.transfers("ann")), Right(List("t-1")))
+      assertEquals(runtime.deadLetters.map(_.attempts), List(1))
+      val advice  = "Give the second one its own key, such as send(...)(using key(\"second\"))."
+      assert(runtime.deadLetters.forall(_.error.endsWith(advice)))
+    }
   }
 
   test("a policy that fails doesn't fail its command, and is tried again as its retries say, then its event is a dead letter") {
@@ -127,6 +136,7 @@ class PoliciesSpec extends munit.FunSuite {
     assertEquals(runtime.deadLetters.map(l => (l.error, l.attempts)), List(("java.lang.IllegalStateException: the mail is down", 1)))
     assertEquals(transfers.calls.size, 1)
     assertEquals((notices.keys ++ transfers.calls.map(_.key)).distinct.size, 2)
+    assert(!transfers.calls.exists(call => notices.keys.exists(_.startsWith(CallKey(call.key)("").key))))
 
     transfers.isDown = false
     assertEquals(runtime.deadLetters.map(runtime.replay), List(true))
@@ -246,7 +256,7 @@ class PoliciesSpec extends munit.FunSuite {
     assertEquals(runtime.state(Booking, "ann"), Booking.State.Refused("no funds"))
   }
 
-  test("each command that a policy sends is its own, even when it equals another one, and views fold its events") {
+  test("a policy sends equal commands to an instance with two keys, and views fold the events of both") {
     val runtime = TestRuntime(Bonuses)
     runtime.send(Referral("ann", Referral.Command.Refer(List("bob", "cy"))))
     assertEquals(runtime.read(Earnings("ann")), 20)
@@ -333,15 +343,24 @@ object `Add mail` extends Policy[Mail] {
 
 // Pays each refund in two transfers, through a method.
 object Halves extends Policy[(Transfers, Notices)] {
-  private def pay(refund: String, amount: Int): Handling[Unit] = {
-    Transfers.transfer(refund, amount): Unit
-    Notices.tell(refund, s"refunded $amount")
+  private def pay(refund: String, half: String, amount: Int): Handling[Unit] = {
+    Transfers.transfer(refund, amount)(using key(half)): Unit
+    Notices.tell(refund, s"refunded $amount")(using key(half))
   }
 
   val on = from(Refund) {
     case (refund, Refund.Event.Asked(amount)) =>
-      pay(refund, amount / 2)
-      pay(refund, amount - amount / 2)
+      pay(refund, "first", amount / 2)
+      pay(refund, "second", amount - amount / 2)
+  }
+}
+
+object Duplicates extends Policy[Unit] {
+  val on = from(Refund) {
+    case (refund, Refund.Event.Asked(amount)) =>
+      send(Refund(refund, Refund.Command.Settle("t-1")))
+      try send(Refund(refund, Refund.Command.Settle(s"t-$amount")))
+      catch { case _: Exception => () }
   }
 }
 

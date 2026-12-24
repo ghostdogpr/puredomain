@@ -81,7 +81,7 @@ Crucible runs inside your application. It handles concurrent updates, scheduling
 
 When a customer checks out, Crucible saves the order, the deadline and the work triggered by checkout in a single write. If the server crashes just after returning the receipt, another server sharing the store can pick up the work.
 
-If the payment provider times out and the call throws, the runtime retries the policy. Each attempt supplies the same key for the same call. You can pass it to a provider that supports idempotency keys to avoid charging twice. If the provider has no way to recognise a repeated charge, you can [make a single attempt and flag the payment for review](./policies.md#when-a-policy-gives-up).
+If the payment provider times out and the call throws, the runtime retries the policy. Each attempt supplies the same key. You can pass it to a provider that supports idempotency keys to avoid charging twice. If the provider has no way to recognise a repeated charge, you can [make a single attempt and flag the payment for review](./policies.md#when-a-policy-gives-up).
 
 ## When to use Crucible
 

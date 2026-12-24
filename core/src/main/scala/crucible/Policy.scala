@@ -25,11 +25,12 @@ import scala.reflect.ClassTag
   * it. Don't call a capability or send a command in the guard of a case, since this happens even when the case doesn't
   * apply.
   *
-  * A runtime can handle an event again from the start, after a failure or a restart. The policy must then make the same
-  * calls and send the same commands, in the same order. A command that is sent again to the same instance isn't applied
-  * again, and has its original outcome. If another command or another context is sent to this instance in its place,
-  * the policy gives up on the event at once. If a command is sent to another instance in its place, both instances are
-  * changed.
+  * A runtime can handle an event again from the start, after a failure or a restart. Its calls and sends then have the
+  * same [[CallKey]] as before, so that a command isn't applied twice. Two commands to one instance need two keys:
+  * {{{
+  * send(Account(id, Credit(amount)))
+  * send(Account(id, Credit(bonus)))(using key("bonus"))
+  * }}}
   */
 trait Policy[Caps](using private[crucible] val needs: Policy.Needs[Policy.Listed[Caps]]) extends Subscriber {
   final type Source = Subscriber.Source[(Policy.Implementations[Policy.Listed[Caps]], Policy.Job) -> Boolean]
@@ -77,17 +78,27 @@ trait Policy[Caps](using private[crucible] val needs: Policy.Needs[Policy.Listed
   )
 
   /**
+    * The key that the calls and sends share while the policy handles an event. `key("refund")` is another one, for a
+    * second call to the same provider or a second command to the same instance.
+    */
+  final protected def key(using @implicitNotFound("key can only be used inside a policy.") job: Policy.Job): CallKey = job.key
+
+  /**
     * Sends `request` with `context`, and returns its reply or its rejection.
     */
   final protected def send[E, A, C](request: Request[?, E, A], context: C)(
+    using key: CallKey
+  )(
     using @implicitNotFound("send can only be called inside a policy.") job: Policy.Job,
     reads: Model.Reads[request.aggregate.Context, C]
-  ): Either[E, A] = job.send(request, reads.context(context))
+  ): Either[E, A] = job.send(request, reads.context(context), key)
 
   /**
     * Sends `request` to an aggregate that reads no context.
     */
   final protected def send[E, A](request: Request[?, E, A])(
+    using key: CallKey
+  )(
     using @implicitNotFound("send can only be called inside a policy.") job: Policy.Job,
     reads: Model.Reads[request.aggregate.Context, Unit]
   ): Either[E, A] = send(request, ())
@@ -98,9 +109,10 @@ object Policy {
   /**
     * The handling of one event by a policy.
     */
+  @implicitNotFound("This can only be called inside a policy, which gives it a CallKey.")
   trait Job {
-    private[crucible] def send[E, A](request: Request[?, E, A], context: request.aggregate.Context): Either[E, A]
-    private[crucible] def call(): CallKey
+    private[crucible] def send[E, A](request: Request[?, E, A], context: request.aggregate.Context, key: CallKey): Either[E, A]
+    private[crucible] def key: CallKey
 
     // When false, the policy only says whether a case matches the event, without running it.
     private[crucible] def isOpen: Boolean

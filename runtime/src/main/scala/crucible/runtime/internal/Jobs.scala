@@ -8,7 +8,7 @@ import scala.util.{Failure, Success, Try}
 
 import crucible.{CallKey, Decider, Policy, Request, Retries}
 import crucible.runtime.{DeadLetter, Formats, IdReuse, StoreFailure}
-import crucible.runtime.Store.Claim
+import crucible.runtime.Store.{Claim, Key}
 import crucible.runtime.internal.Records.{GiveUp, Job, Letter, Progress}
 
 // Handles the events of one aggregate for one policy. After a failure or a crash, a job runs again from the start with
@@ -37,16 +37,16 @@ final private[runtime] class Jobs[Caps, I, Ev](
     }
 
   final private class Run(progress: Progress, job: Job, id: I, event: Ev) extends Policy.Job {
-    private val giveUp                    = progress.giveUp
-    private val (handlers, retries, keys) =
-      if (giveUp.isEmpty) (on, bound.policy.retries, job.id) else (onFailure, Retries.default, s"${job.id}/failure")
-    private val attempt                   = progress.failures + 1
-    private val isLast                    = attempt >= retries.attempts
-    private var position                  = 0
+    private val giveUp                         = progress.giveUp
+    private val (handlers, retries, namespace) =
+      if (giveUp.isEmpty) (on, bound.policy.retries, "on") else (onFailure, Retries.default, "onFailure")
+    private val attempt                        = progress.failures + 1
+    private val isLast                         = attempt >= retries.attempts
+    private var receipts                       = Set.empty[Key]
     // The claim of its task. Empty once the run is over, since a case can keep a function that calls or sends later.
-    @volatile private var sender          = Option.empty[Claim]
+    @volatile private var sender               = Option.empty[Claim]
     // The failure of a send, which fails the run even if the policy catches it.
-    private var unsent                    = Option.empty[IllegalStateException | StoreFailure | AssertionError]
+    private var unsent                         = Option.empty[IllegalStateException | StoreFailure | AssertionError]
 
     private[crucible] def isOpen: Boolean = sender.nonEmpty
 
@@ -59,7 +59,7 @@ final private[runtime] class Jobs[Caps, I, Ev](
     private def tryCases(): Try[Boolean] = Decider.attempt(handlers.exists(_((id, event))(bound.implementations, this)))
 
     // When the store fails, the exception leaves the job to its lease, and it is taken again. When a send is refused
-    // because an earlier run sent another command, the policy gives up at once, since trying again changes nothing. In
+    // because another command has its key, the policy gives up at once, since trying again changes nothing. In
     // a test, a failed assertion reaches the caller. Any other failure is retried, even a fatal error, or the later
     // events of the instance would wait forever.
     private def handle(turn: Task.Turn): Unit = {
@@ -89,9 +89,24 @@ final private[runtime] class Jobs[Caps, I, Ev](
       }
     }
 
-    def send[E, A](request: Request[?, E, A], context: request.aggregate.Context): Either[E, A] = {
-      val as = nextId()
-      try engine.instancesOf(request.aggregate).send(request, context, Some(as))
+    def key: CallKey = {
+      checkRunning(): Unit
+      new CallKey(s"$name/${job.id}/$namespace")
+    }
+
+    def send[E, A](request: Request[?, E, A], context: request.aggregate.Context, key: CallKey): Either[E, A] = {
+      val claim     = checkRunning()
+      val instances = engine.instancesOf(request.aggregate)
+      val receipt   = instances.receiptOf(request.id, key.key)
+      if (receipts.contains(receipt))
+        stop(
+          new IllegalStateException(
+            s"$name sends two commands to ${instances.name} ${request.id} with the key ${key.key}. Give the second one its own key, such as " +
+              "send(...)(using key(\"second\"))."
+          )
+        )
+      receipts += receipt
+      try instances.send(request, context, Some(CommandId(key.key, refuse, Some(claim))))
       catch {
         case error: AssertionError if !isTest       => throw error
         case error: (StoreFailure | AssertionError) => stop(error)
@@ -100,8 +115,8 @@ final private[runtime] class Jobs[Caps, I, Ev](
 
     private def refuse(reuse: IdReuse): Nothing = stop(
       new IllegalStateException(
-        s"An earlier run sent another command, or another context, to ${reuse.aggregate} ${reuse.instance} in the same place, with the key " +
-          s"${reuse.id}. A policy must send the same commands in the same order each time that it handles an event."
+        s"Another command, or another context, was already sent to ${reuse.aggregate} ${reuse.instance} with the key ${reuse.id}. A policy must " +
+          "send the same command with the same key each time that it handles an event."
       )
     )
 
@@ -110,18 +125,15 @@ final private[runtime] class Jobs[Caps, I, Ev](
       throw error
     }
 
-    def call(): CallKey = new CallKey(nextId().text)
-
-    // No call or send starts once the runtime is closing, even if the policy caught the interruption. None starts after
-    // a failed send either, since the next run may not make the same ones.
-    private def nextId(): CommandId[Nothing] = {
+    // No call or send starts once the runtime is closing or after a failed send, even if the policy caught the
+    // interruption or the failure.
+    private def checkRunning(): Claim = {
       val claim = sender.getOrElse {
         throw new IllegalStateException(s"$name can only call its capabilities and send commands while it handles an event.")
       }
       background.proceed()
       unsent.foreach(error => throw error)
-      position += 1
-      CommandId(s"$name/$keys/${position - 1}", refuse, Some(claim))
+      claim
     }
 
     private def bury(turn: Task.Turn, giveUp: GiveUp): Unit = {

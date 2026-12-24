@@ -28,7 +28,7 @@ enum Payment {
 object Payments extends Capability[Payments]
 ```
 
-Return outcomes the policy can act on as values. A declined card is a `Payment.Declined` with a reason. If the bank doesn't answer, the implementation should time out and throw so the runtime can try again. The `CallKey` identifies the same call across [retries](#retries).
+Return outcomes the policy can act on as values. A declined card is a `Payment.Declined` with a reason. If the bank doesn't answer, the implementation should time out and throw so the runtime can try again. The `CallKey` is the same each time the runtime [tries the event again](#retries).
 
 ## Handling events
 
@@ -82,7 +82,7 @@ case (order, Order.Event.Placed(customer, items, total)) =>
       Payments.charge(order, customer, total) match {
         case Payment.Charged(id)      =>
           if (send(Order(order, Pay(id)), customer).isLeft)
-            Payments.refund(id)
+            Payments.refund(id)(using key("refund"))
         case Payment.Declined(reason) =>
           send(Order(order, Cancel(reason)), customer)
       }
@@ -91,7 +91,7 @@ case (order, Order.Event.Placed(customer, items, total)) =>
 
 `Inventory` takes no [context](./aggregates.md#identity-and-context). `Order` needs a `Customer`, so `Placed` carries the customer who checked out. The policy passes that customer to `Pay` and `Cancel`.
 
-The shop can [cancel an unpaid order](./time-and-deadlines.md#when-the-deadline-arrives) while the bank processes the payment. If the bank approves the charge but the order rejects `Pay`, the policy refunds the customer.
+The shop can [cancel an unpaid order](./time-and-deadlines.md#when-the-deadline-arrives) while the bank processes the payment. If the bank approves the charge but the order rejects `Pay`, the policy refunds the customer. The refund has [its own key](#keeping-keys-stable), since the bank has already received the charge with the other one.
 
 A rejection doesn't trigger a retry. Check the result of `send` if the policy needs to respond. When a case ends with `send`, as it does for a declined card, the policy ignores the result.
 
@@ -144,15 +144,27 @@ While the policy retries, later events from the same instance wait. The policy c
 
 ### Keeping keys stable
 
-Crucible assigns keys by position. Make the same calls and send the same commands in the same order on every attempt, including after a deployment.
+When a policy handles an event, all its calls and commands share one key. The key stays the same on every attempt, including after a deployment, so you can add, remove or reorder other calls and commands.
+
+Add a suffix with `key` in two situations.
+
+- **Two calls to the same provider.** The bank may refuse a refund that has the key of a charge, or return the original charge.
+- **Two commands to the same instance.** If both have the same key, the runtime refuses the second one, even when the commands are equal. The policy skips any remaining attempts and goes straight to [`onFailure`](#when-a-policy-gives-up). The same happens if a later attempt sends a different command or context with the same key.
+
+```scala ignore
+send(Account(id, Credit(amount)))
+send(Account(id, Credit(bonus)))(using key("bonus"))
+```
+
+Commands to different instances can share a key, so reserving several products needs no suffix. If a later attempt sends a command to another instance, both instances can change.
+
+You can also pass a `CallKey("...")` of your own, which is then the same for every event that uses it.
 
 ::: warning A retry can charge the customer twice
-Inserting a call before `charge` changes the key for `charge`. When the policy retries a payment that already went through, the bank may treat it as a new charge.
+Adding, changing or removing a suffix changes the key. When the policy retries a payment that already went through, the bank may treat it as a new charge. Keep the suffixes of released policies.
 :::
 
-Sending a different command or context to the same instance in the same position makes the runtime skip any remaining attempts and go straight to [`onFailure`](#when-a-policy-gives-up). Sending to a different instance can change both instances.
-
-If you extract a helper that sends commands or calls a capability, use `Handling[A]` as its return type. For example, a helper that returns the result of `Payments.charge` uses `Handling[Payment]`. Let Crucible supply each call's `CallKey`. Passing one key into the helper would make all its calls share that key.
+If you extract a helper that sends commands or calls a capability, use `Handling[A]` as its return type. For example, a helper that returns the result of `Payments.charge` uses `Handling[Payment]`. If a case calls the helper twice, give it a suffix to pass to `key`.
 
 ## When a policy gives up
 
@@ -194,7 +206,7 @@ object ReturnRefunds extends Policy[(Returns, Reviews)] {
 
 Disable automatic retries in the refund client too. A crash could happen before the call reaches the service or after it pays out. Staff can check the service's records before deciding whether to issue the refund.
 
-`onFailure` gets its own keys and uses `Retries.default`, even when `on` uses `Retries.none`. The implementation of `Reviews.flag` should use its key to avoid opening two reviews for the same refund.
+`onFailure` has a separate key and uses `Retries.default`, even when `on` uses `Retries.none`. The implementation of `Reviews.flag` should use its key to avoid opening two reviews for the same refund.
 
 ## Dead letters
 

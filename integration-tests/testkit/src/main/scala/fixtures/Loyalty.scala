@@ -165,7 +165,7 @@ object Bonus extends Policy[Unit] {
   val on = from(Referral) {
     case (member, Referral.Event.Referred(_)) =>
       send(Points(member, Points.Command.Earn(5)))
-      send(Points(member, Points.Command.Earn(5)))
+      send(Points(member, Points.Command.Earn(5)))(using key("second"))
   }
 }
 
