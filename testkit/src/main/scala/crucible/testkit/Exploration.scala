@@ -5,8 +5,8 @@ import crucible.testkit.internal.Explorer
 
 /**
   * The result for one aggregate. If a command throws or an invariant fails, `failure` shows how to reproduce it and
-  * `cause` holds any exception. Otherwise, `summary` counts the distinct states reached and lists any states and
-  * transitions of a state machine that the samples missed.
+  * `cause` holds any exception. Otherwise, `summary` counts the distinct states reached and lists what the
+  * samples missed: the states and transitions of a state machine, or the commands that another aggregate never accepted.
   *
   * `isComplete` is true if every search ran out of new states. A failure or a warning about the state limit makes it false.
   */

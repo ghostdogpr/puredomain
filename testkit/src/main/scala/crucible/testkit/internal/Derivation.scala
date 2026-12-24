@@ -1,5 +1,6 @@
 package crucible.testkit.internal
 
+import scala.collection.Factory
 import scala.deriving.Mirror
 import scala.quoted.*
 
@@ -34,21 +35,26 @@ object Derivation {
             e.asType match { case '[e] => derive[e](here :+ label, t :: seen) }
         }
       def each[E: Type](wrap: Expr[Sample[E]] => Expr[Sample[?]])                                      = wrap(derive[E](here, seen)).asExprOf[Sample[T]]
+      def collection: Option[Expr[Sample[T]]]                                                          =
+        t.baseType(TypeRepr.of[Iterable[Any]].typeSymbol).typeArgs.headOption.map(_.asType).flatMap {
+          case '[e] =>
+            Expr
+              .summon[Factory[e, T]]
+              .map(factory => each[e](s => '{ Sample.emptyOr[e, T]($s, $factory.fromSpecific(Nil))(e => $factory.fromSpecific(List(e))) }))
+        }
       Implicits.search(TypeRepr.of[Sample[T]]) match {
         case found: ImplicitSearchSuccess  => found.tree.asExprOf[Sample[T]]
         case ambiguous: AmbiguousImplicits => report.errorAndAbort(ambiguous.explanation)
         case _                             =>
           t match {
             case AppliedType(tycon, List(a)) if tycon.typeSymbol == TypeRepr.of[Option[Any]].typeSymbol =>
-              a.asType match { case '[a] => each[a](s => '{ Sample.option[a]($s) }) }
-            case AppliedType(tycon, List(a)) if tycon.typeSymbol == TypeRepr.of[List[Any]].typeSymbol   =>
-              a.asType match { case '[a] => each[a](s => '{ Sample.list[a]($s) }) }
+              a.asType match { case '[a] => each[a](s => '{ Sample.emptyOr[a, Option[a]]($s, Option.empty[a])(Some(_)) }) }
             case _ if seen.exists(_ =:= t)                                                              =>
               report.errorAndAbort(
                 s"$typeName is recursive, so its samples can't be derived (at ${here.mkString(".")}): give them with given Sample[$typeName] = Sample(...)."
               )
             case _                                                                                      =>
-              Expr.summon[Mirror.Of[T]] match {
+              collection.getOrElse(Expr.summon[Mirror.Of[T]] match {
                 case Some('{ $m: Mirror.SumOf[T] { type MirroredElemTypes = elems; type MirroredElemLabels = labels } })     =>
                   // Phase[Draft] doesn't have the cases of Phase[A] that extend Phase[Paid].
                   parts(TypeRepr.of[elems], TypeRepr.of[labels])(_ <:< t).map(_.asExprOf[Sample[? <: T]]) match {
@@ -59,7 +65,7 @@ object Derivation {
                   val all = Expr.ofList(parts(TypeRepr.of[elems], TypeRepr.of[labels])(_ => true))
                   '{ Sample.product[T]($all, (p: Product) => $m.fromProduct(p)) }
                 case _                                                                                                       => none
-              }
+              })
           }
       }
     }

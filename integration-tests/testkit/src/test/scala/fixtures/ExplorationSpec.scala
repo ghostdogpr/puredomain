@@ -1,6 +1,7 @@
 package fixtures
 
-import java.time.Instant
+import java.time.{Instant, LocalDate}
+import java.util.UUID
 
 import crucible.*
 import crucible.testkit.*
@@ -199,14 +200,20 @@ class ExplorationSpec extends munit.FunSuite {
   }
 
   test("exploring to the end with a limit smaller than the number of steps is complete") {
-    given Sample[Period] = Sample(Period(10, 11, 12, 13))
-    given Sample[Int]    = Sample(0)
-    assertEquals(Rental.explore(maxStates = 1).summary, "Rental a: reached 1 state with the supplied samples. No new states after 0 commands.")
+    given Sample[Period]     = Sample(Period(10, 11, 12, 13))
+    given Sample[BigDecimal] = Sample(0)
+    assertEquals(
+      Rental.explore(maxStates = 1).summary,
+      "Rental a: reached 1 state with the supplied samples. No new states after 0 commands. Never accepted: Rent."
+    )
   }
 
   test("exploring only sends the given samples of a number") {
     given Sample[Int] = Sample(1, 9)
-    assertEquals(WeakFerry.explore().summary, "WeakFerry a: reached 1 state with the supplied samples. No new states after 0 commands.")
+    assertEquals(
+      WeakFerry.explore().summary,
+      "WeakFerry a: reached 1 state with the supplied samples. No new states after 0 commands. Never accepted: Board."
+    )
   }
 
   test("exploring a state machine reports the states and transitions that the samples never reached") {
@@ -267,11 +274,28 @@ class ExplorationSpec extends munit.FunSuite {
     )
   }
 
+  test("a decimal number, a date and a UUID have samples") {
+    assertEquals(Sample.of[BigDecimal].values, List[BigDecimal](0, 1, 2, -1, 0.5))
+    assertEquals(Sample.of[LocalDate].values.map(_.toString), List("1970-01-01", "1970-01-02", "1969-12-31"))
+    assertEquals(Sample.of[UUID].values, List(new UUID(0, 1), new UUID(0, 2)))
+  }
+
+  test("the samples of a collection are the empty one and each sample of its elements") {
+    assertEquals(Sample.of[List[Boolean]].values, List(Nil, List(false), List(true)))
+    assertEquals(Sample.of[Vector[Boolean]].values, List(Vector(), Vector(false), Vector(true)))
+    assertEquals(Sample.of[Seq[Boolean]].values, List(Seq(), Seq(false), Seq(true)))
+    assertEquals(Sample.of[Set[Boolean]].values, List(Set(), Set(false), Set(true)))
+    assertEquals(
+      Sample.of[Map[Boolean, String]].values.toSet,
+      Set(Map(), Map(false -> "a"), Map(false -> "b"), Map(true -> "a"), Map(true -> "b"))
+    )
+  }
+
   test("a type that exploration can't sample asks for its samples") {
     assertNoDiff(
-      compileErrors("Sample.of[java.time.LocalDate]"),
-      """|error: No samples of LocalDate: derive them from an enum, a sealed trait or a case class, or give them with given Sample[LocalDate] = Sample(...).
-         |      compileErrors("Sample.of[java.time.LocalDate]"),
+      compileErrors("Sample.of[java.time.LocalTime]"),
+      """|error: No samples of LocalTime: derive them from an enum, a sealed trait or a case class, or give them with given Sample[LocalTime] = Sample(...).
+         |      compileErrors("Sample.of[java.time.LocalTime]"),
          |                   ^
          |""".stripMargin
     )
@@ -482,10 +506,10 @@ final case class Period(from: Int, to: Int, pickup: Int, dropoff: Int) {
 final case class Staff(isManager: Boolean, isAway: Boolean)
 
 object Rental extends Aggregate[String, Staff] {
-  type State = Int
+  type State = BigDecimal
 
   enum Command[+E, +A] {
-    case Rent(period: Period, deposit: Int) extends Command[Unit, Unit]
+    case Rent(period: Period, deposit: BigDecimal) extends Command[Unit, Unit]
   }
 
   def initial: State = 0
@@ -558,6 +582,6 @@ final case class Parcel(first: Box, second: Box, count: Int, weight: Int) {
 
 enum Choice[A] {
   case Text(value: String)          extends Choice[String]
-  case On(day: java.time.LocalDate) extends Choice[Int]
+  case On(day: java.time.LocalTime) extends Choice[Int]
   case Both[B](value: B)            extends Choice[B]
 }

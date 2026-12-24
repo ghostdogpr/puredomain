@@ -75,17 +75,17 @@ Inventory Sku(a): reached 75040 states with the supplied samples within 20 comma
 
 By default, the searches share a limit of about 100,000 states **per aggregate**. If two searches reach the same state, it counts twice towards the limit but only once in the summary. That's why you can see a warning at 75,040 states.
 
-For a [state machine](./state-machines.md), the summary also lists any states and transitions the samples never reached.
+For a [state machine](./state-machines.md), the summary also lists any states and transitions the samples never reached. For other aggregates, it lists the commands that were never accepted, such as `Never accepted: Redeem.` The rules of these commands weren't tested, so give samples that they accept.
 
 To go further, raise `maxStates` or narrow the samples. Raising the limit costs time and memory.
 
 ## Choosing samples
 
-The testkit provides samples for `Unit`, `Boolean`, `Int`, `Long`, `BigInt`, `String`, `Duration` and `Instant`. For `Instant` it tries the fixed time of the search, a minute later and a minute earlier.
+The testkit provides samples for `Unit`, `Boolean`, `Int`, `Long`, `BigInt`, `BigDecimal`, `String`, `UUID`, `Duration`, `Instant` and `LocalDate`. For `Instant` it tries the fixed time of the search, a minute later and a minute earlier. For `LocalDate` it tries the date of the search, the next day and the previous day.
 
-For `Option` and `List`, it tries the empty case and each sample element on its own. It derives samples for enums, sealed traits and case classes from their cases and fields. For example, the shop gets samples for `Money` because it wraps a `BigInt`.
+For `Option`, `List`, `Vector`, `Seq`, `Set` and `Map`, it tries the empty case and each sample element on its own. It derives samples for enums, sealed traits and case classes from their cases and fields. For example, the shop gets samples for `Money` because it wraps a `BigInt`.
 
-`Sample.of[A].values` shows the starting samples. For example, `Sample.of[Int].values` gives `List(0, 1, 2, -1)`. For `Int`, `Long` and `BigInt` in commands, the search also tries both sides of the limits it finds. To catch overflows it tries the smallest and largest `Int` and `Long` values. For `BigInt`, it tries values just outside the range of a `Long`.
+`Sample.of[A].values` shows the starting samples. For example, `Sample.of[Int].values` gives `List(0, 1, 2, -1)`. For `Int`, `Long`, `BigInt` and `BigDecimal` in commands, the search also tries both sides of the limits it finds. For `BigDecimal`, these are whole numbers. To catch overflows it tries the smallest and largest `Int` and `Long` values. For `BigInt` and `BigDecimal`, it tries values just outside the range of a `Long`.
 
 ::: warning Check sizes before allocating memory
 If a command builds a list of `n` items, reject excessive values of `n` before building the list. Otherwise a single command can take minutes to fail with an `OutOfMemoryError`. Lowering `maxStates` won't limit the size of `n`.
