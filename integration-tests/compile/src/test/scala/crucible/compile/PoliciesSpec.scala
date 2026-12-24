@@ -36,7 +36,7 @@ class PoliciesSpec extends CompileSuite {
         "charge(counter): Unit",
         caps = "(Payments, Mail)",
         members = """private def charge(counter: String): Handling[Either[Counter.Closed, Int]] = {
-                    |    Mail.write("charged")
+                    |    Mail.write("charged")(using key("again"))
                     |    send(Counter(counter, Counter.Command.Add(Payments.charge(counter))), ())
                     |  }""".stripMargin
       )
@@ -47,6 +47,14 @@ class PoliciesSpec extends CompileSuite {
         caps = "Unit"
       )
     )
+  }
+
+  test("a policy gives a call or a send its own key") {
+    val add  = "send(Counter(counter, Counter.Command.Add(1))"
+    for (own <- List("key(\"again\")", "key(key.key)", "CallKey(\"again\")"))
+      assertCompiles(policy(s"Payments.charge(counter)(using $own): Unit; $add)(using $own); $add, ())(using $own)"))
+    val code = policy("()", members = "def once = key")
+    assertErrors(code, Error(lineOf(code, "def once"), "key can only be used inside a policy."))
   }
 
   test("a method that the cases share can leave out the type of the rejections of its send, but not the send") {
@@ -128,8 +136,15 @@ class PoliciesSpec extends CompileSuite {
     )
   }
 
+  test("a method of a capability is only given a key inside a policy") {
+    val code = policy("()") + "def pay(payments: Payments) = payments.charge(\"a\")\n"
+    assertErrors(code, Error(lineOf(code, "def pay"), "This can only be called inside a policy, which gives it a CallKey."))
+  }
+
   test("a command is only sent inside a policy's cases") {
-    val code = policy("()", members = "def once = send(Counter(\"a\", Counter.Command.Add(1)), ())")
-    assertErrors(code, Error(lineOf(code, "def once"), "send can only be called inside a policy."))
+    for (own <- List("", "(using CallKey(\"again\"))")) {
+      val code = policy("()", members = s"def once = send(Counter(\"a\", Counter.Command.Add(1)), ())$own")
+      assertErrors(code, Error(lineOf(code, "def once"), "send can only be called inside a policy."))
+    }
   }
 }

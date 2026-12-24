@@ -36,7 +36,7 @@ A command id alone can't prevent duplicate charges. If a client [retries checkou
 
 The runtime can also [retry the payment policy](./policies.md#retries). If the bank charged the card but its reply never arrived, the policy may call the bank again.
 
-Crucible supplies a `CallKey` for each [capability call](./policies.md#capabilities). Pass its `key` to the bank as an idempotency key. The bank or your payment implementation must recognise that key and return the original payment id.
+Crucible supplies a `CallKey` to [capability calls](./policies.md#capabilities), which stays the same on every attempt. Pass its `key` to the bank as an idempotency key. The bank or your payment implementation must recognise that key and return the original payment id.
 
 If the bank can't recognise repeated requests, you can [limit the policy to one attempt](./policies.md#when-a-policy-gives-up) and flag uncertain payments for review.
 

@@ -39,7 +39,7 @@ object Fulfillment extends Policy[Payments] {
             case Payment.Charged(id)      =>
               // The order can be cancelled before the bank answers.
               if (send(Order(order, Pay(id)), customer).isLeft)
-                Payments.refund(id)
+                Payments.refund(id)(using key("refund"))
             case Payment.Declined(reason) =>
               send(Order(order, Cancel(reason)), customer)
           }

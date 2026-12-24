@@ -35,7 +35,7 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
   // before the directory and the receipts, so it finds early that the instance has changed, with nothing to undo.
   private val content: String = if (formats.state.isLeft) Records.history(formats.name) else Records.name("latest state", formats.name)
 
-  private def name: String = formats.name
+  def name: String = formats.name
 
   private val directory = Records.directory(name)
 
@@ -48,6 +48,10 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
     delayTo(deadlines).map(delay => firing.delivery(id, deadlines.map(Records.deadline.encode), Wake.Advance(delay)))
 
   def tasks: List[Task] = firing :: folds.map(_.task) ++ jobs
+
+  def receiptOf(id: aggregate.Id, as: String): Key = receipt(formats.id.encode(id), as)
+
+  private def receipt(instance: String, as: String): Key = Key(Records.name("receipt", name, as), instance)
 
   def send[E, A](request: Sent[E, A], context: aggregate.Context, as: Option[CommandId[E]]): Either[E, A] = {
     val instance = formats.id.encode(request.id)
@@ -162,7 +166,7 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
         val eventTexts   = events.map(formats.event.encode)
         // Lazy, since it is only needed for a history or a view, and then shared by all of them.
         lazy val batch   = Vector(Records.batch.encode(Batch(call.now.toEpochMilli, eventTexts)))
-        val receipts     = as.map(as => receipt(as.text) -> Change(expect = Some(0L), put = Some(encodeReceipt(outcome, from))))
+        val receipts     = as.map(as => receipt(instance, as.text) -> Change(expect = Some(0L), put = Some(encodeReceipt(outcome, from))))
         val kept         = formats.state match {
           case Left(_)       => Change(append = if (events.isEmpty) Vector.empty else batch)
           case Right(format) => Change(put = Option.when(changed)(format.encode(after)))
@@ -209,15 +213,13 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
         throw new AssertionError(s"$name $id broke $rules with $command$caller:\n  before: ${step.before}\n  after:  ${step.after}", cause.orNull)
       }
 
-    private def receipt(as: String): Key = Key(Records.name("receipt", name, as), instance)
-
     private def encodeReceipt(outcome: Either[E, A], from: String): String = {
       val (rejection, value) = formats.outcomes(command).encode(outcome)
       Records.receipt.encode(Receipt(formats.command.encode(command), from, rejection, value))
     }
 
     private def readReceipt(): Option[(CommandId[E], String)] = as.flatMap { as =>
-      val key = receipt(as.text)
+      val key = receipt(instance, as.text)
       store.get(Set(key)).get(key).flatMap(_.text).map((as, _))
     }
 
