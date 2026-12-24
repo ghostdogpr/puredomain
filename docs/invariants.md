@@ -38,31 +38,62 @@ Both `onCommand` and `onEvent` can read `id`, `context`, `now` and all the `even
 
 ## Searching for a violation
 
-[`TestRuntime`](./testing.md#checking-invariants) checks the commands you send in a test. To have the testkit choose the sequence, import `crucible.testkit.*` and call `Inventory.check()` in a test.
-
-`check` starts with the initial state and tries every sample command with every sample context. It repeats this for each new state it reaches, trying shorter sequences first. A rejection leaves the state unchanged. Only accepted commands and their events count for `onCommand` and `onEvent`.
-
-If an invariant returns `false` or throws, `check` fails the test with the rule's name and [the shortest sequence it found](./modelling.md#can-we-overbook-a-lesson). It also reports commands that throw. An `onState` rule can fail before the first command if the initial state is already invalid.
-
-Calling `check` on a model explores one instance of each aggregate independently, using the first sample of its id type. Policies, views and deadlines don't run. The clock stays at `1970-01-01T00:00:00Z`, so a delivery can never become too old to return. Use [a test with `advance`](./time-and-deadlines.md#advancing-time-in-tests) for rules that depend on time passing.
-
-## Choosing samples
-
-The testkit provides samples for `Unit`, `Boolean`, `Int`, `Long`, `String` and `Duration`. For `Option` and `List`, it tries the empty case and each sample element on its own.
-
-For enums, sealed traits and case classes, the testkit derives samples from their cases and fields, keeping up to 64 combinations per case class.
-
-::: tip Inspecting the samples
-Use `Sample.of[A].values` to see the samples for a type. For example, `Sample.of[Inventory.AnyCommand].values` shows the commands the search will try with the givens in scope.
-:::
-
-If the testkit can't derive samples, supply them in the test. For example, `Money` wraps a `BigInt`, which has no default samples. To run `Shop.check()`, the [shop tests](https://github.com/ghostdogpr/crucible/blob/main/examples/domain/src/test/scala/shop/ShopRules.scala) define `given Sample[Money] = Sample(Money(450), Money(1200))`.
-
-The shop's limit (`MaxTotal`) is 100,000 boxes per product, including reservations. With the default `Int` samples of 0, 1, 2 and -1, it takes at least 50,000 restocks to get there. To test that limit, use the largest restock the shop accepts, 10,000 boxes.
+[`TestRuntime`](./testing.md#checking-invariants) checks the commands you send in a test. To have the testkit choose the commands and their order, call `check` on an aggregate or a model. Here's how the [shop's test](https://github.com/ghostdogpr/crucible/blob/main/examples/domain/src/test/scala/shop/ShopRules.scala) checks the whole model.
 
 ```scala ignore
 import crucible.testkit.*
 
+Shop.check()
+```
+
+The shop accepts at most 10,000 boxes in one restock. How does `check` know to try that many? It varies the quantity to find where the shop starts rejecting deliveries. It tries both `Restock(10000)` and `Restock(10001)` without you having to supply either quantity.
+
+`check` explores one instance of each aggregate independently, using the first sample of its id type. Policies, views and deadlines don't run. The clock stays at `1970-01-01T00:00:00Z`, so a delivery can never become too old to return. Use [a test with `advance`](./time-and-deadlines.md#advancing-time-in-tests) for rules that depend on time passing.
+
+### How the search works
+
+Starting from the initial state, `check` tries sample commands with sample contexts. It repeats this for each new state it reaches. A rejection leaves the state unchanged. Only accepted commands and their events count for `onCommand` and `onEvent`. An `onState` rule can fail even in the initial state.
+
+Consider `AddItem(sku, quantity, price)`. Trying every combination at each step can exhaust the state limit before the order reaches checkout. To make room for longer sequences, `check` runs up to three searches from the initial state. Each uses up to 64 combinations per case class.
+
+1. The first search aims to use each sample of each field at least once.
+2. The second aims to cover every pair of samples from different fields. It can catch a bug that only occurs at a particular quantity and price.
+3. The last tries all combinations of product, quantity and price, up to the same limit.
+
+Each search tries shorter sequences first. As soon as one finds a violation, `check` stops exploring that aggregate and fails the test. The [failure report](./modelling.md#can-we-overbook-a-lesson) names the rule and shows the shortest sequence that broke it in that search. A later search might have found a shorter one. `check` also reports commands and invariants that throw.
+
+## Reading the result
+
+`check` prints a summary for each aggregate. Here's what the shop prints for `Inventory`.
+
+```text
+Inventory Sku(a): reached 75040 states with the supplied samples within 20 commands.
+  Warning: the limit of 100000 states stopped it early, so it may have missed a broken rule. A higher maxStates or fewer samples go further.
+```
+
+**The test passes despite the warning.** The invariants held for the states the search visited. A longer sequence or different values could still break a rule.
+
+By default, the searches share a limit of about 100,000 states **per aggregate**. If two searches reach the same state, it counts twice towards the limit but only once in the summary. That's why you can see a warning at 75,040 states.
+
+For a [state machine](./state-machines.md), the summary also lists any states and transitions the samples never reached.
+
+To go further, raise `maxStates` or narrow the samples. Raising the limit costs time and memory.
+
+## Choosing samples
+
+The testkit provides samples for `Unit`, `Boolean`, `Int`, `Long`, `BigInt`, `String`, `Duration` and `Instant`. For `Instant` it tries the fixed time of the search, a minute later and a minute earlier.
+
+For `Option` and `List`, it tries the empty case and each sample element on its own. It derives samples for enums, sealed traits and case classes from their cases and fields. For example, the shop gets samples for `Money` because it wraps a `BigInt`.
+
+`Sample.of[A].values` shows the starting samples. For example, `Sample.of[Int].values` gives `List(0, 1, 2, -1)`. For `Int`, `Long` and `BigInt` in commands, the search also tries both sides of the limits it finds. To catch overflows it tries the smallest and largest `Int` and `Long` values. For `BigInt`, it tries values just outside the range of a `Long`.
+
+::: warning Check sizes before allocating memory
+If a command builds a list of `n` items, reject excessive values of `n` before building the list. Otherwise a single command can take minutes to fail with an `OutOfMemoryError`. Lowering `maxStates` won't limit the size of `n`.
+:::
+
+Supply a `given Sample` if the testkit can't derive samples for a type or you want to focus on particular values. For example, you can limit the search to one product, one order and batches of 10,000 boxes.
+
+```scala ignore
 given Sample[Sku] = Sample(Sku("tea"))
 given Sample[OrderId] = Sample(OrderId("42"))
 given Sample[Int] = Sample(10_000)
@@ -70,31 +101,15 @@ given Sample[Int] = Sample(10_000)
 Inventory.check()
 ```
 
-A `given` **replaces** the samples of its type everywhere in this search. Both `Restock` and `Reserve` now use 10,000. The search can reach 100,000 boxes in ten commands, but it would miss a bug that allows reservations of zero boxes. The shop tests use `Sample(0, 1, 100, 10_000, -1)` to cover small orders and invalid quantities too.
+A `given` **replaces** the samples of its type everywhere in the search. Both `Restock` and `Reserve` now use only 10,000. The testkit won't try nearby quantities or extreme values, so this test would miss a bug that allows reservations of zero boxes.
 
-## Reading the result
+## Requiring a complete search
 
-`check` prints a summary for each aggregate. Here's the result with `Sample(10_000)`.
-
-```text
-Inventory Sku(tea): reached 66 states with the supplied samples. No new states after 20 commands.
-```
-
-With one order and quantities of 10,000, there are eleven possible stock levels with no reservation, ten with 10,000 boxes reserved, and so on down to one with all 100,000 reserved. Reaching that last state takes ten restocks and ten reservations.
-
-A completed search covers every state reachable with those samples. For a [state machine](./state-machines.md), the summary also lists any states and transitions the samples never reached.
-
-By default, the testkit explores up to about two million states **per aggregate**. Set `maxStates` to change that limit. Raising the limit costs time and memory. Fewer samples can let the search go further within the same limit.
-
-::: warning A passing check can be incomplete
-If the search stops at `maxStates`, `check` prints a warning and the test still passes. A longer sequence could still break a rule.
-:::
-
-`explore` runs the same search and returns the result without printing it or failing the test. With the same samples in scope, you can require the search to finish.
+With these samples, the search finishes after reaching 66 states. To make the test fail if the search ever stops early, use `explore` with the same samples in scope.
 
 ```scala ignore
 val result = Inventory.explore(maxStates = 100)
 assert(result.isComplete, result.failure.getOrElse(result.summary))
 ```
 
-`explore` returns an `Exploration` for one aggregate or a list of results for a model. `isComplete` is false both when the search hits the limit and when it finds a failure. Read `failure` for the report and `cause` for any exception that led to it.
+`explore` runs the same searches as `check` without printing or failing the test. It returns an `Exploration` for one aggregate or a list of results for a model. `isComplete` is true only if every search ran out of new states. Read `failure` for the report and `cause` for any exception that led to it.

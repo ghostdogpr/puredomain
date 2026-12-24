@@ -1,6 +1,8 @@
 package fixtures
 
-import crucible.Aggregate
+import java.time.Instant
+
+import crucible.*
 import crucible.testkit.*
 
 class ExplorationSpec extends munit.FunSuite {
@@ -94,11 +96,124 @@ class ExplorationSpec extends munit.FunSuite {
     assertEquals(Stock.explore().failure.flatMap(_.linesIterator.toList.lastOption), Some("  1. Restock(-2) → State(-2)"))
   }
 
+  test("exploring finds a number that overflows") {
+    assertEquals(
+      Wheel.explore().failure,
+      Some(
+        """|Wheel a breaks "the wheel never goes back" after 2 commands:
+           |     State(0)
+           |  1. Turn(1) → State(1)
+           |  2. Turn(9223372036854775807) → State(-9223372036854775808)""".stripMargin
+      )
+    )
+  }
+
+  test("exploring finds the limits of a number inside an option, a list and a case class whose constructor refuses some values") {
+    assertEquals(
+      Bill.explore().failure,
+      Some(
+        """|Bill a breaks "a bill is at most 1000" after 2 commands:
+           |     State(0)
+           |  1. Add(Some(List(Price(1)))) → State(1)
+           |  2. Add(Some(List(Price(1000)))) → State(1001)""".stripMargin
+      )
+    )
+  }
+
+  test("exploring finds the limits of a command whose constructor refuses all the usual numbers, and that a single context can send") {
+    assertEquals(
+      Rental.explore().failure,
+      Some(
+        """|Rental a breaks "a deposit is at most 500" after 1 command:
+           |     0
+           |  1. Staff(true,false): Rent(Period(10,17,33,65),1000) → 1000""".stripMargin
+      )
+    )
+  }
+
+  test("exploring finds a rule that breaks with three values together") {
+    assertEquals(
+      Shipment.explore().failure,
+      Some(
+        """|Shipment a breaks "an express shipment that is insured goes abroad" after 1 command:
+           |     false
+           |  1. Send(true,true,false) → true""".stripMargin
+      )
+    )
+  }
+
+  test("exploring goes to the end of a process whose commands have many fields") {
+    assertEquals(
+      Survey.explore().failure.flatMap(_.linesIterator.nextOption()),
+      Some("Survey a breaks \"a survey has at most 5 answers\" after 6 commands:")
+    )
+  }
+
+  test("exploring sends a time in the future") {
+    assertEquals(
+      Reservation.explore().failure,
+      Some(
+        """|Reservation a breaks "a reservation is at least an hour ahead" after 1 command:
+           |     None
+           |  1. Reserve(1970-01-01T00:01:00Z) → Some(1970-01-01T00:01:00Z)""".stripMargin
+      )
+    )
+  }
+
+  test("exploring fails when a rule breaks with every number that a command accepts, which shows the smallest one, or only with some of them") {
+    assertEquals(
+      WeakFerry.explore().failure,
+      Some(
+        """|WeakFerry a breaks "the ferry floats" after 1 command:
+           |     0
+           |  1. Board(10) → 10""".stripMargin
+      )
+    )
+    assertEquals(
+      OddFerry.explore().failure,
+      Some(
+        """|OddFerry a breaks "the ferry floats" after 1 command:
+           |     0
+           |  1. Board(32) → 32""".stripMargin
+      )
+    )
+  }
+
+  test("exploring stops at the first number that fills the memory") {
+    assertEquals(
+      Printer.explore().failure,
+      Some(
+        """|Printer a fails with java.lang.OutOfMemoryError: too many tickets after 1 command:
+           |     0
+           |  1. Print(1024)""".stripMargin
+      )
+    )
+    assertEquals(
+      Gallery.explore().failure,
+      Some(
+        """|Gallery a fails with java.lang.OutOfMemoryError: too many pixels after 1 command:
+           |     0
+           |  1. Hang(Picture(1)) with 1024""".stripMargin
+      )
+    )
+  }
+
+  test("exploring to the end with a limit smaller than the number of steps is complete") {
+    given Sample[Period] = Sample(Period(10, 11, 12, 13))
+    given Sample[Int]    = Sample(0)
+    assertEquals(Rental.explore(maxStates = 1).summary, "Rental a: reached 1 state with the supplied samples. No new states after 0 commands.")
+  }
+
+  test("exploring only sends the given samples of a number") {
+    given Sample[Int] = Sample(1, 9)
+    assertEquals(WeakFerry.explore().summary, "WeakFerry a: reached 1 state with the supplied samples. No new states after 0 commands.")
+  }
+
   test("exploring a state machine reports the states and transitions that the samples never reached") {
     assertNoDiff(
       Order.explore(maxStates = 20).summary,
-      """|Order a: reached 22 states with the supplied samples within 2 commands. Never reached: state Paid, state Shipped, state Delivered, state Refunded, Placed --Pay--> Paid, Placed --Cancel--> Cancelled, Paid --Ship--> Shipped, Paid --Refund--> Refunded, Paid --Refund--> Paid, Shipped --Deliver--> Delivered.
-         |  Warning: it stopped at the limit of 20 states, so it may have missed a broken rule. A higher maxStates or fewer samples go further.
+      """|Order a: reached 17 states with the supplied samples within 2 commands. Never reached: state Paid, state Shipped, state Delivered, state Refunded, Placed --Pay--> Paid, Placed --Cancel--> Cancelled, Paid --Ship--> Shipped, Paid --Refund--> Refunded, Paid --Refund--> Paid, Shipped --Deliver--> Delivered.
+         |  Warning: the limit of 20 states stopped it early, so it may have missed a broken rule. A higher maxStates or fewer samples go further.
          |""".stripMargin
     )
   }
@@ -115,8 +230,8 @@ class ExplorationSpec extends munit.FunSuite {
   test("exploring warns when it stops at the limit of states, and a check then passes") {
     assertNoDiff(
       Job.explore(maxStates = 1000).summary,
-      """|Job a: reached 1001 states with the supplied samples within 400 commands.
-         |  Warning: it stopped at the limit of 1000 states, so it may have missed a broken rule. A higher maxStates or fewer samples go further.
+      """|Job a: reached 1001 states with the supplied samples within 135 commands.
+         |  Warning: the limit of 1000 states stopped it early, so it may have missed a broken rule. A higher maxStates or fewer samples go further.
          |""".stripMargin
     )
     Job.check(maxStates = 1000)
@@ -144,15 +259,19 @@ class ExplorationSpec extends munit.FunSuite {
       """|Stock a breaks "the stock is never negative" after 1 command:
          |     State(0)
          |  1. Restock(-1) → State(-1)
+         |Gift a breaks "a loaded card has a positive balance" after 2 commands:
+         |     Blank
+         |  1. Load(1) → Loaded(1)
+         |  2. Spend(2) → Loaded(-1)
          |""".stripMargin
     )
   }
 
   test("a type that exploration can't sample asks for its samples") {
     assertNoDiff(
-      compileErrors("Sample.of[java.time.Instant]"),
-      """|error: No samples of Instant: derive them from an enum, a sealed trait or a case class, or give them with given Sample[Instant] = Sample(...).
-         |      compileErrors("Sample.of[java.time.Instant]"),
+      compileErrors("Sample.of[java.time.LocalDate]"),
+      """|error: No samples of LocalDate: derive them from an enum, a sealed trait or a case class, or give them with given Sample[LocalDate] = Sample(...).
+         |      compileErrors("Sample.of[java.time.LocalDate]"),
          |                   ^
          |""".stripMargin
     )
@@ -231,6 +350,202 @@ object Meter extends Aggregate[String, Unit] {
   }
 }
 
+object Wheel extends Aggregate[String, Unit] {
+  final case class State(degrees: Long) {
+    def turn(more: Long): State = State(degrees + more)
+  }
+
+  enum Command[+E, +A] {
+    case Turn(degrees: Long) extends Command[Unit, Unit]
+  }
+
+  def initial: State = State(0)
+
+  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
+    case Command.Turn(degrees) =>
+      ensure(degrees > 0, ())
+      update(_.turn(degrees))
+  }
+
+  override val invariants = List(
+    onCommand("the wheel never goes back")(_ => after.degrees >= before.degrees)
+  )
+}
+
+object Shipment extends Aggregate[String, Unit] {
+  type State = Boolean
+
+  enum Command[+E, +A] {
+    case Send(express: Boolean, insured: Boolean, abroad: Boolean) extends Command[Nothing, Unit]
+  }
+
+  def initial: State = false
+
+  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
+    case Command.Send(_, _, _) => update(_ => true)
+  }
+
+  override val invariants = List(
+    onCommand("an express shipment that is insured goes abroad") { case Command.Send(true, true, abroad) => abroad }
+  )
+}
+
+object Survey extends Aggregate[String, Unit] {
+  enum Mood {
+    case Happy, Neutral, Sad
+  }
+
+  final case class Answer(mood: Mood, isPublic: Boolean, isShort: Boolean)
+
+  type State = List[Answer]
+
+  enum Command[+E, +A] {
+    case Reply(answer: Answer) extends Command[Nothing, Unit]
+  }
+
+  def initial: State = Nil
+
+  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
+    case Command.Reply(answer) => update(answer :: _)
+  }
+
+  override val invariants = List(
+    onState("a survey has at most 5 answers")(_.size <= 5)
+  )
+}
+
+object Reservation extends Aggregate[String, Unit] {
+  type State = Option[Instant]
+
+  enum Command[+E, +A] {
+    case Reserve(at: Instant) extends Command[Unit, Unit]
+  }
+
+  def initial: State = None
+
+  // It deliberately accepts any time after the current one, even a minute later.
+  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
+    case Command.Reserve(at) =>
+      ensure(at.isAfter(now), ())
+      update(_ => Some(at))
+  }
+
+  override val invariants = List(
+    onCommand("a reservation is at least an hour ahead") { case Command.Reserve(at) => !at.isBefore(now + 1.hour) }
+  )
+}
+
+abstract class Ferry(breaks: Range) extends Aggregate[String, Unit] {
+  type State = Int
+
+  enum Command[+E, +A] {
+    case Board(cars: Int) extends Command[Unit, Unit]
+  }
+
+  def initial: State = 0
+
+  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
+    case Command.Board(cars) =>
+      ensure(cars >= 10 && cars <= 100, ())
+      update(_ + cars)
+  }
+
+  override val invariants = List(
+    onCommand("the ferry floats") { case Command.Board(cars) => !breaks.contains(cars) }
+  )
+}
+
+object WeakFerry extends Ferry(10 to 100)
+object OddFerry  extends Ferry(30 to 40)
+
+object Printer extends Aggregate[String, Unit] {
+  type State = Int
+
+  enum Command[+E, +A] {
+    case Print(tickets: Int) extends Command[Unit, Unit]
+  }
+
+  def initial: State = 0
+
+  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
+    case Command.Print(tickets) =>
+      ensure(tickets > 0, ())
+      if (tickets > 1000) throw new OutOfMemoryError("too many tickets")
+      update(_ => tickets)
+  }
+}
+
+final case class Period(from: Int, to: Int, pickup: Int, dropoff: Int) {
+  require(from >= 10 && from < to && to < pickup && pickup < dropoff)
+}
+
+final case class Staff(isManager: Boolean, isAway: Boolean)
+
+object Rental extends Aggregate[String, Staff] {
+  type State = Int
+
+  enum Command[+E, +A] {
+    case Rent(period: Period, deposit: Int) extends Command[Unit, Unit]
+  }
+
+  def initial: State = 0
+
+  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
+    case Command.Rent(_, deposit) =>
+      ensure(context.isManager && !context.isAway && deposit > 0 && deposit <= 1000, ())
+      update(_ => deposit)
+  }
+
+  override val invariants = List(
+    onState("a deposit is at most 500")(_ <= 500)
+  )
+}
+
+final case class Picture(pixels: Int) {
+  if (pixels > 1000) throw new OutOfMemoryError("too many pixels")
+}
+
+object Gallery extends Aggregate[String, Unit] {
+  type State = Int
+
+  enum Command[+E, +A] {
+    case Hang(picture: Picture) extends Command[Unit, Unit]
+  }
+
+  def initial: State = 0
+
+  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
+    case Command.Hang(picture) => update(_ => picture.pixels)
+  }
+}
+
+final case class Price(cents: BigInt) {
+  require(cents > 0)
+}
+
+object Bill extends Aggregate[String, Unit] {
+  final case class State(cents: BigInt) {
+    def add(prices: List[Price]): State = State(cents + prices.map(_.cents).sum)
+  }
+
+  enum Command[+E, +A] {
+    case Add(prices: Option[List[Price]]) extends Command[Unit, Unit]
+  }
+
+  def initial: State = State(0)
+
+  // It deliberately ignores what the bill has.
+  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
+    case Command.Add(prices) =>
+      ensure(prices.forall(_.forall(_.cents <= 1000)), ())
+      update(_.add(prices.getOrElse(Nil)))
+  }
+
+  override val invariants = List(
+    onState("a bill is at most 1000")(_.cents <= 1000)
+  )
+}
+
 final case class Positive(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int) {
   require(List(a, b, c, d).forall(_ > 0))
 }
@@ -242,7 +557,7 @@ final case class Parcel(first: Box, second: Box, count: Int, weight: Int) {
 }
 
 enum Choice[A] {
-  case Text(value: String)         extends Choice[String]
-  case At(time: java.time.Instant) extends Choice[Int]
-  case Both[B](value: B)           extends Choice[B]
+  case Text(value: String)          extends Choice[String]
+  case On(day: java.time.LocalDate) extends Choice[Int]
+  case Both[B](value: B)            extends Choice[B]
 }

@@ -4,70 +4,63 @@ import crucible.{Decider, Model}
 import crucible.testkit.internal.Explorer
 
 /**
-  * What exploring one instance of an aggregate found. `failure` is the shortest sequence of commands that breaks a rule
-  * or throws, if there is one. Otherwise, `summary` says how many states the samples reached, and which states and
-  * transitions of a state machine they never reached. The transitions of one command between the same two states count
-  * as one, and those that only reject don't count.
+  * The result for one aggregate. If a command throws or an invariant fails, `failure` shows how to reproduce it and
+  * `cause` holds any exception. Otherwise, `summary` counts the distinct states reached and lists any states and
+  * transitions of a state machine that the samples missed.
   *
-  * `isComplete` is true when every sample command was tried on every state that the samples reach. It is false when a
-  * failure or the limit of states stopped the exploration before that. For the limit, `summary` ends with a warning.
+  * `isComplete` is true if every search ran out of new states. A failure or a warning about the state limit makes it false.
   */
 final case class Exploration(summary: String, isComplete: Boolean, failure: Option[String], cause: Option[Throwable] = None)
 
 extension [G <: Decider](model: Model[G, ?]) {
 
   /**
-    * Explores one instance of each aggregate of the model, up to about `maxStates` states of each.
+    * Explores one instance of each aggregate independently, up to about `maxStates` states per aggregate.
+    * Policies, views and deadlines don't run.
     */
   inline def explore(maxStates: Int): List[Exploration] = ${ Explorer.model[G]('maxStates) }
 
   /**
-    * Explores up to about 2,000,000 states of each aggregate of the model.
+    * Explores up to about 100,000 states of each aggregate of the model.
     */
-  inline def explore(): List[Exploration] = model.explore(2000000)
+  inline def explore(): List[Exploration] = model.explore(100000)
 
   /**
-    * Explores up to about `maxStates` states of each aggregate of the model and prints what it reached. It fails if a
-    * rule breaks or a command throws, with the shortest sequence of commands that leads to it. An exploration that stops
-    * at the limit prints a warning and doesn't fail, since the states of many aggregates have no end, such as those of a
-    * balance.
+    * Prints a summary for each aggregate. A broken invariant or a command that throws fails the test with the
+    * sequence of commands that led to it. Reaching `maxStates` for an aggregate only prints a warning.
     */
   inline def check(maxStates: Int): Unit = Explorer.check(model.explore(maxStates))
 
   /**
-    * Checks up to about 2,000,000 states of each aggregate of the model.
+    * Checks up to about 100,000 states of each aggregate of the model.
     */
-  inline def check(): Unit = model.check(2000000)
+  inline def check(): Unit = model.check(100000)
 }
 
 extension (aggregate: Decider) {
 
   /**
-    * Explores one instance of `aggregate`, whose id is the first sample of its type. It sends every sample command with
-    * every sample context to each state that it reaches, and checks the invariants on each state, each accepted command
-    * and each event.
+    * Checks one instance with sample commands and contexts. Its id is the first value of the [[Sample]] for its
+    * id type. The clock stays at 1970-01-01T00:00:00Z. Use [[TestRuntime]] to test rules that depend on time passing.
     *
-    * It only reaches the states that the [[Sample]]s lead to, so a rule may still break with other values. Each command
-    * reads 1970-01-01T00:00:00Z as `now`, so test the rules that depend on time with the `advance` of a
-    * [[TestRuntime]].
+    * Up to three searches share `maxStates`. They try individual field values, pairs and then combinations of all
+    * fields. Each search starts from the initial state and tries shorter sequences first. The first search to find
+    * a failure stops the exploration.
     *
-    * It ends once no command leads to a new state. It stops before that once it has reached more than `maxStates`
-    * states, and the summary then has a warning. A state that keeps a list of what it was sent can reach that many
-    * quickly. With fewer samples, the exploration goes further. A higher `maxStates` takes more time and memory.
-    *
-    * It uses all the processors, so several threads run the commands and the invariants at once.
+    * Commands and invariants run in parallel. Check sizes before allocating memory since commands can receive
+    * values as large as `Int.MaxValue`.
     */
-  inline def explore(maxStates: Int = 2000000): Exploration =
+  inline def explore(maxStates: Int = 100000): Exploration =
     Explorer.explore(aggregate)(
       Sample.of[aggregate.Id].first,
-      Sample.of[aggregate.AnyCommand].values,
-      Sample.of[aggregate.Context].values,
+      Sample.of[aggregate.AnyCommand],
+      Sample.of[aggregate.Context],
       maxStates
     )
 
   /**
-    * Explores `aggregate` and prints what it reached. It fails if a rule breaks or a command throws, with the shortest
-    * sequence of commands that leads to it. An exploration that stops at the limit prints a warning and doesn't fail.
+    * Prints the summary of `explore` and fails the test with the sequence of commands if an invariant fails or a
+    * command throws. Reaching `maxStates` only prints a warning.
     */
-  inline def check(maxStates: Int = 2000000): Unit = Explorer.check(List(aggregate.explore(maxStates)))
+  inline def check(maxStates: Int = 100000): Unit = Explorer.check(List(aggregate.explore(maxStates)))
 }

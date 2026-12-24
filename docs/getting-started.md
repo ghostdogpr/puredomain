@@ -165,7 +165,7 @@ class BankSpec extends munit.FunSuite {
   }
 
   test("the balance is never negative") {
-    Bank.check(maxStates = 10_000)
+    Bank.check()
   }
 }
 ```
@@ -176,22 +176,21 @@ Run the tests.
 scala test .
 ```
 
-Both tests should pass. You'll also see a warning about the limit of 10,000 states. Starting at zero, `Bank.check` tries sample deposits and withdrawals from each balance it reaches. The balance can grow forever, so we gave the search a limit. A passing check means the invariant held for the states it visited.
+Both tests should pass. You'll also see a [warning about the state limit](./invariants.md#reading-the-result). Starting at zero, `Bank.check()` tries sample deposits and withdrawals from each balance it reaches. Deposits can keep increasing the balance forever, so the search stops at its limit. The invariant held for every balance it visited.
 
 ### Can a deposit overdraw the account?
 
-Remove `mustBePositive(amount)` from the `Deposit` case only and run `scala test .` again. Alice's test still passes. The second test fails and shows the shortest sequence of commands Crucible found that breaks the rule.
+Remove `mustBePositive(amount)` from the `Deposit` case only and run `scala test .` again. Alice's test still passes. The second test fails and shows how to overdraw the account.
 
 ```text
-Account AccountId(a) breaks "the balance is never negative"
-after 1 command:
+Account AccountId(a) breaks "the balance is never negative" after 1 command:
      State(0)
   1. Deposit(-1) → State(-1)
 ```
 
 Without that check, a single deposit was enough to overdraw the account. The bank added a negative amount to a balance of zero.
 
-Where did `-1` come from? Crucible chooses samples from the types of your commands. The amount is an `Int`, so by default it tries 0, 1, 2 and -1 for both deposits and withdrawals.
+Where did `-1` come from? It's one of the [default samples](./invariants.md#choosing-samples) for an `Int`. Crucible also tries the smallest and largest `Int` values and looks for amounts where the bank starts or stops accepting a request.
 
 Put `mustBePositive(amount)` back and run the tests again. The testkit checks the invariant. The running application doesn't, so it relies on `handle` to reject negative deposits.
 
@@ -322,7 +321,7 @@ class BankSpec extends munit.FunSuite {
   }
 
   test("the balance is never negative") {
-    Bank.check(maxStates = 10_000)
+    Bank.check()
   }
 }
 ```

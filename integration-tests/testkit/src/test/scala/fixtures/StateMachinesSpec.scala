@@ -360,8 +360,8 @@ class StateMachinesSpec extends munit.FunSuite {
       assert(Player.mermaid.contains("Playing --> Done : Stop"), Player.mermaid)
       Player.explore().summary
     }
-    // The samples of tracks are 0, 1, 2 and -1.
-    assertEquals(explorePlayer(tracks = 0), "Player a: reached 4 states with the supplied samples. No new states after 2 commands.")
-    assertEquals(explorePlayer(tracks = 2), "Player a: reached 6 states with the supplied samples. No new states after 2 commands.")
+    // The samples of tracks are 0, 1, 2, -1 and the smallest Int.
+    assertEquals(explorePlayer(tracks = 0), "Player a: reached 5 states with the supplied samples. No new states after 2 commands.")
+    assertEquals(explorePlayer(tracks = 2), "Player a: reached 7 states with the supplied samples. No new states after 2 commands.")
   }
 }

@@ -49,11 +49,10 @@ onCommand("a paid order never changes") {
 
 Suppose someone changes `Cancel` to accept any order that has been checked out. A test that cancels an unpaid order still passes. What about an order that's already been paid for?
 
-Crucible's `check` tries sequences of sample commands and reports the shortest one it finds that breaks a rule.
+[`check`](./invariants.md#searching-for-a-violation) tries sequences of commands. Here's what it finds with that change and a few samples from the shop, omitting the state after each step.
 
 ```
-Order OrderId(42) breaks "a paid order never changes"
-after 4 commands:
+Order OrderId(42) breaks "a paid order never changes" after 4 commands:
   1. Customer(ann): AddItem(Sku(tea),1,Money(450))
   2. Customer(ann): CheckOut
   3. Customer(ann): Pay(pay-42)
