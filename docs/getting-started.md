@@ -351,5 +351,5 @@ import crucible.runtime.*
 
 ## Next steps
 
-- [Why Crucible?](/why-crucible) uses an online shop to show what you gain with Crucible and when it's a good fit.
-- [Modelling your business](/modelling) builds a booking system step by step, including a view and a policy.
+- [Why Crucible?](./why-crucible.md) uses an online shop to show what you gain with Crucible and when it's a good fit.
+- [Modelling your business](./modelling.md) builds a booking system step by step, including a view and a policy.

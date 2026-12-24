@@ -15,7 +15,7 @@ sbt examplesDirect/run
 
 This runs the [Ox server](https://github.com/ghostdogpr/crucible/tree/main/examples/app/direct). To try the [ZIO server](https://github.com/ghostdogpr/crucible/tree/main/examples/app/zio), use `sbt examplesZio/run` in the second line. Both run the same [business rules](https://github.com/ghostdogpr/crucible/tree/main/examples/domain/src/main/scala/shop).
 
-When you see `The shop is open on http://localhost:8080`, open a second terminal for the requests below. The server trusts the `Customer` header and passes the customer's identity to `Order` as its [context](/aggregates#identity-and-context).
+When you see `The shop is open on http://localhost:8080`, open a second terminal for the requests below. The server trusts the `Customer` header and passes the customer's identity to `Order` as its [context](./aggregates.md#identity-and-context).
 
 ::: warning Starting with an empty shop
 Leftover stock can change who gets charged. If you've used the shop before, you can start fresh by **deleting all data in the example database**. Stop the server with Ctrl+C, run `docker compose down --volumes` from the repository root and repeat the two startup commands.
@@ -68,15 +68,15 @@ curl -X POST localhost:8080/orders/101/checkout \
 }
 ```
 
-The [checkout endpoint](https://github.com/ghostdogpr/crucible/blob/main/examples/app/direct/src/main/scala/shop/app/ShopRoutes.scala) sends `CheckOut` to order 101. The order emits `Placed` and [replies](/aggregates#commands-and-replies) with the receipt above.
+The [checkout endpoint](https://github.com/ghostdogpr/crucible/blob/main/examples/app/direct/src/main/scala/shop/app/ShopRoutes.scala) sends `CheckOut` to order 101. The order emits `Placed` and [replies](./aggregates.md#commands-and-replies) with the receipt above.
 
-A [policy](/policies) called [`Fulfillment`](https://github.com/ghostdogpr/crucible/blob/main/examples/domain/src/main/scala/shop/Fulfillment.scala) handles `Placed` in the background. It reserves the box, then charges Ann. Look for this line in the server terminal.
+A [policy](./policies.md) called [`Fulfillment`](https://github.com/ghostdogpr/crucible/blob/main/examples/domain/src/main/scala/shop/Fulfillment.scala) handles `Placed` in the background. It reserves the box, then charges Ann. Look for this line in the server terminal.
 
 ```text
 The bank charges ann 450 cents for 101.
 ```
 
-Once the bank accepts the charge, `Fulfillment` marks the order as paid. In response to `Paid`, the policy records the sale and asks the [delivery state machine](/state-machines) to prepare the order.
+Once the bank accepts the charge, `Fulfillment` marks the order as paid. In response to `Paid`, the policy records the sale and asks the [delivery state machine](./state-machines.md) to prepare the order.
 
 Read Ann's order. Repeat this request until you see `"status":"paid"` and `"delivery":"ready"`.
 
@@ -112,12 +112,12 @@ If the status is still `placed`, repeat the read. Here's what you'll see once `F
 For both orders, `Fulfillment` asks the same [`Inventory` instance](https://github.com/ghostdogpr/crucible/blob/main/examples/domain/src/main/scala/shop/Inventory.scala) to reserve the tea. Ann's reservation took the last box, so `Inventory` refuses Bob's with `OutOfStock`. `Fulfillment` cancels his order without calling the bank. Only Ann's charge appears in the server terminal.
 
 ::: tip Try the checkout again
-Repeat Bob's checkout with the [same idempotency key](/runtime#retrying-a-request). You'll get the original receipt, even though the order is now cancelled.
+Repeat Bob's checkout with the [same idempotency key](./runtime.md#retrying-a-request). You'll get the original receipt, even though the order is now cancelled.
 :::
 
 ## Count the sales
 
-The [`Sales` view](https://github.com/ghostdogpr/crucible/blob/main/examples/domain/src/main/scala/shop/Sales.scala) counts boxes as `Inventory` reserves and sells them. Once the [view catches up](/events-and-views#reading-a-view), you should see one sale and no outstanding reservations.
+The [`Sales` view](https://github.com/ghostdogpr/crucible/blob/main/examples/domain/src/main/scala/shop/Sales.scala) counts boxes as `Inventory` reserves and sells them. Once the [view catches up](./events-and-views.md#reading-a-view), you should see one sale and no outstanding reservations.
 
 ```sh
 curl localhost:8080/items/tea/sales -H 'Customer: warehouse'
@@ -131,14 +131,16 @@ Press Ctrl+C in the server terminal. An exit code of 130 is normal here. Run `do
 
 ## Explore the rules
 
-What if Ann and Bob check out at the same time? [Concurrent commands](/runtime#concurrent-commands) follows both reservations as they compete for the last box.
+For a walkthrough that goes beyond checkout, [pack, ship and return an order](https://github.com/ghostdogpr/crucible/blob/main/examples/README.md) and watch the bank issue a refund.
+
+What if Ann and Bob check out at the same time? [Concurrent commands](./runtime.md#concurrent-commands) follows both reservations as they compete for the last box.
 
 [`ShopStories.scala`](https://github.com/ghostdogpr/crucible/blob/main/examples/domain/src/test/scala/shop/ShopStories.scala) takes Bob's order a step further. What if the shop has already reserved his tea when it discovers there aren't enough mugs? The test checks that the tea goes back into stock.
 
-You can run the shop's [tests](/testing) without Postgres or either server.
+You can run the shop's [tests](./testing.md) without Postgres or either server.
 
 ```sh
 sbt examplesDomain/test
 ```
 
-The suite also runs `Shop.check(maxStates = 100_000)` to look for [invariant violations](/invariants). Expect a warning when it reaches that limit. The states it explored passed the checks, but it stopped before exploring every reachable state.
+The suite also runs `Shop.check(maxStates = 100_000)` to look for [invariant violations](./invariants.md). Expect a warning when it reaches that limit. The states it explored passed the checks, but it stopped before exploring every reachable state.

@@ -2,7 +2,7 @@
 
 Keep the business rules in a `domain` module and the code that runs them in an `app` module. That gives the compiler a clear boundary. You can require safe Scala throughout the domain and still use libraries for HTTP, database connections and logging in the application.
 
-Use Scala 3.9 or later and JDK 21 or later. For a single project with Scala CLI, follow [Getting started](/getting-started#set-up-the-project).
+Use Scala 3.9 or later and JDK 21 or later. For a single project with Scala CLI, follow [Getting started](./getting-started.md#set-up-the-project).
 
 ## An sbt build
 
@@ -35,7 +35,7 @@ The [example shop](https://github.com/ghostdogpr/crucible/tree/main/examples) il
 | Directory | What to put there |
 | --- | --- |
 | `domain/src/main/scala` | The aggregates, views, policies, capability traits such as `Payments` and the `Shop` model. |
-| `domain/src/test/scala` | [Tests](/testing), fake services and [samples for `check`](/invariants#choosing-samples). |
+| `domain/src/test/scala` | [Tests](./testing.md), fake services and [samples for `check`](./invariants.md#choosing-samples). |
 | `app/src/main/scala` | The implementation of `Payments`, the store, the runtime and the server that handles requests. |
 
 Safe mode applies to every main source file in `domain`, so you can omit `import scala.language.experimental.safe` from those files. Tests can use mutable fakes.
@@ -44,13 +44,13 @@ From the project root, run `sbt domain/test` to test the rules. Once the applica
 
 ## Where to declare the model
 
-Define aggregates, state machines, views and policies at the top level or inside an object. Give each a distinct name, even across packages. The runtime [uses those names in the store](/deploying-changes#names-and-keys).
+Define aggregates, state machines, views and policies at the top level or inside an object. Give each a distinct name, even across packages. The runtime [uses those names in the store](./deploying-changes.md#names-and-keys).
 
-Let Scala infer the type of [the `Shop` model](/events-and-views#reading-a-view). It records exactly which objects belong to it so the compiler can check calls to the runtime. The shop declares `type Shop = Shop.type` alongside the `val` so the application can write `Runtime[Shop]` in method signatures.
+Let Scala infer the type of [the `Shop` model](./events-and-views.md#reading-a-view). It records exactly which objects belong to it so the compiler can check calls to the runtime. The shop declares `type Shop = Shop.type` alongside the `val` so the application can write `Runtime[Shop]` in method signatures.
 
 ## Choosing the application dependencies
 
-`crucible-runtime` includes an in-memory store. To use [Postgres](/runtime#using-postgres), add `crucible-postgres` and a JDBC driver to `app`. For a connection pool with HikariCP, replace the `libraryDependencies` setting in `app` with this one.
+`crucible-runtime` includes an in-memory store. To use [Postgres](./runtime.md#using-postgres), add `crucible-postgres` and a JDBC driver to `app`. For a connection pool with HikariCP, replace the `libraryDependencies` setting in `app` with this one.
 
 ```scala ignore
 libraryDependencies ++= Seq(
@@ -61,6 +61,6 @@ libraryDependencies ++= Seq(
 )
 ```
 
-For [ZIO](/runtime#zio), add `"com.github.ghostdogpr" %% "crucible-zio" % crucibleVersion` to the same list. [Ox](/runtime#ox) works with the direct runtime.
+For [ZIO](./runtime.md#zio), add `"com.github.ghostdogpr" %% "crucible-zio" % crucibleVersion` to the same list. [Ox](./runtime.md#ox) works with the direct runtime.
 
 `crucible-core` also runs on Scala.js and Scala Native. You can share the domain with a client on those platforms and keep the testkit and the application runtime on the JVM.

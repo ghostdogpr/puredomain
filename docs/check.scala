@@ -13,7 +13,7 @@ import com.kubuszok.scalaclimdspec.testSnippets
 // their page, which scala-cli-md-spec compiles and tests with Scala CLI. The other blocks must be excerpts of the example
 // of a page or of the shop in `examples/domain`, unless they are marked with `ignore`.
 @main def check(version: String): Unit = {
-  val pages  = list("docs", ".md").map(Page.read)
+  val pages  = (Path.of("README.md") :: list("docs", ".md")).map(Page.read)
   val shop   = list("examples/domain/src/main/scala/shop", ".scala").map(path => Page.lines(Files.readString(path)))
   val files  = shop ++ pages.flatMap(_.files)
   val errors = pages.flatMap(_.errors(files))

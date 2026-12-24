@@ -33,7 +33,7 @@ If you've done event storming, you'll recognise the aggregates, commands, events
 
 ## Compile-time safety
 
-You can read `checkOut` without wondering whether a method it calls charges the customer's card. With [one import](/getting-started#no-side-effects), the compiler checks that your rules are pure. A database call, a request to a payment provider or even a `println` in your rules won't compile.
+You can read `checkOut` without wondering whether a method it calls charges the customer's card. With [one import](./getting-started.md#no-side-effects), the compiler checks that your rules are pure. A database call, a request to a payment provider or even a `println` in your rules won't compile.
 
 The types also tell you what each operation can do. A query can read an order but can't change it. A command can only refuse a request for the reasons in its type. If you add a new reason to refuse checkout, the compiler makes you account for it in `CheckoutError`.
 
@@ -82,7 +82,7 @@ Crucible runs inside your application. It handles concurrent updates, scheduling
 
 When a customer checks out, Crucible saves the order, the deadline and the work triggered by checkout in a single write. If the server crashes just after returning the receipt, another server sharing the store can pick up the work.
 
-If the payment provider times out and the call throws, the runtime retries the policy. Each attempt supplies the same key for the same call. You can pass it to a provider that supports idempotency keys to avoid charging twice. If retries run out, you can inspect the failed work and replay it later.
+If the payment provider times out and the call throws, the runtime retries the policy. Each attempt supplies the same key for the same call. You can pass it to a provider that supports idempotency keys to avoid charging twice. If the provider has no way to recognise a repeated charge, you can [make a single attempt and flag the payment for review](./policies.md#when-a-policy-gives-up).
 
 ## When to use Crucible
 
@@ -90,8 +90,8 @@ Crucible is a good fit for applications where business rules matter. Orders, pay
 
 The more rules you have, and the more often they change, the more valuable it becomes to have them in one place, expressed clearly and checked automatically. This is especially useful when several developers or AI agents work on the same codebase.
 
-You can start with a single [aggregate](/aggregates). As your application grows, Crucible can also take care of concurrency, deadlines, persistence and coordination with external services.
+You can start with a single [aggregate](./aggregates.md). As your application grows, Crucible can also take care of concurrency, deadlines, persistence and coordination with external services.
 
 There are two trade-offs to consider. A command changes one aggregate instance at a time, and you read data by id or through predefined views. If your application mostly reads and writes records, there's less to gain.
 
-[Get started](/getting-started) with a bank account or see how to [model a booking system](/modelling).
+[Get started](./getting-started.md) with a bank account or see how to [model a booking system](./modelling.md).

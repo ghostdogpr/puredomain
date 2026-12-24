@@ -6,6 +6,17 @@ Ann books a place for Saturday. A minute later, Ben tries to book the same lesso
 
 Let's write those rules, then give members a list of their lessons and send them a confirmation when they book. You can run the [complete example](#the-complete-example) with Scala CLI.
 
+## Set up the project
+
+To follow along, use Scala CLI with JDK 21 or later. Create an empty directory and save these settings as `project.scala` inside it. Keep all three files in this directory.
+
+```scala
+//> using scala 3.10.1
+//> using dep com.github.ghostdogpr::crucible-core:@VERSION@
+//> using test.dep com.github.ghostdogpr::crucible-testkit:@VERSION@
+//> using test.dep org.scalameta::munit:1.3.7
+```
+
 ## What can a member ask for?
 
 Start with the requests the club has to answer. Each one is a **command**.
@@ -29,7 +40,7 @@ enum Party(val size: Int) {
 }
 ```
 
-The first import turns on Scala's [safe mode](/getting-started#no-side-effects) for this file. We'll put the commands and the reasons for refusing them inside an object called `Lesson`, which we'll define shortly.
+The first import turns on Scala's [safe mode](./getting-started.md#no-side-effects) for this file. We'll put the commands and the reasons for refusing them inside an object called `Lesson`, which we'll define shortly.
 
 ```scala
 case class AlreadyBooked()
@@ -130,7 +141,6 @@ override val invariants = List(
 In `ClubSpec.test.scala`, ask the testkit to find a way to break the invariant. Starting from an empty lesson, `check` tries sequences of commands. It derives the commands from `Command` and `Party`.
 
 ```scala
-import crucible.CallKey
 import crucible.testkit.*
 
 class ClubSpec extends munit.FunSuite {
@@ -152,7 +162,7 @@ class ClubSpec extends munit.FunSuite {
 
 The two `given` definitions are optional. The testkit can derive samples for `LessonId` and `Member` too. We supply our own so the report uses Saturday, Ann and Ben.
 
-Try replacing `state.free >= party.size` with `state.free > 0` in the [complete example](#the-complete-example) and run `scala test .`. Here's what `check` found with the old rule.
+Run `scala test .` in the project directory. The test should pass. Now replace `state.free >= party.size` with `state.free > 0` in `Club.scala` and run it again. Here's what `check` finds with the old rule.
 
 ```
 Lesson LessonId(Saturday) breaks "at most two players per lesson" after 2 commands:
@@ -161,7 +171,7 @@ Lesson LessonId(Saturday) breaks "at most two players per lesson" after 2 comman
   2. Member(Ben): Book(Pair) → State(Map(Member(Ann) -> Solo, Member(Ben) -> Pair))
 ```
 
-We didn't tell `check` who should book first or how many places to ask for. It found the shortest way to put three players in the lesson. The [test we write below](#trying-it-together) also fails because it plays out this very sequence.
+We didn't tell `check` who should book first or how many places to ask for. It found the shortest way to put three players in the lesson.
 
 Restore `state.free >= party.size` and run the tests again. With these samples, `check` reaches six states and finds no violation. There's one empty lesson, four ways for a single member to book (Ann or Ben, alone or with a friend) and one way for both members to book (two solos).
 
@@ -221,7 +231,7 @@ Finish `Club.scala` with a **model** that lists the parts that run together. The
 val Club = Model(Lesson)(MyLessons, ConfirmBookings)
 ```
 
-`Lesson.check()` explored the rules of a single lesson. Let's now test what Ann and Ben see. `TestRuntime` runs the model in memory. Inside `ClubSpec`, add an implementation of `Mail` that records each confirmation.
+`Lesson.check()` explored the rules of a single lesson. Let's now test what Ann and Ben see. `TestRuntime` runs the model in memory. Add `import crucible.CallKey` at the top of `ClubSpec.test.scala`. Inside `ClubSpec`, add an implementation of `Mail` that records each confirmation.
 
 ```scala
 class FakeMail extends Mail {
@@ -232,35 +242,31 @@ class FakeMail extends Mail {
 }
 ```
 
-In a second test in `ClubSpec`, send Ann's and Ben's requests to the same lesson.
+Add a second test in `ClubSpec`. Ann books first, Ben tries to book a pair and Ann cancels. Only then can Ben book both places.
 
 ```scala
-val mail = new FakeMail
-val club = TestRuntime(Club, mail)
+test("Ben can book once Ann cancels") {
+  val mail = new FakeMail
+  val club = TestRuntime(Club, mail)
 
-assertEquals(club.send(Lesson(saturday, Book(Party.Solo)), ann), Right(1))
-val refused = club.send(Lesson(saturday, Book(Party.Pair)), ben)
-assertEquals(refused, Left(Lesson.NotEnoughRoom(1)))
-assertEquals(club.read(MyLessons(ann)), Set(saturday))
-assertEquals(club.read(MyLessons(ben)), Set.empty[LessonId])
-assertEquals(mail.sent, List((ann, saturday, Party.Solo)))
+  assertEquals(club.send(Lesson(saturday, Book(Party.Solo)), ann), Right(1))
+  val refused = club.send(Lesson(saturday, Book(Party.Pair)), ben)
+  assertEquals(refused, Left(Lesson.NotEnoughRoom(1)))
+  assertEquals(club.read(MyLessons(ann)), Set(saturday))
+  assertEquals(club.read(MyLessons(ben)), Set.empty[LessonId])
+  assertEquals(mail.sent, List((ann, saturday, Party.Solo)))
+
+  assertEquals(club.send(Lesson(saturday, Cancel), ann), Right(()))
+  assertEquals(club.send(Lesson(saturday, Book(Party.Pair)), ben), Right(0))
+  assertEquals(club.read(MyLessons(ann)), Set.empty[LessonId])
+  assertEquals(club.read(MyLessons(ben)), Set(saturday))
+  assertEquals(mail.sent, List((ann, saturday, Party.Solo), (ben, saturday, Party.Pair)))
+}
 ```
 
-`send` takes a request and the member making it. It returns the reply in a `Right` or the refusal in a `Left`. `read` returns the current value for a key in a view. Here the key is the member whose lessons we want to see.
+`send` returns the reply in a `Right` or the refusal in a `Left`. `read` looks up a member's lessons in the view. The test runtime handles each booking's events before `send` returns, so we can check the lessons and confirmations straight away.
 
-The test runtime handles the booking's events before `send` returns, so we can check the list of lessons and the confirmations in `mail.sent` straight away.
-
-Now Ann cancels and Ben tries again.
-
-```scala
-assertEquals(club.send(Lesson(saturday, Cancel), ann), Right(()))
-assertEquals(club.send(Lesson(saturday, Book(Party.Pair)), ben), Right(0))
-assertEquals(club.read(MyLessons(ann)), Set.empty[LessonId])
-assertEquals(club.read(MyLessons(ben)), Set(saturday))
-assertEquals(mail.sent, List((ann, saturday, Party.Solo), (ben, saturday, Party.Pair)))
-```
-
-Saturday has moved from Ann's list to Ben's. The club has sent two confirmations, one for each successful booking.
+Run `scala test .` again. Both tests should pass. Saturday has moved from Ann's list to Ben's. The club has sent two confirmations, one for each successful booking.
 
 ## The complete example
 
@@ -421,6 +427,6 @@ Her list still shows Saturday once. The second booking replaces the first one in
 
 ### Further reading
 
-- To explore what a lesson can do when it receives a command, see [Aggregates](/aggregates).
-- To follow a booking after the lesson accepts it, see [Events and views](/events-and-views) and [Policies](/policies).
-- To choose the samples and limits for `check`, see [Invariants](/invariants).
+- To explore what a lesson can do when it receives a command, see [Aggregates](./aggregates.md).
+- To follow a booking after the lesson accepts it, see [Events and views](./events-and-views.md) and [Policies](./policies.md).
+- To choose the samples and limits for `check`, see [Invariants](./invariants.md).

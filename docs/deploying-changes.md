@@ -8,15 +8,17 @@ Crucible uses the names of aggregates, state machines, views and policies in the
 
 `Aggregate` and `StateMachine` store the latest state, while `EventSourced` stores a history under a different key. Switching between these storage formats requires migrating existing instances.
 
-Names also identify unfinished work. A runtime that only knows a renamed `Fulfillment` won't pick up pending payments or list dead letters under its old name. Renaming `Order` leaves scheduled cancellations and command receipts behind. Account for outstanding work before renaming or removing a component.
+Names also identify unfinished work. A runtime that only knows a renamed `Fulfillment` won't pick up pending payments or list dead letters under its old name. Renaming `Order` leaves scheduled cancellations and the [saved outcomes of commands sent with an id](./runtime.md#retrying-a-request) behind. Account for outstanding work before renaming or removing a component.
 
 Within an aggregate or view, the runtime looks up an instance id or view key by its **exact JSON text**. Adding a field to `Sku` can change the key for tea, even if the field is optional and the new code can decode old values.
 
 Equal keys must produce identical text. The derived codecs can't guarantee that for `Set`, `Map`, `BigDecimal`, `Double` or `Float`. For example, two equal sets can list their elements in different orders. If an id or key contains one of these types, give it a stable encoding and test it.
 
+If you [rename the Postgres tables](./runtime.md#choosing-table-names), plan for downtime so all servers switch together.
+
 ## Testing stored values
 
-The runtime derives JSON codecs with jsoniter-scala where you create the runtime. To control how it stores a type `A`, provide a `JsonValueCodec[A]` there. You can put compatibility tests in `domain/src/test/scala` with the testkit. If the application supplies custom codecs, run the tests in `app` with those codecs in scope. If you use MUnit there, add the same test dependency as in [`domain`](/project-setup#an-sbt-build).
+The runtime derives JSON codecs with jsoniter-scala where you create the runtime. To control how it stores a type `A`, provide a `JsonValueCodec[A]` there. You can put compatibility tests in `domain/src/test/scala` with the testkit. If the application supplies custom codecs, run the tests in `app` with those codecs in scope. If you use MUnit there, add the same test dependency as in [`domain`](./project-setup.md#an-sbt-build).
 
 Keep examples of the JSON written by the released application. Test that the next version can read them and that the values still mean the same thing. For ids and keys, also check what the new version writes.
 
@@ -44,10 +46,10 @@ Look beyond the types the application reads on startup. A customer might retry a
 | --- | --- |
 | Current state of an `Aggregate` or `StateMachine` | Load an existing instance and send its next command. Changing `initial` affects instances with no saved state. |
 | History of an `EventSourced` aggregate | Run old events through the new `evolve`. A change to `initial` or `evolve` can change the state the same history produces. |
-| A [command sent with an id](/runtime#retrying-a-request) | Retry both an accepted and a refused request. Removing or renaming a refusal type breaks retries of requests that returned that refusal. The runtime looks it up by name. |
-| A view's values | Check that you can still read existing values or [rebuild the view](/events-and-views#adding-or-changing-a-view). Rebuilding requires a history for every source. |
-| A [deadline](/time-and-deadlines#when-the-deadline-arrives) | The stored command and context must still decode. The rules in the version that runs the command decide what happens. |
-| A policy waiting to retry, or a [dead letter](/policies#dead-letters) | Check that the policy can still handle the old event. Keep the [order of commands and external calls](/policies#keeping-keys-stable) stable across attempts. |
+| A [command sent with an id](./runtime.md#retrying-a-request) | Retry both an accepted and a refused request. Removing or renaming a refusal type breaks retries of requests that returned that refusal. The runtime looks it up by name. |
+| A view's values | Check that you can still read existing values or [rebuild the view](./events-and-views.md#adding-or-changing-a-view). Rebuilding requires a history for every source. |
+| A [deadline](./time-and-deadlines.md#when-the-deadline-arrives) | The stored command and context must still decode. The rules in the version that runs the command decide what happens. |
+| A policy waiting to retry, or a [dead letter](./policies.md#dead-letters) | Check that the policy can still handle the old event. Keep the [order of commands and external calls](./policies.md#keeping-keys-stable) stable across attempts. |
 
 ## Rolling out a change
 
@@ -65,7 +67,7 @@ Test this in both directions. Have the new version load an old order. Then have 
 
 ## Background work during a rollout
 
-For views with a history, plan around [the rebuild window](/events-and-views#while-the-view-is-being-built). Wait until the new version can answer reads before directing those requests to it.
+For views with a history, plan around [the rebuild window](./events-and-views.md#while-the-view-is-being-built). Wait until the new version can answer reads before directing those requests to it.
 
 For a source without a history, an old server can miss sending events to a new view or to a case you just added. There's no history to fill that gap later. When both versions of the application write to the same view version, they also share its values. Both must preserve each other's data and agree on how to update it.
 
@@ -73,3 +75,5 @@ For policies, both the server that accepts the command and the one that handles 
 
 - **Adding a policy.** If you add a policy that responds to `Sold`, sales handled by servers without that policy never reach it. If every sale must count, pause those writes during the change or arrange to process the missing sales separately.
 - **Changing a policy.** Servers running different versions of the same policy can handle or retry each other's events. If you add a case for an existing event, an old server can take it, find no matching case and mark it handled. Make sure both versions can handle the work that arrives while they overlap.
+- **Moving a case to another policy.** If you move `Returned` from `Fulfillment` to [a separate refund policy](./policies.md#when-a-policy-gives-up), old and new servers could both issue a refund or both skip it. Pause returns, let pending refunds finish and resolve any dead letters for returns. Replace every server before accepting returns again.
+- **Disabling retries.** Switching to `Retries.none` can give an event that's already retrying one more attempt. Let pending work finish before switching. Runtimes that predate `onFailure` can run `on` again after another server has given up, so upgrade every server before relying on a single attempt.

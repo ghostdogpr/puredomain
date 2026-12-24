@@ -17,7 +17,9 @@ object ShopApp extends ZIOAppDefault {
       .provide(postgres, Bank.layer, shop)
 
   private val postgres: TaskLayer[Store] =
-    ZLayer.scoped(ZIO.fromAutoCloseable(ZIO.attemptBlocking(Settings.connect())).map(PostgresStore(_)))
+    ZLayer.scoped {
+      ZIO.fromAutoCloseable(ZIO.attemptBlocking(Settings.connect())).flatMap(pool => ZIO.attemptBlocking(PostgresStore(pool)))
+    }
 
   val shop: RLayer[Store & Bank, ZioRuntime[Shop]] =
     for {

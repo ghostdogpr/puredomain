@@ -2,7 +2,7 @@
 
 An **invariant** is a condition that must hold for every sequence of commands. For example, available stock must never go below zero, even if the shop adds a new way to reserve it.
 
-Declare invariants on the aggregate. Crucible checks them **only in tests**. In the application, [the rules in `handle`](/aggregates#reusable-rules) must refuse invalid commands.
+Declare invariants on the aggregate. Crucible checks them **only in tests**. In the application, [the rules in `handle`](./aggregates.md#reusable-rules) must refuse invalid commands.
 
 ## Choosing what to check
 
@@ -30,7 +30,7 @@ override val invariants = List(
 )
 ```
 
-Suppose the shop reserved three boxes of tea for an order. `Sell` removes the reservation. If the `Sold` event says two boxes, the inventory still looks right, but the [sales view](/events-and-views#defining-a-view) counts only two. The event invariant catches the mistake.
+Suppose the shop reserved three boxes of tea for an order. `Sell` removes the reservation. If the `Sold` event says two boxes, the inventory still looks right, but the [sales view](./events-and-views.md#defining-a-view) counts only two. The event invariant catches the mistake.
 
 Each rule applies only to the cases it matches. If `Sell` emits nothing, `onEvent` has nothing to check. To require an event, check `events` in `onCommand`.
 
@@ -38,13 +38,13 @@ Both `onCommand` and `onEvent` can read `id`, `context`, `now` and all the `even
 
 ## Searching for a violation
 
-[`TestRuntime`](/testing#checking-invariants) checks the commands you send in a test. To have the testkit choose the sequence, import `crucible.testkit.*` and call `Inventory.check()` in a test.
+[`TestRuntime`](./testing.md#checking-invariants) checks the commands you send in a test. To have the testkit choose the sequence, import `crucible.testkit.*` and call `Inventory.check()` in a test.
 
 `check` starts with the initial state and tries every sample command with every sample context. It repeats this for each new state it reaches, trying shorter sequences first. A refusal leaves the state unchanged. Only accepted commands and their events count for `onCommand` and `onEvent`.
 
-If an invariant returns `false` or throws, `check` fails the test with the rule's name and [the shortest sequence it found](/modelling#can-we-overbook-a-lesson). It also reports commands that throw. An `onState` rule can fail before the first command if the initial state is already invalid.
+If an invariant returns `false` or throws, `check` fails the test with the rule's name and [the shortest sequence it found](./modelling.md#can-we-overbook-a-lesson). It also reports commands that throw. An `onState` rule can fail before the first command if the initial state is already invalid.
 
-Calling `check` on a model explores one instance of each aggregate independently, using the first sample of its id type. Policies, views and deadlines don't run. The clock stays at `1970-01-01T00:00:00Z`, so a delivery can never become too old to return. Use [a test with `advance`](/time-and-deadlines#advancing-time-in-tests) for rules that depend on time passing.
+Calling `check` on a model explores one instance of each aggregate independently, using the first sample of its id type. Policies, views and deadlines don't run. The clock stays at `1970-01-01T00:00:00Z`, so a delivery can never become too old to return. Use [a test with `advance`](./time-and-deadlines.md#advancing-time-in-tests) for rules that depend on time passing.
 
 ## Choosing samples
 
@@ -82,7 +82,7 @@ Inventory Sku(tea): reached 66 states with the supplied samples. No new states a
 
 With one order and quantities of 10,000, there are eleven possible stock levels with no reservation, ten with 10,000 boxes reserved, and so on down to one with all 100,000 reserved. Reaching that last state takes ten restocks and ten reservations.
 
-A completed search covers every state reachable with those samples. For a [state machine](/state-machines), the summary also lists any states and transitions the samples never reached.
+A completed search covers every state reachable with those samples. For a [state machine](./state-machines.md), the summary also lists any states and transitions the samples never reached.
 
 By default, the testkit explores up to about two million states **per aggregate**. Set `maxStates` to change that limit. Raising the limit costs time and memory. Fewer samples can let the search go further within the same limit.
 

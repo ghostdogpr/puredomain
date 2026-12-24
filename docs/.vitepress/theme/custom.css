@@ -30,3 +30,26 @@
 .stack-badge:hover {
     color: var(--vp-c-brand-1);
 }
+
+@media (max-width: 639px) {
+    .vp-doc th,
+    .vp-doc td {
+        padding: 8px;
+        overflow-wrap: anywhere;
+    }
+
+    .vp-doc [class*='language-'] pre code {
+        width: 100%;
+        padding: 0 16px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+
+    .vp-doc pre code .line {
+        display: inline-block;
+        width: 100%;
+        padding-left: 4ch;
+        text-indent: -4ch;
+        vertical-align: top;
+    }
+}

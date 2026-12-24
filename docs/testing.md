@@ -6,7 +6,7 @@ Use `inspect` to see what one command would do. Use `send` to see what happens w
 
 ## Setting up a test
 
-Add [`crucible-testkit` to your test dependencies](/getting-started#set-up-the-project). Create a fresh runtime in each test so it starts with an empty store and its own clock.
+Add [`crucible-testkit` to your test dependencies](./getting-started.md#set-up-the-project). Create a fresh runtime in each test so it starts with an empty store and its own clock.
 
 To test just the rules of an order, use `TestRuntime(Model(Order))`. To include the `Fulfillment` policy and the `Sales` view, run the full `Shop` model. The policy needs a `Payments` implementation. You can give it a fake that records charges and lets you take the bank offline.
 
@@ -36,7 +36,7 @@ class TestPayments extends Payments {
 }
 ```
 
-An outage makes `charge` throw, so the runtime [retries the policy](/policies#retries). To simulate a declined card, return `Payment.Declined("insufficient funds")` instead. The shop will cancel the order. An unexpected refund fails the test immediately because the test runtime lets an uncaught `AssertionError` reach the test.
+An outage makes `charge` throw, so the runtime [retries the policy](./policies.md#retries). To simulate a declined card, return `Payment.Declined("insufficient funds")` instead. The shop will cancel the order. An unexpected refund fails the test immediately because the test runtime lets an uncaught `AssertionError` reach the test.
 
 ## Sending commands
 
@@ -107,7 +107,7 @@ assertEquals(shop.state(Inventory, tea).reservationOf(order), 3)
 
 ## Testing a retry
 
-Bring the bank back and [advance the test clock](/time-and-deadlines#advancing-time-in-tests) to the first retry, one second later. Check that the shop charged Ann once, marked the order as paid and moved the three boxes from reserved to sold.
+Bring the bank back and [advance the test clock](./time-and-deadlines.md#advancing-time-in-tests) to the first retry, one second later. Check that the shop charged Ann once, marked the order as paid and moved the three boxes from reserved to sold.
 
 ```scala ignore
 payments.isDown = false
@@ -118,10 +118,10 @@ assertEquals(status, Right(Order.Status.Paid("pay-42")))
 assertEquals(shop.read(Sales(tea)), Sales.Item(reserved = 0, sold = 3))
 ```
 
-To test a longer outage, leave the bank offline and advance past the last retry. The failed event should appear in [`shop.deadLetters`](/policies#dead-letters).
+To test a longer outage, leave the bank offline and advance past the last retry. The shop's policy has no recovery case, so the failed event should appear in [`shop.deadLetters`](./policies.md#dead-letters). If your policy handles the event in [`onFailure`](./policies.md#when-a-policy-gives-up), check what that case did instead.
 
 ## Checking invariants
 
-The test runtime checks the aggregate's [invariants](/invariants) before saving each accepted command, including scheduled commands and those sent by policies. If a rule fails, the test gets an `AssertionError` naming the rule. The runtime leaves that command unsaved.
+The test runtime checks the aggregate's [invariants](./invariants.md) before saving each accepted command, including scheduled commands and those sent by policies. If a rule fails, the test gets an `AssertionError` naming the rule. The runtime leaves that command unsaved.
 
-To have the testkit try other sequences, [run `check`](/invariants#searching-for-a-violation).
+To have the testkit try other sequences, [run `check`](./invariants.md#searching-for-a-violation).

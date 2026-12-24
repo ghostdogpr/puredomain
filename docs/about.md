@@ -2,7 +2,7 @@
 
 I'm [Pierre Ricadat](https://github.com/ghostdogpr), the creator and maintainer of Crucible.
 
-Crucible builds on [PureLogic](https://github.com/ghostdogpr/purelogic), my library for writing pure business rules in direct style. The [FAQ](/faq#what-s-the-difference-between-crucible-and-purelogic) explains how the two libraries differ.
+Crucible builds on [PureLogic](https://github.com/ghostdogpr/purelogic), my library for writing pure business rules in direct style. The [FAQ](./faq.md#what-is-the-difference-between-crucible-and-purelogic) explains how the two libraries differ.
 
 You can find my other Scala libraries in the [ghostdogpr stack](https://ghostdogpr.github.io/).
 

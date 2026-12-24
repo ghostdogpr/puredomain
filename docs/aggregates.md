@@ -46,7 +46,7 @@ An order starts open, with no customer and no items. Adding the first item assig
 
 ## Commands and replies
 
-Declare commands in an `enum Command[+E, +A]`. Each case specifies the reasons it can refuse a request (`E`) and its reply on success (`A`). The compiler checks both against the implementation in `handle`.
+Declare commands in an `enum Command[+E, +A]`. Each case specifies the reasons it can refuse a request (`E`) and its reply on success (`A`). The compiler checks both against the implementation in `handle`. The API documentation calls a refusal a *rejection*.
 
 Use a union type for multiple reasons. The shop names the combinations so it can reuse them.
 
@@ -58,11 +58,15 @@ type PaymentError  = NotYourOrder | NotPlaced | AlreadyPaid
 
 Here are three cases from the shop's `Command` enum.
 
-| Declaration | Result |
-| --- | --- |
-| `case RemoveItem(sku: Sku) extends Command[EditError, Unit]` | Removes an item if the caller can edit the order. |
-| `case CheckOut extends Command[CheckoutError, Receipt]` | Returns a receipt. An empty order is an additional reason for refusal. |
-| `case Pay(payment: String) extends Command[PaymentError, Unit]` | Records the payment if the order is placed and unpaid and belongs to the caller. |
+```scala
+case RemoveItem(sku: Sku)                           extends Command[EditError, Unit]
+case CheckOut                                       extends Command[CheckoutError, Receipt]
+case Pay(payment: String)                           extends Command[PaymentError, Unit]
+```
+
+- `RemoveItem` removes an item if the caller can edit the order.
+- `CheckOut` returns a receipt. It can also refuse an empty order.
+- `Pay` records a payment if the caller owns the order and its status is `Placed`.
 
 Use `Nothing` for a command that can't refuse and `Unit` for one that has no value to return. The shop's `Inventory.Command.Release` has both properties. If there's no reservation to release, it leaves the stock unchanged.
 
@@ -75,7 +79,7 @@ Define `def handle[E, A](command: Command[E, A]): Decide[E, A]` and match on the
 | `state` | The current state of this instance. |
 | `id` | The instance's id, of type `I`. |
 | `context` | The value of type `C` supplied by the caller. |
-| `now` | The [time of the decision](/time-and-deadlines#reading-the-clock) as a `java.time.Instant`. |
+| `now` | The [time of the decision](./time-and-deadlines.md#reading-the-clock) as a `java.time.Instant`. |
 
 Use `update` to apply a function to the current state, or `set(newState)` to replace it. Subsequent reads of `state` see the new value. The last expression in the case gives the reply.
 
@@ -119,7 +123,9 @@ Choose the helper's return type according to what it needs to do.
 | `Read[E, A]` | Read `state`, `id`, `context` and `now`. Return an `A` or refuse with `E`. |
 | `Decide[E, A]` | Also change state, emit events and schedule commands. |
 
-To test a rule across commands, such as "a paid order never changes", [declare an invariant](/invariants).
+For a long command, move the case body into a method with a concrete reply type, like `checkOut(): Decide[CheckoutError, Receipt]`. If you return the wrong value, the compiler can tell you it expected a `Receipt` instead of the generic `A` in `handle`.
+
+To test a rule across commands, such as "a paid order never changes", [declare an invariant](./invariants.md).
 
 ## Queries
 
@@ -136,17 +142,19 @@ Here `Id` is an alias for `OrderId`. A caller asks for the status with `shop.que
 
 A query sees the results of commands that have already returned, even on another server sharing the store. Another command can still arrive between the query and the caller's next request. Even if a query just returned `Status.Open`, `AddItem` has to check again.
 
-For a different way to look up the data, such as listing every order placed by one customer, use a [view](/events-and-views).
+For a different way to look up the data, such as listing every order placed by one customer, use a [view](./events-and-views.md).
 
 ## Events and deadlines
 
-To tell [views](/events-and-views) and [policies](/policies) what happened, define an `Event` type and call `emit` from the command handler.
+To tell [views](./events-and-views.md) and [policies](./policies.md) what happened, define an `Event` type and call `emit` from the command handler.
 
-Use `schedule` to [send a command to the same instance later](/time-and-deadlines#scheduling-a-command).
+Use `schedule` to [send a command to the same instance later](./time-and-deadlines.md#scheduling-a-command).
 
 ## Choosing between Aggregate and EventSourced
 
 Use `Aggregate` when the current state is enough. Crucible stores the latest state. A command can change the state without emitting an event. A new view receives only the events the aggregate emits from then on.
+
+If the rules depend on a fixed set of stages, consider a [state machine](./state-machines.md). It also stores just the current state.
 
 Use `EventSourced` when you need the history. Every state change goes through an event. Crucible keeps those events and can use them to populate a new view or rebuild an existing one. When an instance isn't in the cache, the runtime replays its history from `initial` to recover the current state.
 

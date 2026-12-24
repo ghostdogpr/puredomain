@@ -8,7 +8,7 @@ The [example shop](https://github.com/ghostdogpr/crucible/tree/main/examples/dom
 
 ## Reading the clock
 
-`now` is a `java.time.Instant` with millisecond precision. Rules and [state machine transitions](/state-machines#time-and-context) can read it too.
+`now` is a `java.time.Instant` with millisecond precision. Rules and [state machine transitions](./state-machines.md#time-and-context) can read it too.
 
 When the shop accepts a delivery's `Receive` command, it records `now` in the `Received` state. Later, `Return` compares its own `now` with the recorded time, `at`.
 
@@ -25,9 +25,9 @@ With `import crucible.*`, you can express durations in seconds, minutes, hours a
 
 For a delivery received at 10:00 UTC on 1 June, a return at 09:59 UTC on 15 June succeeds. At 10:00 UTC, `isBefore` is false and the shop refuses the return with `TooLate`.
 
-The clock belongs to the node handling the request. Clocks on different nodes can disagree, so timestamps alone can't tell you which of two commands ran first.
+The clock belongs to the server handling the request. Clocks on different servers can disagree, so timestamps alone can't tell you which of two commands ran first.
 
-A [view](/events-and-views#choosing-keys-and-sources) reads `time`, the `now` of the command that emitted the event. A [policy](/policies) has neither `now` nor `time`. If it needs to know when something happened, include that time in the event.
+A [view](./events-and-views.md#choosing-keys-and-sources) reads `time`, the `now` of the command that emitted the event. A [policy](./policies.md) has neither `now` nor `time`. If it needs to know when something happened, include that time in the event.
 
 ## Scheduling a command
 
@@ -61,7 +61,7 @@ The scheduled `Cancel` runs with the customer who checked out, so it passes `mus
 
 | Status when `Cancel` runs | Outcome |
 | --- | --- |
-| `Placed` | The order is cancelled and the [fulfillment policy](/policies#handling-the-outcome) releases the stock. |
+| `Placed` | The order is cancelled and the [fulfillment policy](./policies.md#handling-the-outcome) releases the stock. |
 | `Paid` | The order refuses `Cancel` with `AlreadyPaid`. |
 | `Cancelled` | The order refuses `Cancel` with `NotPlaced`. |
 

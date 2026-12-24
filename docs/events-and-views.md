@@ -2,7 +2,7 @@
 
 An **event** records something that happened when an aggregate accepted a command. A **view** uses events to maintain a value for each key.
 
-Use a [query](/aggregates#queries) when one instance already has the answer in its current state. Use a view when the answer depends on past events or combines information from several instances.
+Use a [query](./aggregates.md#queries) when one instance already has the answer in its current state. Use a view when the answer depends on past events or combines information from several instances.
 
 In the [example shop](https://github.com/ghostdogpr/crucible/tree/main/examples/domain/src/main/scala/shop), the query `Inventory.stock(tea)` tells you how much tea is available. The shop reserves tea at checkout and removes the reservation when the customer pays. `Inventory` keeps no running total of sales. The `Sales` view does.
 
@@ -21,7 +21,7 @@ enum Event {
 }
 ```
 
-The `Sell` case in `handle` looks up the quantity before [`evolve`](/aggregates#choosing-between-aggregate-and-eventsourced) removes the reservation.
+The `Sell` case in `handle` looks up the quantity before [`evolve`](./aggregates.md#choosing-between-aggregate-and-eventsourced) removes the reservation.
 
 ```scala
 case Command.Sell(order)              =>
@@ -88,7 +88,7 @@ The runtime updates views in the background. A read just after a command can sti
 
 Crucible saves the new counts and the view's progress together. If the runtime crashes and retries an update, the same sale still counts only once.
 
-In a [test](/testing#following-a-command-through-the-model), you can assert the counts immediately after `send`.
+In a [test](./testing.md#following-a-command-through-the-model), you can assert the counts immediately after `send`.
 
 ## Choosing keys and sources
 
@@ -120,7 +120,7 @@ Crucible preserves the order of events from one instance. Events from different 
 
 Each source determines how far back a new view can look.
 
-- An [`EventSourced` aggregate](/aggregates#choosing-between-aggregate-and-eventsourced) keeps its history. When you add `Sales`, Crucible fills it from the history of `Inventory`, so earlier sales count too.
+- An [`EventSourced` aggregate](./aggregates.md#choosing-between-aggregate-and-eventsourced) keeps its history. When you add `Sales`, Crucible fills it from the history of `Inventory`, so earlier sales count too.
 - An `Aggregate` or a `StateMachine` keeps only its current state. A new view receives events from commands handled by runtimes that include the view. It can't count earlier events from these sources.
 
 If you change what a view stores or computes, existing values still reflect the old definition. Raise the view's `version` to rebuild it from history. For the first change, add `override val version = 2` to the view. The runtime accepts a version above `1` only if **every** source is event-sourced.
@@ -131,6 +131,6 @@ Each runtime updates only the version it runs. If you restore an earlier definit
 
 Crucible reads the history twice, both for a new view and for a new version. Until the first pass finishes, `Runtime.read` for that view throws `RebuildInProgress`. Commands, queries and other views can continue.
 
-::: warning Stop old nodes within an hour
-Crucible schedules a second pass for one hour after the rebuild starts. It picks up events written by nodes still running the old code. The view can miss events those nodes write after the second pass.
+::: warning Stop old servers within an hour
+Crucible schedules a second pass for one hour after the rebuild starts. It picks up events written by servers still running the old code. The view can miss events those servers write after the second pass.
 :::
