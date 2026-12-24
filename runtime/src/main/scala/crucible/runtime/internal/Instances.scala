@@ -9,7 +9,7 @@ import scala.concurrent.duration.*
 import scala.util.{Failure, Success, Try}
 
 import crucible.{Call, Decider, Request, Step}
-import crucible.runtime.{Formats, IdReuse, Store, StoreFailure}
+import crucible.runtime.{Formats, IdReuse, Json, Store, StoreFailure}
 import crucible.runtime.Store.*
 import crucible.runtime.internal.Cache.Snapshot
 import crucible.runtime.internal.Records.{Batch, Deadline, Job, Receipt}
@@ -121,7 +121,9 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
     // outcome is saved. It then uses a newer cached state if there is one, and the stored state otherwise.
     @tailrec def settle(cached: Option[Current]): Either[E, A] = attempt(cached) match {
       case Some(outcome) => outcome
-      case None          => settle(cached.flatMap(old => cache.get(instance).filter(_.version > old.version)))
+      case None          =>
+        checkSender()
+        settle(cached.flatMap(old => cache.get(instance).filter(_.version > old.version)))
     }
 
     // Returns None if the command must be decided again, after a conflict or a failure on a cached state.
@@ -184,9 +186,21 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
         // Tests run the tasks in this order.
         val changes      =
           VectorMap(Key(content, instance) -> kept.copy(expect = Some(current.version))) ++ listing ++ receipts ++ (schedule ++ deliveries).flatten
-        (Snapshot(version, after), changes)
+        (Snapshot(version, after), whileClaimed(changes))
       }
       (outcome, write)
+    }
+
+    private def sender: Option[Claim] = as.flatMap(_.sender)
+
+    // The command can also wake the task that sends it.
+    private def whileClaimed(changes: Map[Key, Change]): Map[Key, Change] = sender.fold(changes) { claim =>
+      changes.updatedWith(claim.key)(change => Some(change.getOrElse(Change()).copy(expect = Some(claim.value.version))))
+    }
+
+    private def checkSender(): Unit = sender.foreach { claim =>
+      if (!store.get(Set(claim.key)).get(claim.key).exists(_.version == claim.value.version))
+        throw StoreFailure(new IllegalStateException("Another runtime has taken the task that sends this command."))
     }
 
     private def checkInvariants(step: aggregate.AnyStep): Unit =
@@ -215,10 +229,14 @@ final private[crucible] class Instances[D <: Decider](val aggregate: D)(
     // The outcome in the receipt, or a rejection if the receipt is the one of another command.
     private def firstOutcome(as: CommandId[E], first: String): Either[E, A] = {
       val kept   = Records.receipt.decode(first)
-      val isSame = formats.command.decode(kept.command) == command && formats.context.decode(kept.context) == context
+      val isSame = isText(kept.command, formats.command, command) && isText(kept.context, formats.context, context)
       // The receipt is that of the same command, so its outcome has the types of this one.
       if (isSame) formats.outcomes(command).decode(kept.rejection, kept.outcome).asInstanceOf[Either[E, A]]
       else Left(as.reject(IdReuse(name, id.toString, as.text)))
     }
+
+    // Compares the texts too, since a codec can read a value back as a different one.
+    private def isText[B](text: String, format: Json[B], value: B): Boolean =
+      Try(format.encode(value)).toOption.contains(text) || format.decode(text) == value
   }
 }

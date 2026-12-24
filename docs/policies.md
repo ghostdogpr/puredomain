@@ -158,6 +158,8 @@ If you extract a helper that sends commands or calls a capability, use `Handling
 
 If the last attempt fails or is interrupted, the runtime passes the original event to `onFailure`. Anything `on` already did still stands. A rejected command returns a `Left` for `on` to handle and doesn't trigger `onFailure` by itself.
 
+A server that can't reach the store for 30 seconds may lose its events to another server. An attempt that it's still running can't send commands any more, but it can still call external services, even while `onFailure` runs on the other server.
+
 Suppose the shop uses a separate service for returns that doesn't support idempotency keys. If it issues a refund but the reply never arrives, trying again could refund the customer twice. With `Retries.none`, the runtime runs `on` at most once per event, even after a crash.
 
 That setting applies to the whole policy. To use it just for returned parcels, move the `Returned` case out of `Fulfillment` and into a separate policy. Register the new policy alongside `Fulfillment`. If the shop is already live, [pause returns during the rollout](./deploying-changes.md#background-work-during-a-rollout) to avoid issuing a refund twice or missing it altogether.

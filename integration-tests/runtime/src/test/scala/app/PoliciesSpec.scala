@@ -282,6 +282,32 @@ abstract class PoliciesSpec extends RuntimeSuite {
     }
   }
 
+  test("a last attempt whose task another runtime has taken sends nothing after the onFailure of this runtime") {
+    val (shared, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
+    val (late, gate, steps)          = (shared.node(), new Gate, new Gate)
+    transfers.before = (_, amount) => if (amount == 10) gate.pass()
+    // Keeps the late runtime from taking the job again itself.
+    late.before = { case Call.Take if late.isHolding => steps.pass() }
+    val before                       = Runtime(PayingOnce, late, transfers, notices)
+    useRuntimes(before) {
+      before.send(Refund("ann", Ask(10)))
+      gate.waitUntilReached()
+      late.endLeases()
+      useRuntimes(Runtime(PayingOnce, shared.node(), transfers, notices)) {
+        eventually(notices.told.size, 1)
+        // What the late runtime does right after its send, whether the store refuses it or not.
+        def next = late.calls { case Call.Get | Call.Finish(_) => }
+        val done = next
+        gate.open()
+        eventually(next > done, true)
+        steps.open()
+        before.send(Refund("ann", Ask(20)))
+        eventually(before.query(Refund.transfers("ann")), List("t-ann-20"))
+        assertEquals(transfers.payments, List(("ann", 10), ("ann", 20)))
+      }
+    }
+  }
+
   test("a policy doesn't give up on an event that no case of on matches, even after a crash") {
     val (store, transfers) = (newStore(), FakeTransfers())
     val crashed            = new AtomicBoolean(false)

@@ -55,7 +55,7 @@ Suppose Ann tried to check out an empty order, then added tea. What happens if t
 
 The runtime stores the outcome of each identified command on that instance. These records don't expire. Order 43 can use `req-7` independently of order 42. Without a command id, every call is a new request.
 
-On a retry, Crucible compares the command and context with the saved values using Scala's `==`. Use types with value equality. Two arrays with the same elements can compare unequal and cause `IdReuse`. When both values match, the runtime returns the original reply or rejection without applying the command again.
+On a retry, Crucible compares the command and context with the saved ones. Each matches if it's equal with Scala's `==` or has the same JSON. When both match, the runtime returns the original reply or rejection without applying the command again.
 
 ## Concurrent commands
 
