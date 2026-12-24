@@ -44,6 +44,10 @@ final private[runtime] class Background {
     }
   }
 
+  def renewInstead(claim: Claim): Unit = synchronized {
+    threads = threads.updatedWith(Thread.currentThread())(_.map(_ => Some(claim)))
+  }
+
   def claims: List[Claim] = synchronized(threads.values.flatten.toList)
 
   // Wakes the steps, since the next event of the same instance may wait for this one.

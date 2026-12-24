@@ -378,6 +378,8 @@ case (order, Order.Event.Placed(customer, items, total)) =>
 
 When the handling of an event fails, the runtime runs it again from the start. It doesn't apply twice the commands that an earlier run sent: each `send` gets its first outcome back. For this, the handling of an event must make the same calls and send the same commands in the same order each time.
 
+By default, a policy tries an event 10 times in about 9 minutes, and it can override `retries`. After that, or at once when a run sends another command than an earlier run did in the same place, the policy gives up on the event, which goes to its `onFailure`. What `on` did isn't undone.
+
 A policy or a view can read the events of several aggregates, combined with `orElse`. `Fulfillment` also refunds the customer when a delivery is cancelled, lost or returned:
 
 ```scala
@@ -407,15 +409,35 @@ The application gives the implementation to the runtime, and a test gives a fake
 
 Because a handling can run more than once, each call has a `CallKey`, which is the same each time the handling runs. The implementation passes it to its provider as an idempotency key, so that the customer is charged once.
 
+Some providers accept no idempotency key. For them, `Retries.none` makes a single attempt, even after a crash, and `onFailure` says what to do when its outcome is unknown:
+
+```scala
+object CardCharge extends Policy[Payments] {
+  override val retries = Retries.none
+
+  val on = from(Authorization) {
+    case (order, Begun(cents)) => send(Authorization(order, Settle(Payments.charge(order, cents))))
+  }
+
+  override val onFailure = from(Authorization) {
+    case (order, Begun(_)) => send(Authorization(order, Settle(Charge.Unknown)))
+  }
+}
+```
+
+The card may have been charged all the same, so `Authorization` must replace `Unknown` with the outcome once it is known, and never the other way around.
+
 ### Dead letter
 
-By default, a policy tries an event 10 times in about 9 minutes, and it can override `retries`. After the last attempt, the event becomes a dead letter: it is set aside with its error, and the policy goes on with the next events. It becomes one at once when, for example after a deployment, a run sends an instance another command than an earlier run did in the same place, since trying again would change nothing. Once the cause is fixed, an operator can replay it or drop it:
+An event that `onFailure` doesn't match, or keeps failing on, becomes a dead letter: it is set aside with its error, and the policy goes on with the next events. Once the cause is fixed, an operator can replay it or drop it:
 
 ```scala
 shop.deadLetters.foreach(letter => shop.replay(letter))
 ```
 
 In the shop, when the bank is down for too long, the charge becomes a dead letter and the order is cancelled after 30 minutes. If the charge is then replayed, the customer is charged, the cancelled order refuses the payment, and `Fulfillment` refunds it.
+
+A replay starts again from `on`, so it repeats the call of a policy with `Retries.none`.
 
 ### Runtime
 

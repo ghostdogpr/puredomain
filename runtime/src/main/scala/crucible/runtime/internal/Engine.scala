@@ -36,7 +36,7 @@ final private[crucible] class Engine[G <: Decider, W <: Subscriber](
   private def openInstances[C, I, S, Ev, Cmd](one: Formats.Aggregate[C, I, S, Ev, Cmd]): Instances[?] = {
     def reads(subscriber: Subscriber) = subscriber.on.all.exists(_.aggregate eq one.aggregate)
     val folds                         = values.filter(value => reads(value.view)).map(value => new value.Reader(one))
-    val jobs                          = policies.filter(bound => reads(bound.policy)).map(new Jobs(_, one, this, letters, background, isTest).task)
+    val jobs                          = policies.filter(bound => reads(bound.policy)).map(new Jobs(_, one, this, letters, background, lease, isTest).task)
     new Instances[one.aggregate.type](one.aggregate)(store, one, folds, jobs, background, clock, lease, isTest)
   }
 
@@ -95,7 +95,7 @@ final private[crucible] class Engine[G <: Decider, W <: Subscriber](
             def run(): Unit =
               Decider
                 .attempt(task.run(store, claim, background))
-                .fold(background.log(s"${task.describe(claim.key.id)} failed. It is tried again in $lease.", _), identity)
+                .fold(background.log(s"${task.describe(claim.key.id)} failed. It is taken again in $lease.", _), identity)
             if (task.runsApart)
               background.startApart(claim) { () =>
                 prepare()
