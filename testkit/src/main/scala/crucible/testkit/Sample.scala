@@ -1,6 +1,7 @@
 package crucible.testkit
 
-import java.time.Instant
+import java.time.{Instant, LocalDate}
+import java.util.UUID
 
 import scala.annotation.publicInBinary
 import scala.util.Try
@@ -12,7 +13,7 @@ import crucible.testkit.internal.{Combinations, Coverage, Derivation, Number, Pl
   * Values that `check` and `explore` use for ids, commands and contexts. The testkit derives samples for enums, sealed
   * traits and case classes from their cases and fields.
   *
-  * For `Int`, `Long` and `BigInt` in commands, the testkit tries extreme values and both sides of any limits it
+  * For `Int`, `Long`, `BigInt` and `BigDecimal` in commands, the testkit tries extreme values and both sides of any limits it
   * finds. A given replaces all samples of its type, including those extra values. For example, with
   * `given Sample[Int] = Sample(10_000)`, the testkit tries only 10,000 for every `Int` field.
   */
@@ -53,10 +54,14 @@ object Sample {
   given Sample[Duration] = Sample(0.seconds, 1.minute)
   given Sample[Instant]  = Sample(Instant.EPOCH, Instant.EPOCH.plusSeconds(60), Instant.EPOCH.minusSeconds(60))
 
-  private def number[A](min: BigInt, max: BigInt)(from: BigInt -> A): Sample[A] =
+  given Sample[BigDecimal] = number(BigInt(Long.MinValue) - 1, BigInt(Long.MaxValue) + 1, BigDecimal("0.5"))(BigDecimal(_))
+  given Sample[LocalDate]  = Sample(LocalDate.EPOCH, LocalDate.EPOCH.plusDays(1), LocalDate.EPOCH.minusDays(1))
+  given Sample[UUID]       = Sample(new UUID(0, 1), new UUID(0, 2))
+
+  private def number[A](min: BigInt, max: BigInt, more: A*)(from: BigInt -> A): Sample[A] =
     new Sample(
       from(0),
-      (_, others) => (List[BigInt](0, 1, 2, -1) ++ others(Nil)).distinct.map(from),
+      (_, others) => (List[BigInt](0, 1, 2, -1).map(from) ++ more ++ others(Nil).map(from)).distinct,
       Template(List(Number(Nil, 1, min, max)))(_(Nil).map(from)).toList
     )
 
@@ -89,9 +94,6 @@ object Sample {
     )
   }
 
-  @publicInBinary private[testkit] def option[A](sample: Sample[A]): Sample[Option[A]] = emptyOr(sample, None)(Some(_))
-  @publicInBinary private[testkit] def list[A](sample: Sample[A]): Sample[List[A]]     = emptyOr(sample, Nil)(List(_))
-
-  private def emptyOr[A, B](sample: Sample[A], empty: B)(wrap: A -> B): Sample[B] =
+  @publicInBinary private[testkit] def emptyOr[A, B](sample: Sample[A], empty: B)(wrap: A -> B): Sample[B] =
     sum(Sample(empty), List(new Sample(wrap(sample.first), sample.choose(_, _).map(wrap), sample.templates.map(_.map(wrap)))))
 }

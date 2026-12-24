@@ -42,9 +42,10 @@ object Explorer {
     val invariants = aggregate.invariants
     val onSteps    = invariants.filterNot(_.isOnState)
     val moves      = machine.toList.flatMap(_.graph.transitions.flatMap(t => t.to.map((t.from, t.command, _))))
-    // The transitions that no command has taken yet, which several threads remove.
-    val missed     = ConcurrentHashMap.newKeySet[(String, String, String)]()
-    moves.foreach(missed.add)
+    val kinds      = if (machine.isEmpty) commands.values.map(nameOf).distinct else Nil
+    // The transitions of a machine not taken yet, or else the commands not accepted yet. Several threads remove them.
+    val missed     = ConcurrentHashMap.newKeySet[(String, String, String) | String]()
+    (moves ++ kinds).foreach(missed.add)
 
     def fail(problem: Problem): Nothing = {
       val when   = if (problem.commands.isEmpty) "in its initial state" else s"after ${plural(problem.commands.size, "command")}"
@@ -55,8 +56,8 @@ object Explorer {
     def finish(walks: List[Walk]): Exploration = {
       val names      = machine.toList.flatMap(m => walks.flatMap(_.seen.states.map(m.stateName))).toSet
       val missing    = machine.toList.flatMap(_.graph.states.filterNot(names)).map(s => s"state $s") ++
-        moves.filter(missed.contains).map((from, by, to) => s"$from --$by--> $to")
-      val never      = if (missing.isEmpty) "" else missing.mkString(" Never reached: ", ", ", ".")
+        moves.filter(missed.contains).map((from, by, to) => s"$from --$by--> $to") ++ kinds.filter(missed.contains)
+      val never      = if (missing.isEmpty) "" else missing.mkString(s" Never ${if (machine.isEmpty) "accepted" else "reached"}: ", ", ", ".")
       val size       = walks.tails.collect { case walk :: others => walk.seen.states.count(state => !others.exists(_.seen.contains(state))) }.sum
       val depth      = plural(walks.map(_.depth).maxOption.getOrElse(0), "command")
       val isComplete = walks.forall(_.isComplete)
@@ -69,7 +70,8 @@ object Explorer {
     }
 
     def walk(sends: Array[(Request[aggregate.type, Any, Any], Call[aggregate.Context, aggregate.Id])], limit: Int): Walk = {
-      val seen = new Paths(initial)
+      val seen  = new Paths(initial)
+      val names = sends.map((request, _) => nameOf(request.command))
 
       def show(send: Int): String = Explorer.show(sends(send)._2.context, sends(send)._1.command)
 
@@ -102,8 +104,11 @@ object Explorer {
             case Failure(error)                       => boundary.break(Left(problem(s"fails with $error", Some(error), from, show(send))))
             case Success(_)                           =>
               val after = current
-              if (!missed.isEmpty)
-                machine.foreach(m => missed.remove((m.stateName(from.state), m.commandName(request.command), m.stateName(after))))
+              if (!missed.isEmpty) {
+                val move = machine.fold(names(send))(m => (m.stateName(from.state), m.commandName(request.command), m.stateName(after)))
+                // `remove` can lock even when there is nothing to remove.
+                if (missed.contains(move)) missed.remove(move): Unit
+              }
               val first = seen.add(after, from, start + send)
               firsts ++= first
               aggregate
@@ -163,6 +168,11 @@ object Explorer {
   }
 
   final case class Problem(what: String, cause: Option[Throwable], commands: List[String])
+
+  private def nameOf(command: Any): String = command match {
+    case command: Product => command.productPrefix
+    case command          => Members.name(command.getClass)
+  }
 
   def show(context: Any, command: Any): String = s"${Some(context).filterNot(_ == ()).fold("")(c => s"$c: ")}$command"
 
