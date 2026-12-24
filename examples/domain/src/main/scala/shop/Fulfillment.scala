@@ -49,8 +49,8 @@ object Fulfillment extends Policy[Payments] {
         send(Inventory(sku, Sell(order)))
       }
       send(
-        Delivery(order, Delivery.Command.Prepare(payment)),
-        customer
+        Delivery(order, Delivery.Command.Prepare(payment, customer)),
+        Warehouse
       )
     case (order, Order.Event.Cancelled(items, _))            =>
       items.keys.foreach { sku =>

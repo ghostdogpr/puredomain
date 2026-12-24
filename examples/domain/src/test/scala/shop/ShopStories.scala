@@ -207,12 +207,12 @@ class ShopStories extends munit.FunSuite {
     payments.isDown = true
     shop.send(Order(order, AddItem(tea, 2, teaPrice)), ann)
     shop.send(Order(order, CheckOut), ann)
-    assertEquals(shop.send(Delivery(order, Pack(1)), ann), Left(Delivery.NotAllowed(Waiting, Pack(1))))
-    assertEquals(shop.send(Delivery(order, Cancel("broken")), ann), Left(Delivery.NotAllowed(Waiting, Cancel("broken"))))
+    assertEquals(shop.send(Delivery(order, Pack(1)), Warehouse), Left(Delivery.NotAllowed(Waiting, Pack(1))))
+    assertEquals(shop.send(Delivery(order, Cancel("broken")), Warehouse), Left(Delivery.NotAllowed(Waiting, Cancel("broken"))))
 
     payments.isDown = false
     shop.advance(1.second)
-    assertEquals(shop.send(Delivery(order, Pack(1)), ann), Right(()))
+    assertEquals(shop.send(Delivery(order, Pack(1)), Warehouse), Right(()))
   }
 
   test("ann's order is packed, shipped and received, can't be cancelled once it is shipped, and can't be returned once 14 days have passed") {
@@ -222,12 +222,17 @@ class ShopStories extends munit.FunSuite {
     shop.send(Order(order, AddItem(tea, 2, teaPrice)), ann)
     shop.send(Order(order, CheckOut), ann)
 
-    assertEquals(shop.send(Delivery(order, Pack(0)), ann), Left(Delivery.Error.NoParcels))
-    assertEquals(shop.send(Delivery(order, Pack(1)), ann), Right(()))
-    assertEquals(shop.send(Delivery(order, Ship("XY123")), ann), Right(()))
-    assertEquals(shop.query(Delivery.status(order), ann), Right(Shipped("pay-42", 1, "XY123")))
-    assertEquals(shop.send(Delivery(order, Cancel("too late")), ann), Left(Delivery.NotAllowed(Shipped("pay-42", 1, "XY123"), Cancel("too late"))))
+    assertEquals(shop.send(Delivery(order, Pack(1)), ann), Left(Delivery.Error.WarehouseOnly))
+    assertEquals(shop.send(Delivery(order, Pack(0)), Warehouse), Left(Delivery.Error.NoParcels))
+    assertEquals(shop.send(Delivery(order, Pack(1)), Warehouse), Right(()))
+    assertEquals(shop.send(Delivery(order, Ship("XY123")), Warehouse), Right(()))
+    assertEquals(shop.query(Delivery.status(order), ann), Right(Shipped("pay-42", ann, 1, "XY123")))
+    assertEquals(
+      shop.send(Delivery(order, Cancel("too late")), Warehouse),
+      Left(Delivery.NotAllowed(Shipped("pay-42", ann, 1, "XY123"), Cancel("too late")))
+    )
 
+    assertEquals(shop.send(Delivery(order, Receive), bob), Left(Delivery.Error.NotYourDelivery))
     assertEquals(shop.send(Delivery(order, Receive), ann), Right(()))
     assertEquals(shop.query(Delivery.status(order), ann), Right(Received("pay-42", ann, shop.now)))
     shop.advance(14.days)
@@ -249,20 +254,20 @@ class ShopStories extends munit.FunSuite {
     }
     assertEquals(payments.refunds, Nil)
 
-    assertEquals(shop.send(Delivery(order, Cancel("broken")), ann), Right(()))
+    assertEquals(shop.send(Delivery(order, Cancel("broken")), Warehouse), Right(()))
     assertEquals(payments.refunds, List("pay-42"))
 
-    shop.send(Delivery(second, Pack(1)), ann)
-    assertEquals(shop.send(Delivery(second, Cancel("broken")), ann), Right(()))
+    shop.send(Delivery(second, Pack(1)), Warehouse)
+    assertEquals(shop.send(Delivery(second, Cancel("broken")), Warehouse), Right(()))
     assertEquals(payments.refunds, List("pay-42", "pay-43"))
 
-    shop.send(Delivery(third, Pack(1)), ann)
-    shop.send(Delivery(third, Ship("XY123")), ann)
-    assertEquals(shop.send(Delivery(third, ReportLost), ann), Right(()))
+    shop.send(Delivery(third, Pack(1)), Warehouse)
+    shop.send(Delivery(third, Ship("XY123")), Warehouse)
+    assertEquals(shop.send(Delivery(third, ReportLost), Warehouse), Right(()))
     assertEquals(payments.refunds, List("pay-42", "pay-43", "pay-44"))
 
-    shop.send(Delivery(fourth, Pack(1)), ann)
-    shop.send(Delivery(fourth, Ship("XY124")), ann)
+    shop.send(Delivery(fourth, Pack(1)), Warehouse)
+    shop.send(Delivery(fourth, Ship("XY124")), Warehouse)
     shop.advance(1.day)
     shop.send(Delivery(fourth, Receive), ann)
     shop.advance(13.days)

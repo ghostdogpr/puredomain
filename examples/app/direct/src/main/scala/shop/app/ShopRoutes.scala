@@ -39,8 +39,8 @@ object ShopRoutes {
       val body    = Body.summary(order, summary)
       body.copy(delivery = body.payment.map(_ => nameOf(shop.query(Delivery.status(order), customer))))
     },
-    Endpoints.deliver.answer { (customer, order, body) =>
-      shop.send(Delivery(order, body.command), customer)
+    Endpoints.deliver.answer { (user, order, body) =>
+      shop.send(Delivery(order, body.command), user)
     }
   )
 

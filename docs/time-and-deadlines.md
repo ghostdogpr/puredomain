@@ -13,8 +13,9 @@ The [example shop](https://github.com/ghostdogpr/crucible/tree/main/examples/dom
 When the shop accepts a delivery's `Receive` command, it records `now` in the `Received` state. Later, `Return` compares its own `now` with the recorded time, `at`.
 
 ```scala
-case Received(payment, _, at)      => {
+case Received(payment, by, at)               => {
   case Return =>
+    mustBe(by)
     ensure(now.isBefore(at + 14.days), TooLate)
     emit(Event.Returned(payment))
     Returned

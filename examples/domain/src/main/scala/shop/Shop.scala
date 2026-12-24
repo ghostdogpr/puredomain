@@ -2,7 +2,11 @@ package shop
 
 import crucible.*
 
-final case class Customer(name: String)
+sealed trait User
+
+final case class Customer(name: String) extends User
+
+case object Warehouse extends User
 
 val Shop = Model(Inventory, Order, Delivery)(Sales, Fulfillment)
 type Shop = Shop.type

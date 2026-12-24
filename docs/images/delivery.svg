@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 468 486" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-94 0 562 486" role="img" aria-labelledby="title desc">
   <title id="title">Delivery states and commands</title>
-  <desc id="desc">A delivery starts in Waiting. Prepare moves it to Ready, Pack to Packed, Ship to Shipped, Receive to Received and Return to Returned. Cancel is possible from Ready or Packed. ReportLost is possible from Shipped. The machine can reject Pack with NoParcels and Return with TooLate.</desc>
+  <desc id="desc">A delivery starts in Waiting. Prepare moves it to Ready, Pack to Packed, Ship to Shipped, Receive to Received and Return to Returned. Cancel is possible from Ready or Packed. ReportLost is possible from Shipped. The machine rejects Receive and Return with NotYourDelivery unless the customer sends them, and the other commands with WarehouseOnly unless the warehouse does. It can also reject Pack with NoParcels and Return with TooLate.</desc>
   <style>
     .background { fill: #ffffff }
     .commands text { text-anchor: end }
@@ -9,7 +9,7 @@
     .states rect { fill: #f4f5f7; stroke: #babec5 }
     .final rect { fill: #eaf6e5; stroke: #4a8b35 }
     .final text { fill: #285d19 }
-    .error { fill: #b4332c }
+    .error { fill: #b4332c; font-size: 13px }
     @media (prefers-color-scheme: dark) {
       .background { fill: #1b1b1f }
       text { fill: #c7c7cf }
@@ -26,7 +26,7 @@
     </marker>
   </defs>
 
-  <rect class="background" width="100%" height="100%" rx="8"/>
+  <rect class="background" x="-94" width="100%" height="100%" rx="8"/>
   <g stroke="#81868c" stroke-width="1.6" fill="none" marker-end="url(#arrow)">
     <path d="M143 47V92"/>
     <path d="M143 133V178"/>
@@ -38,17 +38,23 @@
     <path d="M206 286H330"/>
   </g>
   <g class="commands">
-    <text x="129" y="75">Prepare</text>
+    <text x="129" y="65">Prepare</text>
+    <text x="129" y="84" class="error">✗ WarehouseOnly</text>
     <text x="129" y="151">Pack</text>
-    <text x="129" y="170" class="error">✗ NoParcels</text>
-    <text x="129" y="247">Ship</text>
-    <text x="129" y="333">Receive</text>
+    <text x="129" y="170" class="error">✗ WarehouseOnly, NoParcels</text>
+    <text x="129" y="237">Ship</text>
+    <text x="129" y="256" class="error">✗ WarehouseOnly</text>
+    <text x="129" y="323">Receive</text>
+    <text x="129" y="342" class="error">✗ NotYourDelivery</text>
     <text x="129" y="409">Return</text>
-    <text x="129" y="428" class="error">✗ TooLate</text>
+    <text x="129" y="428" class="error">✗ NotYourDelivery, TooLate</text>
   </g>
   <text x="268" y="105">Cancel</text>
+  <text x="268" y="130" class="error">✗ WarehouseOnly</text>
   <text x="268" y="191">Cancel</text>
+  <text x="268" y="216" class="error">✗ WarehouseOnly</text>
   <text x="268" y="277">ReportLost</text>
+  <text x="268" y="302" class="error">✗ WarehouseOnly</text>
 
   <g class="states">
     <rect x="80" y="9" width="126" height="38" rx="8"/>

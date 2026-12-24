@@ -45,8 +45,8 @@ object ShopRoutes {
         delivery <- ZIO.foreach(body.payment)(_ => shop.query(Delivery.status(order), customer))
       } yield body.copy(delivery = delivery.map(nameOf))
     },
-    Endpoints.deliver.answer { (customer, order, body) =>
-      shop.send(Delivery(order, body.command), customer)
+    Endpoints.deliver.answer { (user, order, body) =>
+      shop.send(Delivery(order, body.command), user)
     }
   )
 
