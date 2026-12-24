@@ -135,6 +135,22 @@ abstract class SendingSpec extends RuntimeSuite {
     }
   }
 
+  test("a command sent again with its id has its first outcome, even if its codec doesn't keep all of it") {
+    given JsonValueCodec[Duration] {
+      def nullValue: Duration                                      = crucible.seconds(0)
+      def encodeValue(value: Duration, out: JsonWriter): Unit      = out.writeVal(value.millis / 60000)
+      def decodeValue(in: JsonReader, default: Duration): Duration = crucible.minutes(in.readInt())
+    }
+    val reminders = Runtime(Reminders, newStore())
+    useRuntimes(reminders) {
+      def start(minutes: Int) = Reminder("a", Reminder.Command.Start(crucible.seconds(minutes * 60 + 30)))
+      val first               = Abort(reminders.send(start(5), "ann", id = "1"))
+      assert(first.isRight)
+      assertEquals(Abort(reminders.send(start(5), "ann", id = "1")), first)
+      assertEquals(Abort(reminders.send(start(6), "ann", id = "1")), Left(IdReuse("Reminder", "a", "1")))
+    }
+  }
+
   test("a store that fails is a StoreFailure, in an Abort or not, and the runtime works again after it") {
     val store   = newStore()
     val bank    = Runtime(Bank, store)

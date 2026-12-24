@@ -8,6 +8,7 @@ import scala.util.{Failure, Success, Try}
 
 import crucible.{CallKey, Decider, Policy, Request, Retries}
 import crucible.runtime.{DeadLetter, Formats, IdReuse, StoreFailure}
+import crucible.runtime.Store.Claim
 import crucible.runtime.internal.Records.{GiveUp, Job, Letter, Progress}
 
 // Handles the events of one aggregate for one policy. After a failure or a crash, a job runs again from the start with
@@ -42,10 +43,12 @@ final private[runtime] class Jobs[Caps, I, Ev](
     private val attempt                   = progress.failures + 1
     private val isLast                    = attempt >= retries.attempts
     private var position                  = 0
-    // Becomes false once the run is over, since a case can keep a function that calls or sends later.
-    private[crucible] var isOpen          = false
+    // The claim of its task. Empty once the run is over, since a case can keep a function that calls or sends later.
+    @volatile private var sender          = Option.empty[Claim]
     // The failure of a send, which fails the run even if the policy catches it.
     private var unsent                    = Option.empty[IllegalStateException | StoreFailure | AssertionError]
+
+    private[crucible] def isOpen: Boolean = sender.nonEmpty
 
     def run(turn: Task.Turn): Unit =
       if (giveUp.nonEmpty || !isLast) handle(turn)
@@ -60,9 +63,9 @@ final private[runtime] class Jobs[Caps, I, Ev](
     // a test, a failed assertion reaches the caller. Any other failure is retried, even a fatal error, or the later
     // events of the instance would wait forever.
     private def handle(turn: Task.Turn): Unit = {
-      isOpen = true
+      sender = Some(turn.claim)
       val handling = tryCases()
-      isOpen = false
+      sender = None
       background.proceed()
       (unsent, handling) match {
         case (_, Failure(error: AssertionError)) if isTest     => throw error
@@ -87,7 +90,7 @@ final private[runtime] class Jobs[Caps, I, Ev](
     }
 
     def send[E, A](request: Request[?, E, A], context: request.aggregate.Context): Either[E, A] = {
-      val as = CommandId(key(), refuse)
+      val as = nextId()
       try engine.instancesOf(request.aggregate).send(request, context, Some(as))
       catch {
         case error: AssertionError if !isTest       => throw error
@@ -107,16 +110,18 @@ final private[runtime] class Jobs[Caps, I, Ev](
       throw error
     }
 
-    def call(): CallKey = new CallKey(key())
+    def call(): CallKey = new CallKey(nextId().text)
 
     // No call or send starts once the runtime is closing, even if the policy caught the interruption. None starts after
     // a failed send either, since the next run may not make the same ones.
-    private def key(): String = {
-      if (!isOpen) throw new IllegalStateException(s"$name can only call its capabilities and send commands while it handles an event.")
+    private def nextId(): CommandId[Nothing] = {
+      val claim = sender.getOrElse {
+        throw new IllegalStateException(s"$name can only call its capabilities and send commands while it handles an event.")
+      }
       background.proceed()
       unsent.foreach(error => throw error)
       position += 1
-      s"$name/$keys/${position - 1}"
+      CommandId(s"$name/$keys/${position - 1}", refuse, Some(claim))
     }
 
     private def bury(turn: Task.Turn, giveUp: GiveUp): Unit = {

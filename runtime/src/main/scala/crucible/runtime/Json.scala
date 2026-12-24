@@ -25,8 +25,8 @@ import crucible.runtime.internal.Codecs
   * option is in a value class or an opaque type. An empty collection or option whose type is opaque is read as the
   * default of its field, so don't give such a field a default that isn't empty.
   *
-  * A command that is sent again with its id must be equal to the first one, and so must its context. Two arrays are
-  * never equal, so don't use them there.
+  * A command that is sent again with its id must be equal to the first one or have the same text, and so must its
+  * context.
   */
 final class Json[A] @publicInBinary private[runtime] (codec: JsonValueCodec[A]) {
   def encode(value: A): String = convert(writeToString(value)(using codec))
