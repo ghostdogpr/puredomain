@@ -3,7 +3,11 @@ package shop
 import crucible.*
 
 trait Payments {
-  def charge(order: OrderId, customer: Customer, amount: Money)(using CallKey): Payment
+  def charge(
+    order: OrderId,
+    customer: Customer,
+    amount: Money
+  )(using CallKey): Payment
   def refund(payment: String)(using CallKey): Unit
 }
 
@@ -21,25 +25,43 @@ object Fulfillment extends Policy[Payments] {
 
   val on = from(Order) {
     case (order, Order.Event.Placed(customer, items, total)) =>
-      val missing = items.find((sku, quantity) => send(Inventory(sku, Reserve(order, quantity))).isLeft)
+      val missing = items.find { (sku, quantity) =>
+        send(Inventory(sku, Reserve(order, quantity))).isLeft
+      }
       missing match {
-        case Some((sku, _)) => send(Order(order, Cancel(s"${sku.value} is out of stock")), customer)
+        case Some((sku, _)) =>
+          send(
+            Order(order, Cancel(s"${sku.value} is out of stock")),
+            customer
+          )
         case None           =>
           Payments.charge(order, customer, total) match {
             case Payment.Charged(id)      =>
               // The order can be cancelled before the bank answers.
-              if (send(Order(order, Pay(id)), customer).isLeft) Payments.refund(id)
-            case Payment.Declined(reason) => send(Order(order, Cancel(reason)), customer)
+              if (send(Order(order, Pay(id)), customer).isLeft)
+                Payments.refund(id)
+            case Payment.Declined(reason) =>
+              send(Order(order, Cancel(reason)), customer)
           }
       }
     case (order, Order.Event.Paid(customer, items, payment)) =>
-      items.keys.foreach(sku => send(Inventory(sku, Sell(order))))
-      send(Delivery(order, Delivery.Command.Prepare(payment)), customer)
+      items.keys.foreach { sku =>
+        send(Inventory(sku, Sell(order)))
+      }
+      send(
+        Delivery(order, Delivery.Command.Prepare(payment)),
+        customer
+      )
     case (order, Order.Event.Cancelled(items, _))            =>
-      items.keys.foreach(sku => send(Inventory(sku, Release(order))))
+      items.keys.foreach { sku =>
+        send(Inventory(sku, Release(order)))
+      }
   } orElse from(Delivery) {
-    case (_, Delivery.Event.Cancelled(payment)) => Payments.refund(payment)
-    case (_, Delivery.Event.Lost(payment))      => Payments.refund(payment)
-    case (_, Delivery.Event.Returned(payment))  => Payments.refund(payment)
+    case (_, Delivery.Event.Cancelled(payment)) =>
+      Payments.refund(payment)
+    case (_, Delivery.Event.Lost(payment))      =>
+      Payments.refund(payment)
+    case (_, Delivery.Event.Returned(payment))  =>
+      Payments.refund(payment)
   }
 }

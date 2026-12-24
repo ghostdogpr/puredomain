@@ -11,3 +11,10 @@ project/metals.sbt
 project/project/metals.sbt
 build.sbt.semanticdb
 .DS_Store
+
+# docs (VitePress)
+docs/.vitepress/cache/
+docs/.vitepress/dist/
+
+# Scala CLI
+.scala-build/

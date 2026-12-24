@@ -530,7 +530,6 @@ class StateMachinesSpec extends CompileSuite {
     )
   }
 
-  // The ticket of README.md.
   private def ticket(open: String): String =
     s"""package snippet
        |

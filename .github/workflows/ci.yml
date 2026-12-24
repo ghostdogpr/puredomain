@@ -42,9 +42,23 @@ jobs:
           # The runner is thrown away, so the containers need no cleaner, whose image is one more to pull from Docker Hub.
           TESTCONTAINERS_RYUK_DISABLED: "true"
 
+  docs:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Setup
+        uses: ghostdogpr/.github/actions/setup@v1
+      - name: Setup Scala CLI
+        uses: VirtusLab/scala-cli-setup@v1
+        with:
+          jvm: temurin:25
+      - name: Publish the library locally
+        run: sbt --server 'set ThisBuild / version := "docs"' '...@platform=jvm/publishLocal'
+      - name: Check the code of the documentation
+        run: scala-cli run docs/check.scala -- docs
+
   publish:
     runs-on: ubuntu-24.04
-    needs: [lint, test]
+    needs: [lint, test, docs]
     # Artifacts are public, so nothing is published while the repository is private.
     if: github.event_name != 'pull_request' && !github.event.repository.private
     steps:

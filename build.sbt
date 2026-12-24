@@ -131,7 +131,7 @@ lazy val examplesApp = project
       "org.slf4j"                    % "slf4j-simple"         % slf4jVersion,
       "org.scalameta"               %% "munit"                % munitVersion % Test
     ),
-    // ReadmeSpec reads README.md, so an incremental `test` wouldn't run it again when the file changes.
+    // ReadmeSpec reads examples/README.md, so an incremental `test` wouldn't run it again when the file changes.
     Test / test := Def.uncached((Test / testFull).value)
   )
 
