@@ -51,6 +51,26 @@ object Refunds extends Policy[(Transfers, Notices)] {
 
 val Refunding = Model(Refund)(Refunds)
 
+object Payouts extends Policy[(Transfers, Notices)] {
+  override val retries = Retries.none
+
+  val on = from(Refund) {
+    case (refund, Refund.Event.Asked(amount)) => send(Refund(refund, Refund.Command.Settle(Transfers.transfer(refund, amount))))
+  }
+
+  override val onFailure = from(Refund) {
+    case (refund, Refund.Event.Asked(amount)) if amount >= 10 => Notices.tell(refund, s"$amount may be late")
+  }
+}
+
+val PayingOnce = Model(Refund)(Payouts)
+
+object PatientPayouts extends Policy[(Transfers, Notices)] {
+  override val retries   = Refunds.retries
+  val on                 = Payouts.on
+  override val onFailure = Payouts.onFailure
+}
+
 // Its retries are deliberately invalid, in two ways.
 object Hasty extends Policy[Unit] {
   override val retries = Retries(attempts = 0, first = 2.seconds, max = 1.second)

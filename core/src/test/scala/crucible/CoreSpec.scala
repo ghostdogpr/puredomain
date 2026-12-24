@@ -138,6 +138,7 @@ class CoreSpec extends munit.FunSuite {
     val job      = new Policy.Job {
       def send[E, A](request: Request[?, E, A], context: request.aggregate.Context): Either[E, A] = fail("nothing is sent")
       def call(): CallKey                                                                         = CallKey("k-1")
+      def isOpen: Boolean                                                                         = true
     }
     val provided = Thanks.needs.provide(List("not a mailer", mailer)).fold(missing => fail(s"$missing"), identity)
     assert(handle(Thanks.on, Points.Event.Spent(1))(provided, job))

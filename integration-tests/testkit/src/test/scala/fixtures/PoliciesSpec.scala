@@ -91,6 +91,49 @@ class PoliciesSpec extends munit.FunSuite {
     )
   }
 
+  test("the onFailure of a policy with three attempts handles the event after the third one") {
+    val (transfers, notices) = (new FakeTransfers, new FakeNotices)
+    val runtime              = TestRuntime(Model(Refund)(PatientPayouts), transfers, notices)
+    transfers.isDown = true
+    runtime.send(Refund("ann", Refund.Command.Ask(10)))
+    val calls                = List(0.seconds, 1.second, 2.seconds, 1.day).map { wait =>
+      runtime.advance(wait)
+      (transfers.calls.size, notices.keys.size)
+    }
+    assertEquals(calls, List((1, 0), (2, 0), (3, 1), (3, 1)))
+    assertEquals(runtime.deadLetters, Nil)
+  }
+
+  test("an event that no case of onFailure matches is a dead letter with the error of the last attempt") {
+    val (transfers, notices) = (new FakeTransfers, new FakeNotices)
+    val runtime              = TestRuntime(PayingOnce, transfers, notices)
+    transfers.isDown = true
+    runtime.send(Refund("ann", Refund.Command.Ask(5)))
+    assertEquals(runtime.deadLetters.map(l => (l.error, l.attempts)), List(("java.lang.IllegalStateException: the bank is down", 1)))
+    assertEquals(notices.keys.toList, Nil)
+  }
+
+  test("an onFailure that fails is tried again with its own key and the default retries, then its event is a dead letter, whose replay runs on") {
+    val (transfers, notices) = (new FakeTransfers, new FakeNotices)
+    val runtime              = TestRuntime(PayingOnce, transfers, notices)
+    transfers.isDown = true
+    notices.isDown = true
+    runtime.send(Refund("ann", Refund.Command.Ask(10)))
+    val tries                = List(0.seconds, 1.second, 2.seconds, 507.seconds, 1.second, 1.hour).map { wait =>
+      runtime.advance(wait)
+      (notices.keys.size, runtime.deadLetters.size)
+    }
+    assertEquals(tries, List((1, 0), (2, 0), (3, 0), (9, 0), (10, 1), (10, 1)))
+    assertEquals(runtime.deadLetters.map(l => (l.error, l.attempts)), List(("java.lang.IllegalStateException: the mail is down", 1)))
+    assertEquals(transfers.calls.size, 1)
+    assertEquals((notices.keys ++ transfers.calls.map(_.key)).distinct.size, 2)
+
+    transfers.isDown = false
+    assertEquals(runtime.deadLetters.map(runtime.replay), List(true))
+    assertEquals(runtime.query(Refund.transfers("ann")), Right(List("t-ann-10")))
+    assertEquals((transfers.calls.size, transfers.calls.map(_.key).distinct.size, notices.keys.size), (2, 1, 10))
+  }
+
   test("a policy that fails with an error that isn't an exception, or is interrupted, is tried again too") {
     for (error <- List(new ExceptionInInitializerError("a bug"), new InterruptedException("a timeout"))) {
       val transfers = new Transfers { def transfer(to: String, amount: Int)(using CallKey): String = throw error }

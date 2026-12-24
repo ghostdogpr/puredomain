@@ -6,6 +6,7 @@ import java.util.concurrent.{CopyOnWriteArrayList, CountDownLatch}
 import java.util.concurrent.TimeUnit.SECONDS
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
 
+import scala.concurrent.duration.DurationInt
 import scala.jdk.CollectionConverters.*
 
 import fixtures.*
@@ -39,6 +40,17 @@ abstract class PoliciesSpec extends RuntimeSuite {
       told.add((to, text, call.key)): Unit
       before()
     }
+  }
+
+  private def crash[R <: Runtime[?]](node: WatchedStore, runtime: => R)(start: R => Unit = (_: R) => ()): Unit = {
+    val crashed = new AtomicBoolean(false)
+    node.crashBeforeNextFinish(crashed)
+    val opened  = runtime
+    useRuntimes(opened) {
+      start(opened)
+      eventually(crashed.get, true)
+    }
+    node.endLeases()
   }
 
   test("a job rerun after a crash makes its calls again with the same keys, and its sends are applied once") {
@@ -161,14 +173,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
   test("a rerun that sends another command where the first run sent one dead-letters its job at once, even if it catches the failure") {
     val shared                      = newStore()
     val (first, transfers, notices) = (shared.node(), FakeTransfers(), FakeNotices())
-    val crashed                     = new AtomicBoolean(false)
-    notices.before = () => if (notices.told.size == 1) first.crashBeforeNextFinish(crashed)
-    val before                      = Runtime(Refunding, first, transfers, notices)
-    useRuntimes(before) {
-      before.send(Refund("ann", Ask(10)))
-      eventually(crashed.get, true)
-    }
-    first.endLeases()
+    crash(first, Runtime(Refunding, first, transfers, notices))(_.send(Refund("ann", Ask(10))))
     // The newer version pays twice as much, so it tries to settle the refund with another transfer.
     val after                       = Runtime(Doubled.Refunding, shared.node(), transfers, notices)
     useRuntimes(after) {
@@ -178,6 +183,153 @@ abstract class PoliciesSpec extends RuntimeSuite {
       assertEquals(transfers.payments, List(("ann", 10), ("ann", 20)))
       assertEquals(notices.told.size, 1)
       assertEquals(after.query(Refund.transfers("ann")), List("t-ann-10"))
+    }
+  }
+
+  test("the onFailure of a policy whose send is refused handles the event, and only onFailure runs again after a crash") {
+    val (shared, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
+    val (first, second)              = (shared.node(), shared.node())
+    crash(first, Runtime(Refunding, first, transfers, notices))(_.send(Refund("ann", Ask(10))))
+    crash(second, Runtime(Recovering.Refunding, second, transfers, notices))()
+    val after                        = Runtime(Recovering.Refunding, shared.node(), transfers, notices)
+    useRuntimes(after) {
+      eventually(notices.told.size, 3)
+      assertEquals(notices.told.asScala.map(_.text).toList, List("refunded 10", "10 may be late", "10 may be late"))
+      assertEquals(notices.told.asScala.map(_.key).distinct.size, 2)
+      assertEquals(transfers.payments, List(("ann", 10), ("ann", 20)))
+      assertEquals(after.deadLetters, Nil)
+    }
+  }
+
+  for ((amount, told, errors) <- List((10, List("10 may be late"), Nil), (5, Nil, List("The last attempt was interrupted."))))
+    test(s"a crash during the last attempt doesn't make its call again, and leaves the event to onFailure or to a dead letter: a refund of $amount") {
+      val (store, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
+      val crashed                     = new AtomicBoolean(false)
+      store.before = { case Call.Write if !transfers.calls.isEmpty && crashed.compareAndSet(false, true) => throw new IOException("crash") }
+      val refunding                   = Runtime(PayingOnce, store, transfers, notices)
+      useRuntimes(refunding) {
+        refunding.send(Refund("ann", Ask(amount)))
+        eventually(crashed.get, true)
+        store.endLeases()
+        eventually(
+          (transfers.payments, notices.told.asScala.map(_.text).toList, refunding.deadLetters.map(_.error)),
+          (List(("ann", amount)), told, errors)
+        )
+        assertEquals(refunding.query(Refund.transfers("ann")), Nil)
+      }
+    }
+
+  test("a runtime that is closed during the last attempt leaves the event to the onFailure of another one") {
+    val (shared, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
+    val (first, gate)                = (shared.node(), new Gate)
+    transfers.before = (_, _) => gate.pass()
+    val before                       = Runtime(PayingOnce, first, transfers, notices)
+    useRuntimes(before) {
+      before.send(Refund("ann", Ask(10)))
+      gate.waitUntilReached()
+    }
+    assertEquals(notices.told.size, 0)
+    first.endLeases()
+    useRuntimes(Runtime(PayingOnce, shared.node(), transfers, notices)) {
+      eventually(notices.told.size, 1)
+      assertEquals(transfers.payments, List(("ann", 10)))
+    }
+  }
+
+  test("a last attempt that takes longer than its lease keeps it") {
+    val (shared, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
+    val (stores, gate)               = (List.fill(2)(shared.node()), new Gate)
+    transfers.before = (_, _) => gate.pass()
+    val nodes                        = stores.map(Runtime.withLease(1.second)(PayingOnce, _, transfers, notices))
+    useRuntimes(nodes*) {
+      nodes.foreach(_.send(Refund("ann", Ask(10))))
+      gate.waitUntilReached()
+      // There is a renewal for each third of a lease, so the attempt has taken longer than its lease by then.
+      eventually(stores.map(_.calls { case Call.Renew => }).sum >= 5, true)
+      gate.open()
+      eventually(nodes.map(_.query(Refund.transfers("ann"))).distinct, List(List("t-ann-10", "t-ann-10")))
+      assertEquals((transfers.calls.size, notices.told.size), (2, 0))
+    }
+  }
+
+  test("a policy that gives up on an event has a new lease for its last attempt, even if the renewals of the first one failed") {
+    val (shared, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
+    val (first, second)              = (shared.node(), shared.node())
+    val (gate, steps)                = (new Gate, new Gate)
+    val ended                        = new AtomicBoolean(false)
+    first.before = {
+      case Call.Write if first.isHolding && ended.compareAndSet(false, true) => first.endLeases()
+      // Keeps the first runtime from taking the job again itself.
+      case Call.Take if first.isHolding                                      => steps.pass()
+    }
+    transfers.before = (_, _) => gate.pass()
+    val runtime                      = Runtime(PayingOnce, first, transfers, notices)
+    useRuntimes(runtime) {
+      runtime.send(Refund("ann", Ask(10)))
+      gate.waitUntilReached()
+      useRuntimes(Runtime(PayingOnce, second, transfers, notices)) {
+        eventually(second.calls { case Call.Take => } >= 2, true)
+        gate.open()
+        steps.open()
+        runtime.send(Refund("ann", Ask(20)))
+        eventually(runtime.query(Refund.transfers("ann")), List("t-ann-10", "t-ann-20"))
+        assertEquals((transfers.payments, notices.told.size), (List(("ann", 10), ("ann", 20)), 0))
+      }
+    }
+  }
+
+  test("a policy doesn't give up on an event that no case of on matches, even after a crash") {
+    val (store, transfers) = (newStore(), FakeTransfers())
+    val crashed            = new AtomicBoolean(false)
+    store.crashBeforeNextFinish(crashed)
+    val refunding          = Runtime(Unsure.Refunding, store, transfers)
+    useRuntimes(refunding) {
+      refunding.send(Refund("ann", Ask(5)))
+      eventually(crashed.get, true)
+      store.endLeases()
+      refunding.send(Refund("ann", Ask(10)))
+      eventually(refunding.query(Refund.transfers("ann")), List("t-ann-10"))
+      assertEquals(refunding.deadLetters, Nil)
+    }
+  }
+
+  test("a send of onFailure is applied once, and its event is a dead letter at once when a rerun sends another command in its place") {
+    val (shared, transfers) = (newStore(), FakeTransfers())
+    val (first, second)     = (shared.node(), shared.node())
+    crash(first, Runtime(Unsure.Refunding, first, transfers))(_.send(Refund("ann", Ask(10))))
+    crash(second, Runtime(Unsure.Refunding, second, transfers))()
+    val after               = Runtime(Sorry.Refunding, shared.node(), transfers)
+    useRuntimes(after) {
+      eventually(after.deadLetters.map(_.attempts), List(1))
+      assert(after.deadLetters.forall(_.error.contains("An earlier run sent another command")))
+      assertEquals(after.query(Refund.transfers("ann")), List("t-ann-10", "unknown"))
+      assertEquals(transfers.payments, List(("ann", 10)))
+    }
+  }
+
+  test("a runtime that is late to start the last attempt doesn't make its call when another one has taken the job") {
+    val (shared, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
+    val (slow, gate, steps)          = (shared.node(), new Gate, new Gate)
+    slow.before = {
+      case Call.Write                  => gate.pass()
+      // Keeps the late runtime from taking the job again itself.
+      case Call.Take if slow.isHolding => steps.pass()
+    }
+    val sender                       = Runtime(PayingOnce, shared, transfers, notices)
+    sender.close()
+    useRuntimes(Runtime(PayingOnce, slow, transfers, notices)) {
+      sender.send(Refund("ann", Ask(10)))
+      gate.waitUntilReached()
+      slow.endLeases()
+      val other = shared.node()
+      useRuntimes(Runtime(PayingOnce, other, transfers, notices)) {
+        eventually((sender.query(Refund.transfers("ann")), other.isHolding), (List("t-ann-10"), false))
+      }
+      gate.open()
+      steps.open()
+      sender.send(Refund("ann", Ask(20)))
+      eventually(sender.query(Refund.transfers("ann")), List("t-ann-10", "t-ann-20"))
+      assertEquals(transfers.payments, List(("ann", 10), ("ann", 20)))
     }
   }
 
@@ -332,6 +484,34 @@ object Doubled {
           Notices.tell(refund, s"refunded ${amount * 2}")
         } catch { case _: Exception => () }
     }
+  }
+  val Refunding = crucible.Model(Refund)(Refunds)
+}
+
+object Recovering {
+  object Refunds extends crucible.Policy[(Transfers, Notices)] {
+    val on                 = Doubled.Refunds.on
+    override val onFailure = Payouts.onFailure
+  }
+  val Refunding = crucible.Model(Refund)(Refunds)
+}
+
+object Unsure {
+  object Refunds extends crucible.Policy[Transfers] {
+    override val retries   = crucible.Retries.none
+    val on                 = from(Refund) {
+      case (refund, Refund.Event.Asked(amount)) if amount >= 10 =>
+        send(Refund(refund, Refund.Command.Settle(Transfers.transfer(refund, amount))))
+    }
+    override val onFailure = from(Refund) { case (refund, _) => send(Refund(refund, Refund.Command.Settle("unknown"))) }
+  }
+  val Refunding = crucible.Model(Refund)(Refunds)
+}
+
+object Sorry {
+  object Refunds extends crucible.Policy[Transfers] {
+    val on                 = Unsure.Refunds.on
+    override val onFailure = from(Refund) { case (refund, _) => send(Refund(refund, Refund.Command.Settle("sorry"))) }
   }
   val Refunding = crucible.Model(Refund)(Refunds)
 }

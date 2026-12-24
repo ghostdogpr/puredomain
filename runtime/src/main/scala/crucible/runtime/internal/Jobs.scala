@@ -4,11 +4,11 @@ import java.nio.charset.StandardCharsets.UTF_8
 import java.util.UUID
 
 import scala.concurrent.duration.*
-import scala.util.{Failure, Success}
+import scala.util.{Failure, Success, Try}
 
-import crucible.{CallKey, Decider, Policy, Request}
+import crucible.{CallKey, Decider, Policy, Request, Retries}
 import crucible.runtime.{DeadLetter, Formats, IdReuse, StoreFailure}
-import crucible.runtime.internal.Records.{Job, Letter}
+import crucible.runtime.internal.Records.{GiveUp, Job, Letter, Progress}
 
 // Handles the events of one aggregate for one policy. After a failure or a crash, a job runs again from the start with
 // the same keys, and the later events of the same instance wait for it.
@@ -18,11 +18,12 @@ final private[runtime] class Jobs[Caps, I, Ev](
   engine: Engine[?, ?],
   letters: DeadLetters,
   background: Background,
+  lease: FiniteDuration,
   isTest: Boolean
 ) {
   import bound.name
-  private val retries  = bound.policy.retries
-  private val handlers = source.handlers(bound.policy.on)
+  private val on        = source.handlers(bound.policy.on)
+  private val onFailure = source.handlers(bound.policy.onFailure)
 
   val task: Task =
     new Task(List("policy", name, source.name), runsApart = true)(id => s"$name's handling of an event of ${source.name} $id")(handle)
@@ -31,38 +32,58 @@ final private[runtime] class Jobs[Caps, I, Ev](
     // There is none if another runtime has just done the last job.
     turn.entries.headOption.foreach { entry =>
       val job = Records.job.decode(entry.text)
-      new Run(turn, job, source.id.decode(turn.id), source.event.decode(job.event)).run()
+      new Run(turn.progress, job, source.id.decode(turn.id), source.event.decode(job.event)).run(turn)
     }
 
-  final private class Run(turn: Task.Turn, job: Job, id: I, event: Ev) extends Policy.Job {
-    private val attempt  = turn.progress.failures + 1
-    private var position = 0
+  final private class Run(progress: Progress, job: Job, id: I, event: Ev) extends Policy.Job {
+    private val giveUp                    = progress.giveUp
+    private val (handlers, retries, keys) =
+      if (giveUp.isEmpty) (on, bound.policy.retries, job.id) else (onFailure, Retries.default, s"${job.id}/failure")
+    private val attempt                   = progress.failures + 1
+    private val isLast                    = attempt >= retries.attempts
+    private var position                  = 0
     // Becomes false once the run is over, since a case can keep a function that calls or sends later.
-    private var open     = true
+    private[crucible] var isOpen          = false
     // The failure of a send, which fails the run even if the policy catches it.
-    private var unsent   = Option.empty[IllegalStateException | StoreFailure | AssertionError]
+    private var unsent                    = Option.empty[IllegalStateException | StoreFailure | AssertionError]
+
+    def run(turn: Task.Turn): Unit =
+      if (giveUp.nonEmpty || !isLast) handle(turn)
+      else if (tryCases() == Success(false)) turn.finish(): Unit
+      // It gives up before its last attempt, so that this attempt never runs twice, even after a crash.
+      else turn.giveUp(attempt, "The last attempt was interrupted.", lease).foreach(handle)
+
+    private def tryCases(): Try[Boolean] = Decider.attempt(handlers.exists(_((id, event))(bound.implementations, this)))
 
     // When the store fails, the exception leaves the job to its lease, and it is taken again. When a send is refused
-    // because an earlier run sent another command, the event is a dead letter at once, since trying again changes
-    // nothing. In a test, a failed assertion reaches the caller. Any other failure is retried, even a fatal error, or
-    // the later events of the instance would wait forever.
-    def run(): Unit = {
-      val handling = Decider.attempt(handlers.exists(_((id, event))(bound.implementations, this)))
-      open = false
+    // because an earlier run sent another command, the policy gives up at once, since trying again changes nothing. In
+    // a test, a failed assertion reaches the caller. Any other failure is retried, even a fatal error, or the later
+    // events of the instance would wait forever.
+    private def handle(turn: Task.Turn): Unit = {
+      isOpen = true
+      val handling = tryCases()
+      isOpen = false
       background.proceed()
       (unsent, handling) match {
         case (_, Failure(error: AssertionError)) if isTest     => throw error
         case (Some(error: (AssertionError | StoreFailure)), _) => throw error
-        case (Some(error: IllegalStateException), _)           => fail(error, isLast = true)
-        case (None, Success(_))                                => turn.finish(): Unit
-        case (None, Failure(error))                            => fail(error, isLast = attempt >= retries.attempts)
+        case (Some(error: IllegalStateException), _)           => fail(turn, error, isLast = true)
+        case (None, Success(isMatched))                        => giveUp.filterNot(_ => isMatched).fold(turn.finish(): Unit)(bury(turn, _))
+        case (None, Failure(error))                            => fail(turn, error, isLast)
       }
     }
 
-    private def fail(error: Throwable, isLast: Boolean): Unit = {
-      if (!isTest) background.log(s"${task.describe(id.toString)} failed on attempt $attempt of ${retries.attempts}.", error)
-      if (isLast) bury(error.toString)
-      else turn.retry(delay)
+    private def fail(turn: Task.Turn, error: Throwable, isLast: Boolean): Unit = {
+      val stage = if (giveUp.isEmpty) "" else " of onFailure"
+      if (!isTest) background.log(s"${task.describe(id.toString)} failed on attempt $attempt of ${retries.attempts}$stage.", error)
+      if (!isLast) turn.retry(delay)
+      else {
+        val text = repair(error.toString)
+        giveUp match {
+          case Some(giveUp) => bury(turn, giveUp.copy(error = text))
+          case None         => turn.giveUp(attempt, text, lease).foreach(next => new Run(next.progress, job, id, event).run(next))
+        }
+      }
     }
 
     def send[E, A](request: Request[?, E, A], context: request.aggregate.Context): Either[E, A] = {
@@ -91,16 +112,16 @@ final private[runtime] class Jobs[Caps, I, Ev](
     // No call or send starts once the runtime is closing, even if the policy caught the interruption. None starts after
     // a failed send either, since the next run may not make the same ones.
     private def key(): String = {
-      if (!open) throw new IllegalStateException(s"$name can only call its capabilities and send commands while it handles an event.")
+      if (!isOpen) throw new IllegalStateException(s"$name can only call its capabilities and send commands while it handles an event.")
       background.proceed()
       unsent.foreach(error => throw error)
       position += 1
-      s"$name/${job.id}/${position - 1}"
+      s"$name/$keys/${position - 1}"
     }
 
-    private def bury(error: String): Unit = {
+    private def bury(turn: Task.Turn, giveUp: GiveUp): Unit = {
       val letter =
-        DeadLetter(UUID.randomUUID().toString, name, source.name, repair(id.toString), repair(event.toString), repair(error), attempt)
+        DeadLetter(UUID.randomUUID().toString, name, source.name, repair(id.toString), repair(event.toString), giveUp.error, giveUp.attempts)
       letters.add(Letter(letter, job, turn.claim.key), turn)
     }
 
