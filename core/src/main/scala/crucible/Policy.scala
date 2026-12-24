@@ -28,7 +28,7 @@ import scala.reflect.ClassTag
   * A runtime can handle an event again from the start, after a failure or a restart. The policy must then make the same
   * calls and send the same commands, in the same order. A command that is sent again to the same instance isn't applied
   * again, and has its original outcome. If another command or another context is sent to this instance in its place,
-  * the event becomes a dead letter at once. If a command is sent to another instance in its place, both instances are
+  * the policy gives up on the event at once. If a command is sent to another instance in its place, both instances are
   * changed.
   */
 trait Policy[Caps](using private[crucible] val needs: Policy.Needs[Policy.Listed[Caps]]) extends Subscriber {
@@ -54,13 +54,26 @@ trait Policy[Caps](using private[crucible] val needs: Policy.Needs[Policy.Listed
   val retries: Retries = Retries.default
 
   /**
+    * Handles the events that the policy gave up on, when its last attempt failed or was interrupted. What `on` did isn't
+    * undone. `onFailure` can run more than once, and an event that it doesn't handle becomes a dead letter.
+    */
+  def onFailure: Subscriber.Sources[Source] = new Subscriber.Sources(Nil)
+
+  /**
     * Handles the events of `aggregate` that `react` matches, each with the id of its instance. A case can end with a
     * `send`, whose outcome is then ignored.
     */
   final protected def from(aggregate: Decider)(
     react: Handling[PartialFunction[(aggregate.Id, aggregate.Event), Unit | Either[Any, Any]]]
   ): Subscriber.Sources[Source] = new Subscriber.Sources[Source](
-    List(new Subscriber.Source(aggregate)(event => (implementations, job) => implementations.give(react(using job)).lift(event).isDefined))
+    List(
+      new Subscriber.Source(aggregate)(event =>
+        (implementations, job) => {
+          val cases = implementations.give(react(using job))
+          if (job.isOpen) cases.lift(event).isDefined else cases.isDefinedAt(event)
+        }
+      )
+    )
   )
 
   /**
@@ -88,6 +101,9 @@ object Policy {
   trait Job {
     private[crucible] def send[E, A](request: Request[?, E, A], context: request.aggregate.Context): Either[E, A]
     private[crucible] def call(): CallKey
+
+    // When false, the policy only says whether a case matches the event, without running it.
+    private[crucible] def isOpen: Boolean
   }
 
   final private[crucible] class Bound[Caps](val policy: Policy[Caps], val name: String, val implementations: Implementations[Listed[Caps]])

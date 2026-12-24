@@ -4,7 +4,7 @@ import scala.concurrent.duration.*
 
 import crucible.runtime.Store
 import crucible.runtime.Store.*
-import crucible.runtime.internal.Records.{Deadline, Progress}
+import crucible.runtime.internal.Records.{Deadline, GiveUp, Progress}
 
 // The background work of a view, a policy, the deadlines or a pass of a rebuild, for one aggregate. Each instance has a
 // stream of entries to process, and a key with the progress in this stream, whose wake time says when to continue.
@@ -44,7 +44,7 @@ private[runtime] object Task {
   // How many entries a view or the deadlines process at once, within the time of a lease.
   val Most = 100
 
-  def progressIn(value: Value): Progress = value.text.fold(Progress(0L, 0, Vector.empty))(Records.progress.decode)
+  def progressIn(value: Value): Progress = value.text.fold(Progress(0L))(Records.progress.decode)
 
   // Conflicts once the turn has ended, since every write that ends a turn changes the version of the key.
   def renewal(claim: Claim, lease: FiniteDuration): Map[Key, Change] =
@@ -67,7 +67,7 @@ private[runtime] object Task {
       val end      = Change(expect = Option.when(isLast)(position), trim = Option.when(task.ownsStream && entries.nonEmpty)(position))
       // An empty change would still lock the stream in some stores.
       Option.when(end != Change())(Key(task.streams, id) -> end).toMap + save(
-        Progress(position, 0, deadlines),
+        Progress(position, deadlines = deadlines),
         if (isLast) delay else Some(Duration.Zero)
       )
     }
@@ -80,6 +80,17 @@ private[runtime] object Task {
         background.proceed()
         store.write(others ++ completion(deadlines, delay, isLast = false))
       }
+
+    // Starts a new lease, since a renewal of the current one can conflict with this write.
+    def giveUp(attempts: Int, error: String, lease: FiniteDuration): Option[Turn] = {
+      val nextProgress  = progress.copy(failures = 0, giveUp = Some(GiveUp(attempts, error)))
+      val (key, change) = save(nextProgress, Some(lease))
+      Option.when(store.write(Map(key -> change))) {
+        val current = Claim(key, Value(claim.value.version + 1, change.put))
+        background.renewInstead(current)
+        new Turn(task, store, current, background, nextProgress, next)
+      }
+    }
 
     def retry(delay: FiniteDuration): Unit =
       store.write(Map(save(progress.copy(failures = progress.failures + 1), Some(delay)))): Unit

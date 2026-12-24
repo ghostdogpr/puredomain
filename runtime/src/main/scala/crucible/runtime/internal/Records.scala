@@ -14,9 +14,11 @@ private[runtime] object Records {
 
   final case class Job(id: String, event: String)
 
-  // How far a task is in its stream. `failures` counts those of the entry after `position`, and `deadlines` are the
-  // commands that it has read and not sent yet.
-  final case class Progress(position: Long, failures: Int, deadlines: Vector[Deadline])
+  // How far a task is in its stream. `failures` counts those of the entry after `position`, or those of `onFailure`
+  // once a policy gave up on it. `deadlines` are the commands that it has read and not sent yet.
+  final case class Progress(position: Long, failures: Int = 0, deadlines: Vector[Deadline] = Vector.empty, giveUp: Option[GiveUp] = None)
+
+  final case class GiveUp(attempts: Int, error: String)
 
   // `task` is the key of the task that failed.
   final case class Letter(deadLetter: DeadLetter, job: Job, task: Key)
