@@ -23,7 +23,7 @@ case Received(payment, _, at)      => {
 
 With `import crucible.*`, you can express durations in seconds, minutes, hours and days and add them to an `Instant` with `+`. A day is exactly 24 hours.
 
-For a delivery received at 10:00 UTC on 1 June, a return at 09:59 UTC on 15 June succeeds. At 10:00 UTC, `isBefore` is false and the shop refuses the return with `TooLate`.
+For a delivery received at 10:00 UTC on 1 June, a return at 09:59 UTC on 15 June succeeds. At 10:00 UTC, `isBefore` is false and the shop rejects the return with `TooLate`.
 
 The clock belongs to the server handling the request. Clocks on different servers can disagree, so timestamps alone can't tell you which of two commands ran first.
 
@@ -43,7 +43,7 @@ schedule(30.minutes)(Command.Cancel("unpaid"))
 
 The 30 minutes start at the time `CheckOut` reads as `now`. If you already have the payment deadline as an `Instant` called `payBy`, you can write `schedule(payBy)(Command.Cancel("unpaid"))`. A time in the past or a delay of zero or less makes the command due immediately.
 
-You can call `schedule` inside a command or a transition. Crucible saves the deadline together with the state change. If checkout is refused, it leaves no deadline. If the server stops after checkout succeeds, another runtime sharing the store can pick up the cancellation.
+You can call `schedule` inside a command or a transition. Crucible saves the deadline together with the state change. If checkout is rejected, it leaves no deadline. If the server stops after checkout succeeds, another runtime sharing the store can pick up the cancellation.
 
 ## When the deadline arrives
 
@@ -62,18 +62,18 @@ The scheduled `Cancel` runs with the customer who checked out, so it passes `mus
 | Status when `Cancel` runs | Outcome |
 | --- | --- |
 | `Placed` | The order is cancelled and the [fulfillment policy](./policies.md#handling-the-outcome) releases the stock. |
-| `Paid` | The order refuses `Cancel` with `AlreadyPaid`. |
-| `Cancelled` | The order refuses `Cancel` with `NotPlaced`. |
+| `Paid` | The order rejects `Cancel` with `AlreadyPaid`. |
+| `Cancelled` | The order rejects `Cancel` with `NotPlaced`. |
 
 ### Enforcing a strict cutoff
 
 A scheduled command never runs before it's due, but it can run late. A restart, for example, can delay it. Suppose checkout is at 10:00 and cancellation is due at 10:30. At 10:31, the runtime handles `Pay` before `Cancel`. The payment succeeds because `mustBeUnpaid` checks the customer and the order's status without looking at the clock.
 
-To refuse payments from 10:30 onwards, store `payBy = now + 30.minutes` in the order at checkout and check `now.isBefore(payBy)` in `Pay`. Keep the time check out of `mustBeUnpaid` because `Cancel` still needs to succeed after the cutoff.
+To reject payments from 10:30 onwards, store `payBy = now + 30.minutes` in the order at checkout and check `now.isBefore(payBy)` in `Pay`. Keep the time check out of `mustBeUnpaid` because `Cancel` still needs to succeed after the cutoff.
 
-## Refusals and failures
+## Rejections and failures
 
-A refusal ends the scheduled command. If the command throws, the application runtime logs the error and tries again after 30 seconds. It keeps retrying while the command throws. Other deadlines can run in the meantime.
+A rejection ends the scheduled command. If the command throws, the application runtime logs the error and tries again after 30 seconds. It keeps retrying while the command throws. Other deadlines can run in the meantime.
 
 If a second command must wait for the first to succeed, schedule it from the first command. Giving it a later time alone doesn't guarantee that order.
 

@@ -21,8 +21,8 @@ To follow along, use Scala CLI with JDK 21 or later. Create an empty directory a
 
 Start with the requests the club has to answer. Each one is a **command**.
 
-- **Book a lesson.** The club tells the member how many places are left. It refuses the booking if the member has already booked that lesson or if there aren't enough places.
-- **Cancel a booking.** The club frees up the places. It refuses if the member has no booking for that lesson.
+- **Book a lesson.** The club tells the member how many places are left. It rejects the booking if the member has already booked that lesson or if there aren't enough places.
+- **Cancel a booking.** The club frees up the places. It rejects the cancellation if the member has no booking for that lesson.
 
 Let's create a file called `Club.scala` and define the types we'll need. We can use an enum for the two sizes the club accepts. That way there's no need to check for a booking of zero players or three.
 
@@ -40,7 +40,7 @@ enum Party(val size: Int) {
 }
 ```
 
-The first import turns on Scala's [safe mode](./getting-started.md#no-side-effects) for this file. We'll put the commands and the reasons for refusing them inside an object called `Lesson`, which we'll define shortly.
+The first import turns on Scala's [safe mode](./getting-started.md#no-side-effects) for this file. We'll put the commands and the reasons for rejecting them inside an object called `Lesson`, which we'll define shortly.
 
 ```scala
 case class AlreadyBooked()
@@ -53,7 +53,7 @@ enum Command[+E, +A] {
 }
 ```
 
-In `Command[E, A]`, `E` tells us why the club might refuse the request and `A` is the reply if it accepts. The `|` in `Book` means either `AlreadyBooked` or `NotEnoughRoom`. The `Int` is the number of places left after the booking. A successful cancellation has no further information to return, so its reply is `Unit`.
+In `Command[E, A]`, `E` tells us why the club might reject the request and `A` is the reply if it accepts. The `|` in `Book` means either `AlreadyBooked` or `NotEnoughRoom`. The `Int` is the number of places left after the booking. A successful cancellation has no further information to return, so its reply is `Unit`.
 
 ## What do we need to remember?
 
@@ -82,7 +82,7 @@ That's how we choose our **aggregate**, the part of the business that keeps the 
 
 ```scala
 object Lesson extends Aggregate[LessonId, Member] {
-  // The reasons for refusal, Command, State and initial go here.
+  // The rejection types, Command, State and initial go here.
 
   // We'll add the events and rules here too.
 }
@@ -105,7 +105,7 @@ enum Event {
 
 The difference between `Book` and `Booked` matters for Ben. He can ask to book at any time. We only want to email him if he gets the places.
 
-Inside `Lesson`, `handle` decides each request using the current `state` and the member in `context`. Each `ensure` refuses the command with the given reason if its condition is false.
+Inside `Lesson`, `handle` decides each request using the current `state` and the member in `context`. Each `ensure` rejects the command with the given reason if its condition is false.
 
 ```scala
 def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
@@ -124,7 +124,7 @@ def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
 
 Follow Ann's request through `Book`. Both conditions pass, `update` adds her booking and `emit` records that she booked. The last line reads the updated state, so Ann gets back `1`.
 
-For Ben, the second `ensure` fails. He gets `NotEnoughRoom(1)`. A refused command leaves the state unchanged and emits no events.
+For Ben, the second `ensure` fails. He gets `NotEnoughRoom(1)`. A rejected command leaves the state unchanged and emits no events.
 
 ## Can we overbook a lesson?
 
@@ -250,8 +250,8 @@ test("Ben can book once Ann cancels") {
   val club = TestRuntime(Club, mail)
 
   assertEquals(club.send(Lesson(saturday, Book(Party.Solo)), ann), Right(1))
-  val refused = club.send(Lesson(saturday, Book(Party.Pair)), ben)
-  assertEquals(refused, Left(Lesson.NotEnoughRoom(1)))
+  val rejected = club.send(Lesson(saturday, Book(Party.Pair)), ben)
+  assertEquals(rejected, Left(Lesson.NotEnoughRoom(1)))
   assertEquals(club.read(MyLessons(ann)), Set(saturday))
   assertEquals(club.read(MyLessons(ben)), Set.empty[LessonId])
   assertEquals(mail.sent, List((ann, saturday, Party.Solo)))
@@ -264,7 +264,7 @@ test("Ben can book once Ann cancels") {
 }
 ```
 
-`send` returns the reply in a `Right` or the refusal in a `Left`. `read` looks up a member's lessons in the view. The test runtime handles each booking's events before `send` returns, so we can check the lessons and confirmations straight away.
+`send` returns the reply in a `Right` or the rejection in a `Left`. `read` looks up a member's lessons in the view. The test runtime handles each booking's events before `send` returns, so we can check the lessons and confirmations straight away.
 
 Run `scala test .` again. Both tests should pass. Saturday has moved from Ann's list to Ben's. The club has sent two confirmations, one for each successful booking.
 
@@ -385,8 +385,8 @@ class ClubSpec extends munit.FunSuite {
     val club = TestRuntime(Club, mail)
 
     assertEquals(club.send(Lesson(saturday, Book(Party.Solo)), ann), Right(1))
-    val refused = club.send(Lesson(saturday, Book(Party.Pair)), ben)
-    assertEquals(refused, Left(Lesson.NotEnoughRoom(1)))
+    val rejected = club.send(Lesson(saturday, Book(Party.Pair)), ben)
+    assertEquals(rejected, Left(Lesson.NotEnoughRoom(1)))
     assertEquals(club.read(MyLessons(ann)), Set(saturday))
     assertEquals(club.read(MyLessons(ben)), Set.empty[LessonId])
     assertEquals(mail.sent, List((ann, saturday, Party.Solo)))

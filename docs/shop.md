@@ -109,7 +109,7 @@ If the status is still `placed`, repeat the read. Here's what you'll see once `F
 }
 ```
 
-For both orders, `Fulfillment` asks the same [`Inventory` instance](https://github.com/ghostdogpr/crucible/blob/main/examples/domain/src/main/scala/shop/Inventory.scala) to reserve the tea. Ann's reservation took the last box, so `Inventory` refuses Bob's with `OutOfStock`. `Fulfillment` cancels his order without calling the bank. Only Ann's charge appears in the server terminal.
+For both orders, `Fulfillment` asks the same [`Inventory` instance](https://github.com/ghostdogpr/crucible/blob/main/examples/domain/src/main/scala/shop/Inventory.scala) to reserve the tea. Ann's reservation took the last box, so `Inventory` rejects Bob's reservation with `OutOfStock`. `Fulfillment` cancels his order without calling the bank. Only Ann's charge appears in the server terminal.
 
 ::: tip Try the checkout again
 Repeat Bob's checkout with the [same idempotency key](./runtime.md#retrying-a-request). You'll get the original receipt, even though the order is now cancelled.

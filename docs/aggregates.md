@@ -46,7 +46,7 @@ An order starts open, with no customer and no items. Adding the first item assig
 
 ## Commands and replies
 
-Declare commands in an `enum Command[+E, +A]`. Each case specifies the reasons it can refuse a request (`E`) and its reply on success (`A`). The compiler checks both against the implementation in `handle`. The API documentation calls a refusal a *rejection*.
+Declare commands in an `enum Command[+E, +A]`. Each case specifies why the command can be rejected (`E`) and what it returns on success (`A`). The compiler checks both against the implementation in `handle`.
 
 Use a union type for multiple reasons. The shop names the combinations so it can reuse them.
 
@@ -65,10 +65,10 @@ case Pay(payment: String)                           extends Command[PaymentError
 ```
 
 - `RemoveItem` removes an item if the caller can edit the order.
-- `CheckOut` returns a receipt. It can also refuse an empty order.
+- `CheckOut` returns a receipt. It rejects the request if the order is empty.
 - `Pay` records a payment if the caller owns the order and its status is `Placed`.
 
-Use `Nothing` for a command that can't refuse and `Unit` for one that has no value to return. The shop's `Inventory.Command.Release` has both properties. If there's no reservation to release, it leaves the stock unchanged.
+Use `Nothing` for `E` if the command has no possible rejections and `Unit` for `A` if it has no value to return. The shop's `Inventory.Command.Release` has both properties. If there's no reservation to release, it leaves the stock unchanged.
 
 ## Handling a command
 
@@ -93,13 +93,13 @@ case Command.AddItem(sku, quantity, price) =>
 
 `AddItem` returns the new quantity of the item as an `Int`. If the order already contains two boxes of tea and the customer adds one, `state.quantityOf(sku)` returns three.
 
-**A refusal discards all changes made by that command**, including earlier updates, events and scheduled commands.
+**When a command is rejected, Crucible discards all its changes**, including earlier updates, events and scheduled commands.
 
 ## Reusable rules
 
-Use `ensure(condition, error)` to refuse when a condition is false, `ensureNot(condition, error)` to refuse when it's true, or `fail(error)` to refuse unconditionally.
+`ensure(condition, error)` rejects the request if the condition is false. `ensureNot(condition, error)` rejects it if the condition is true. `fail(error)` always rejects the request.
 
-Use `option.orFail(error)` to extract a value from an `Option` or refuse if it's empty. For an `Either`, `either.orFail` returns the value in `Right` or refuses with the reason in `Left`.
+`option.orFail(error)` returns the value in `Some` or rejects the request with `error` for `None`. `either.orFail` returns the value in `Right` or rejects the request with the reason in `Left`.
 
 A `Rule[E]` gives a check a name and lets you share it across commands, queries and other rules.
 
@@ -119,8 +119,8 @@ Choose the helper's return type according to what it needs to do.
 
 | Return type | What the helper can do |
 | --- | --- |
-| `Rule[E]` | Check a condition and refuse with `E`. This is shorthand for `Read[E, Unit]`. |
-| `Read[E, A]` | Read `state`, `id`, `context` and `now`. Return an `A` or refuse with `E`. |
+| `Rule[E]` | Check a condition and reject the request with `E` if it fails. This is shorthand for `Read[E, Unit]`. |
+| `Read[E, A]` | Read `state`, `id`, `context` and `now`. Return an `A` or reject the request with `E`. |
 | `Decide[E, A]` | Also change state, emit events and schedule commands. |
 
 For a long command, move the case body into a method with a concrete reply type, like `checkOut(): Decide[CheckoutError, Receipt]`. If you return the wrong value, the compiler can tell you it expected a `Receipt` instead of the generic `A` in `handle`.
@@ -129,7 +129,7 @@ To test a rule across commands, such as "a paid order never changes", [declare a
 
 ## Queries
 
-A query reads one instance and either returns a value or refuses. Define it as a method on the aggregate with the return type `Query[E, A]`. Use `Query[Nothing, A]` if the query can always answer.
+A query reads one instance and either returns a value or rejects the request. Define it as a method on the aggregate with the return type `Query[E, A]`. Use `Query[Nothing, A]` if the query can always answer.
 
 ```scala
 def status(order: Id): Query[NotYourOrder, Status] = query(order) {
@@ -174,7 +174,7 @@ case Command.Reserve(order, quantity) =>
   state.stock
 ```
 
-Check the command in `handle` before calling `emit`. The job of `evolve` is to apply an event that already happened, including during replay. It can't refuse the event.
+Check the command in `handle` before calling `emit`. The job of `evolve` is to apply an event that already happened, including during replay. It can't reject the event.
 
 ```scala
 def evolve(state: State, event: Event): State = event match {

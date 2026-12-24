@@ -35,7 +35,7 @@ If you've done event storming, you'll recognise the aggregates, commands, events
 
 You can read `checkOut` without wondering whether a method it calls charges the customer's card. With [one import](./getting-started.md#no-side-effects), the compiler checks that your rules are pure. A database call, a request to a payment provider or even a `println` in your rules won't compile.
 
-The types also tell you what each operation can do. A query can read an order but can't change it. A command can only refuse a request for the reasons in its type. If you add a new reason to refuse checkout, the compiler makes you account for it in `CheckoutError`.
+The types also tell you what each operation can do. A query can read an order but can't change it. A command's type lists every possible reason for rejection. If you add a new reason to reject checkout, the compiler makes you account for it in `CheckoutError`.
 
 ## Finding bugs
 

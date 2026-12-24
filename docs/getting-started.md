@@ -10,7 +10,7 @@ case Command.Withdraw(amount) =>
   state.balance
 ```
 
-The amount is positive, but the balance is too low. The bank refuses with `Insufficient(10)` and leaves Alice's money in her account. If she asks for 3 instead, both checks pass and she gets her new balance of 7.
+The amount is positive, but the balance is too low. The bank rejects the withdrawal with `Insufficient(10)` and leaves Alice's money in her account. If she asks for 3 instead, both checks pass and she gets her new balance of 7.
 
 **Can you overdraw an account without making a withdrawal?** We'll build a bank account and test Alice's example. Then we'll introduce a bug that slips past that test and let Crucible find it.
 
@@ -84,9 +84,9 @@ Alice can deposit or withdraw money. Each request is a **command**. Replace the 
   }
 ```
 
-In `Command[E, A]`, `E` lists the reasons the bank can refuse and `A` is the reply on success. Both commands return the new balance. Both can refuse an invalid amount, but only a withdrawal can fail for lack of funds.
+In `Command[E, A]`, `E` lists the reasons the bank can reject the command and `A` is the reply on success. Both commands reject invalid amounts and return the new balance on success. Only a withdrawal can fail for lack of funds.
 
-The compiler enforces that distinction. If you try to refuse a deposit with `Insufficient`, the code won't compile.
+The compiler enforces that distinction. If you try to reject a deposit with `Insufficient`, the code won't compile.
 
 ### How does the account decide?
 
@@ -122,7 +122,7 @@ from safe code since it is tagged @rejectSafe
 
 You can try it with `scala compile .` (or `sbt compile`). Remove the `println` before continuing.
 
-Imagine two requests to withdraw 7 arrive at the same time. Both might see Alice's balance of 10. When the first withdrawal goes through, Crucible can retry the second against the new balance of 3 and refuse it. A `println` inside `handle` could have logged two successful withdrawals.
+Imagine two requests to withdraw 7 arrive at the same time. Both might see Alice's balance of 10. When the first withdrawal goes through, Crucible can retry the second against the new balance of 3 and reject it. A `println` inside `handle` could have logged two successful withdrawals.
 
 We'll print the result in the application once we know which commands succeeded.
 
@@ -144,7 +144,7 @@ Outside `Account`, define the **model**. It lists the parts of the business that
 val Bank = Model(Account)
 ```
 
-In `BankSpec.test.scala`, write two tests. The first runs Alice's example with `TestRuntime`, which keeps the accounts in memory. Each `send` returns either a refusal (`Left`) or a reply (`Right`). The second asks Crucible to look for a way to break the invariant.
+In `BankSpec.test.scala`, write two tests. The first runs Alice's example with `TestRuntime`, which keeps the accounts in memory. Each `send` returns either a rejection (`Left`) or a reply (`Right`). The second asks Crucible to look for a way to break the invariant.
 
 ```scala
 import crucible.testkit.*
@@ -152,14 +152,14 @@ import crucible.testkit.*
 class BankSpec extends munit.FunSuite {
   import Account.Command.*
 
-  test("a refused withdrawal leaves Alice's deposit intact") {
+  test("a rejected withdrawal leaves Alice's deposit intact") {
     val bank = TestRuntime(Bank)
     val alice = AccountId("alice")
 
     val deposited = bank.send(Account(alice, Deposit(10)))
     assertEquals(deposited, Right(BigInt(10)))
-    val refused = bank.send(Account(alice, Withdraw(20)))
-    assertEquals(refused, Left(Account.Insufficient(10)))
+    val rejected = bank.send(Account(alice, Withdraw(20)))
+    assertEquals(rejected, Left(Account.Insufficient(10)))
     val withdrawn = bank.send(Account(alice, Withdraw(3)))
     assertEquals(withdrawn, Right(BigInt(7)))
   }
@@ -193,13 +193,13 @@ Without that check, a single deposit was enough to overdraw the account. The ban
 
 Where did `-1` come from? Crucible chooses samples from the types of your commands. The amount is an `Int`, so by default it tries 0, 1, 2 and -1 for both deposits and withdrawals.
 
-Put `mustBePositive(amount)` back and run the tests again. The testkit checks the invariant. The running application doesn't, so it relies on `handle` to refuse negative deposits.
+Put `mustBePositive(amount)` back and run the tests again. The testkit checks the invariant. The running application doesn't, so it relies on `handle` to reject negative deposits.
 
 ## Run the application
 
 Now we can run the same `Bank` with Crucible's **runtime**. It stores the accounts and coordinates requests that arrive at the same time.
 
-In the tests, each call to `send` returned an `Either`. With `Runtime`, we need an `Abort` in scope to handle refusals. We can group several calls in one `Abort` block and get a single `Either` for the whole block.
+In the tests, each call to `send` returned an `Either`. With `Runtime`, we need an `Abort` in scope to handle rejections. We can group several calls in one `Abort` block and get a single `Either` for the whole block.
 
 Save this as `BankApp.scala`.
 
@@ -234,9 +234,9 @@ Left(Insufficient(10))
 Right(7)
 ```
 
-Inside `Abort`, `send` returns the reply directly. The first refusal stops the block and gives us a `Left` with the reason. If every command succeeds, we get a `Right` with the last reply.
+Inside `Abort`, `send` returns the reply directly. The first rejection stops the block and gives us a `Left` with the reason. If every command succeeds, we get a `Right` with the last reply.
 
-Notice the `7`. The refusal left Alice's deposit intact. Each command takes effect separately, even when you send several in one `Abort` block.
+Notice the `7`. The rejected withdrawal left Alice's deposit intact. Each command takes effect separately, even when you send several in one `Abort` block.
 
 `Using.resource` closes the runtime when the block ends. The in-memory store goes away when the application stops. You can use Postgres to keep the accounts between runs without changing `Account.scala`.
 
@@ -309,14 +309,14 @@ import crucible.testkit.*
 class BankSpec extends munit.FunSuite {
   import Account.Command.*
 
-  test("a refused withdrawal leaves Alice's deposit intact") {
+  test("a rejected withdrawal leaves Alice's deposit intact") {
     val bank = TestRuntime(Bank)
     val alice = AccountId("alice")
 
     val deposited = bank.send(Account(alice, Deposit(10)))
     assertEquals(deposited, Right(BigInt(10)))
-    val refused = bank.send(Account(alice, Withdraw(20)))
-    assertEquals(refused, Left(Account.Insufficient(10)))
+    val rejected = bank.send(Account(alice, Withdraw(20)))
+    assertEquals(rejected, Left(Account.Insufficient(10)))
     val withdrawn = bank.send(Account(alice, Withdraw(3)))
     assertEquals(withdrawn, Right(BigInt(7)))
   }

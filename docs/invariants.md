@@ -2,7 +2,7 @@
 
 An **invariant** is a condition that must hold for every sequence of commands. For example, available stock must never go below zero, even if the shop adds a new way to reserve it.
 
-Declare invariants on the aggregate. Crucible checks them **only in tests**. In the application, [the rules in `handle`](./aggregates.md#reusable-rules) must refuse invalid commands.
+Declare invariants on the aggregate. Crucible checks them **only in tests**. In the application, [the rules in `handle`](./aggregates.md#reusable-rules) must reject invalid commands.
 
 ## Choosing what to check
 
@@ -40,7 +40,7 @@ Both `onCommand` and `onEvent` can read `id`, `context`, `now` and all the `even
 
 [`TestRuntime`](./testing.md#checking-invariants) checks the commands you send in a test. To have the testkit choose the sequence, import `crucible.testkit.*` and call `Inventory.check()` in a test.
 
-`check` starts with the initial state and tries every sample command with every sample context. It repeats this for each new state it reaches, trying shorter sequences first. A refusal leaves the state unchanged. Only accepted commands and their events count for `onCommand` and `onEvent`.
+`check` starts with the initial state and tries every sample command with every sample context. It repeats this for each new state it reaches, trying shorter sequences first. A rejection leaves the state unchanged. Only accepted commands and their events count for `onCommand` and `onEvent`.
 
 If an invariant returns `false` or throws, `check` fails the test with the rule's name and [the shortest sequence it found](./modelling.md#can-we-overbook-a-lesson). It also reports commands that throw. An `onState` rule can fail before the first command if the initial state is already invalid.
 

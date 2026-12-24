@@ -58,7 +58,7 @@ val bob = Customer("bob")
 assertEquals(shop.send(checkout, bob), Left(Order.NotYourOrder(order)))
 ```
 
-`send` returns the command's reply in `Right` or its refusal in `Left`. Ann gets the new quantity of tea in her order. Bob's request leaves the order open.
+`send` returns the command's reply in `Right` or its rejection in `Left`. Ann gets the new quantity of tea in her order. Bob's request leaves the order open.
 
 ## Inspecting a command
 
@@ -77,7 +77,7 @@ assertEquals(
 assertEquals(status, Right(Order.Status.Open))
 ```
 
-`decision.result` holds the reply or refusal. On refusal, `after` equals `before` and `events` is empty. `inspect` skips invariant checks.
+`decision.result` holds the reply or rejection. If the command is rejected, `after` equals `before` and `events` is empty. `inspect` skips invariant checks.
 
 ## Following a command through the model
 

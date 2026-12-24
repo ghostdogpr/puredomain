@@ -2,7 +2,7 @@
 
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-Crucible is a Scala 3 library for writing, testing and running business rules. You describe what a request can change, when to refuse it and what should happen next. Crucible handles persistence, concurrent requests and retries.
+Crucible is a Scala 3 library for writing, testing and running business rules. You describe what a request can change, when to reject it and what should happen next. Crucible handles persistence, concurrent requests and retries.
 
 Here's the entire checkout rule from the [example shop](examples/domain/src/main/scala/shop/Order.scala).
 
@@ -19,7 +19,7 @@ private def checkOut(): Decide[CheckoutError, Receipt] = {
 
 The customer gets a receipt. A [policy](examples/domain/src/main/scala/shop/Fulfillment.scala) reacts to `Placed` by reserving stock and charging the customer. Thirty minutes later, Crucible sends the scheduled `Cancel` command. What if the customer has already paid?
 
-The order refuses the cancellation. The shop also states a broader rule that applies to every command.
+The order rejects the cancellation. The shop also states a broader rule that applies to every command.
 
 ```scala
 onCommand("a paid order never changes") {

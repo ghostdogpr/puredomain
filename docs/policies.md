@@ -63,9 +63,9 @@ Keep calls and commands in the case body. If you charge a card in an `if` guard,
 
 ## Sending commands
 
-Inside a policy, `send` waits for the aggregate to decide the command. It returns `Right(reply)` on success or `Left(reason)` on refusal. Each command takes effect independently, so a later failure leaves earlier changes in place.
+Inside a policy, `send` waits for the aggregate to decide the command. It returns `Right(reply)` on success or `Left(reason)` on rejection. Each command takes effect independently, so a later failure leaves earlier changes in place.
 
-The first case in `from(Order)` tries to reserve every item. `items.find` stops at the first refusal. If all the reservations succeed, the shop charges the customer.
+The first case in `from(Order)` tries to reserve every item. `items.find` stops at the first rejection. If all the reservations succeed, the shop charges the customer.
 
 ```scala
 case (order, Order.Event.Placed(customer, items, total)) =>
@@ -91,9 +91,9 @@ case (order, Order.Event.Placed(customer, items, total)) =>
 
 `Inventory` takes no [context](./aggregates.md#identity-and-context). `Order` needs a `Customer`, so `Placed` carries the customer who checked out. The policy passes that customer to `Pay` and `Cancel`.
 
-The shop can [cancel an unpaid order](./time-and-deadlines.md#when-the-deadline-arrives) while the bank processes the payment. If the bank approves the charge but the order refuses `Pay`, the policy refunds the customer.
+The shop can [cancel an unpaid order](./time-and-deadlines.md#when-the-deadline-arrives) while the bank processes the payment. If the bank approves the charge but the order rejects `Pay`, the policy refunds the customer.
 
-A refusal doesn't trigger a retry. If the policy needs to act on a refusal, check the result of `send`. When a case ends with `send`, as it does for a declined card, the policy ignores the result.
+A rejection doesn't trigger a retry. Check the result of `send` if the policy needs to respond. When a case ends with `send`, as it does for a declined card, the policy ignores the result.
 
 ## Handling the outcome
 
@@ -122,7 +122,7 @@ Register `Fulfillment` in the [second argument list of `Model`](./events-and-vie
 
 A new policy receives events from commands handled by runtimes that include it. Adding a policy to the model doesn't replay past events, even for an event-sourced aggregate.
 
-Supply the implementation when you create the runtime, as in `Runtime(Shop, store, BankPayments(bank))`. The runtime uses the first implementation it finds for each capability and refuses to start if one is missing.
+Supply the implementation when you create the runtime, as in `Runtime(Shop, store, BankPayments(bank))`. The runtime uses the first implementation it finds for each capability and fails to start if one is missing.
 
 In tests, [replace the bank with a fake](./testing.md#setting-up-a-test) to simulate an outage and check what happens on the next attempt.
 
@@ -156,7 +156,7 @@ If you extract a helper that sends commands or calls a capability, use `Handling
 
 ## When a policy gives up
 
-If the last attempt fails or is interrupted, the runtime passes the original event to `onFailure`. Anything `on` already did still stands. A refused command returns a `Left` for `on` to handle and doesn't trigger `onFailure` by itself.
+If the last attempt fails or is interrupted, the runtime passes the original event to `onFailure`. Anything `on` already did still stands. A rejected command returns a `Left` for `on` to handle and doesn't trigger `onFailure` by itself.
 
 Suppose the shop uses a separate service for returns that doesn't support idempotency keys. If it issues a refund but the reply never arrives, trying again could refund the customer twice. With `Retries.none`, the runtime runs `on` at most once per event, even after a crash.
 
@@ -202,4 +202,4 @@ Inspect `shop.deadLetters` to see what failed. After fixing the cause, use `shop
 
 `Runtime.replay` queues the event and returns without waiting for the policy. `TestRuntime.replay` runs the work due now before returning.
 
-In the [shop tests](https://github.com/ghostdogpr/crucible/blob/main/examples/domain/src/test/scala/shop/ShopStories.scala), the bank stays down long enough for the policy to give up. By the time the bank recovers, the order has been cancelled. Replaying the event charges the customer, but the cancelled order refuses `Pay`. That's when the refund in the `Placed` case matters.
+In the [shop tests](https://github.com/ghostdogpr/crucible/blob/main/examples/domain/src/test/scala/shop/ShopStories.scala), the bank stays down long enough for the policy to give up. By the time the bank recovers, the order has been cancelled. Replaying the event charges the customer, but the cancelled order rejects `Pay`. That's when the refund in the `Placed` case matters.

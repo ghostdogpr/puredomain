@@ -46,7 +46,7 @@ Look beyond the types the application reads on startup. A customer might retry a
 | --- | --- |
 | Current state of an `Aggregate` or `StateMachine` | Load an existing instance and send its next command. Changing `initial` affects instances with no saved state. |
 | History of an `EventSourced` aggregate | Run old events through the new `evolve`. A change to `initial` or `evolve` can change the state the same history produces. |
-| A [command sent with an id](./runtime.md#retrying-a-request) | Retry both an accepted and a refused request. Removing or renaming a refusal type breaks retries of requests that returned that refusal. The runtime looks it up by name. |
+| A [command sent with an id](./runtime.md#retrying-a-request) | Retry both an accepted request and a rejected one. The runtime looks up the saved rejection by type name, so removing or renaming that type breaks the retry. |
 | A view's values | Check that you can still read existing values or [rebuild the view](./events-and-views.md#adding-or-changing-a-view). Rebuilding requires a history for every source. |
 | A [deadline](./time-and-deadlines.md#when-the-deadline-arrives) | The stored command and context must still decode. The rules in the version that runs the command decide what happens. |
 | A policy waiting to retry, or a [dead letter](./policies.md#dead-letters) | Check that the policy can still handle the old event. Keep the [order of commands and external calls](./policies.md#keeping-keys-stable) stable across attempts. |
@@ -60,7 +60,7 @@ Suppose the shop adds an optional gift message to an order. With the default cod
 Plan the rollout so that every server can **read and preserve** the new data before you start using it.
 
 1. Deploy a version that understands both stored forms. For the gift message, let existing orders default to no message and preserve any message when updating the order. Keep the option to add one disabled.
-2. Once every server runs that version, let customers add messages. Do the same before writing a new state, command, event or refusal. An older server that encounters an unknown case can throw `CodecFailure`.
+2. Once every server runs that version, let customers add messages. Do the same before writing a new state, command, event or rejection. An older server that encounters an unknown case can throw `CodecFailure`.
 3. If you need to roll back, return to the version from step 1. Turning off new writes still leaves messages in orders, events in histories and commands waiting to run.
 
 Test this in both directions. Have the new version load an old order. Then have the oldest version you plan to run alongside it update a new order, and check that the message survives.

@@ -37,7 +37,7 @@ val result: Either[Order.CheckoutError | IdReuse, Order.Receipt] =
   }
 ```
 
-Inside `Abort`, `send` returns the reply directly. A refusal ends the block with `Left(reason)`. If every call succeeds, the block returns `Right` with its last value. Scala checks that the error type covers every possible refusal, including `IdReuse` when you supply a command id.
+Inside `Abort`, `send` returns the reply directly. A rejection ends the block with `Left(reason)`. If every call succeeds, the block returns `Right` with its last value. Scala checks that the error type covers every possible rejection, including `IdReuse` when you supply a command id.
 
 Each command commits independently. If a second command in the block fails, the first one still stands. A successful checkout gives Ann a receipt as soon as the order and the work it triggered are saved. The [payment policy](./policies.md) may still be waiting for the bank.
 
@@ -49,13 +49,13 @@ Suppose Ann tried to check out an empty order, then added tea. What happens if t
 
 | Request on order 42 | Result |
 | --- | --- |
-| Ann retries `CheckOut` with `req-7` | She gets the original `EmptyOrder` refusal, even though the order now contains tea. |
+| Ann retries `CheckOut` with `req-7` | She gets the original `EmptyOrder` rejection, even though the order now contains tea. |
 | Ann sends `CheckOut` with a fresh id | The shop decides the command against the current order. |
-| Bob uses `req-7`, or Ann uses it for a different command | The runtime refuses with `IdReuse`. |
+| Bob uses `req-7`, or Ann uses it for a different command | The runtime rejects the request with `IdReuse`. |
 
 The runtime stores the outcome of each identified command on that instance. These records don't expire. Order 43 can use `req-7` independently of order 42. Without a command id, every call is a new request.
 
-On a retry, Crucible compares the command and context with the saved values using Scala's `==`. Use types with value equality. Two arrays with the same elements can compare unequal and cause `IdReuse`. When both values match, the runtime returns the original reply or refusal without applying the command again.
+On a retry, Crucible compares the command and context with the saved values using Scala's `==`. Use types with value equality. Two arrays with the same elements can compare unequal and cause `IdReuse`. When both values match, the runtime returns the original reply or rejection without applying the command again.
 
 ## Concurrent commands
 
@@ -64,8 +64,8 @@ Crucible uses **optimistic concurrency**. The runtime reads an instance's state 
 Suppose Ann and Bob both try to reserve the last box of tea. Two servers read version 7 of the same `Inventory` instance. Both see one box available.
 
 1. Ann's reservation reaches the store first. The store saves it and advances the version to 8.
-2. Bob's server tries to write against version 7. The store rejects the write and saves none of its changes.
-3. Bob's server decides the command again against version 8. This time `Inventory` refuses the reservation with `OutOfStock`.
+2. Bob's server tries to write against version 7. The store detects the version conflict and saves none of Bob's changes.
+3. Bob's server decides the command again against version 8. This time `Inventory` rejects the reservation with `OutOfStock`.
 
 The callers see the same results as if the commands had run one after the other. Under heavy contention, one command may need several attempts.
 
@@ -91,7 +91,7 @@ val stock = shop.query(Inventory.stock(Sku("tea")))
 val sales = shop.read(Sales(Sku("tea")))
 ```
 
-`Order.status` can refuse if Ann asks about Bob's order. `Inventory.stock` needs no context and has `Nothing` as its refusal type, so it returns an `Int` without `Abort`. `read` also returns its value directly, though the view may still be processing recent sales.
+`Order.status` rejects Ann's request if she asks about Bob's order. `Inventory.stock` needs no context and has `Nothing` as its rejection type, so it returns an `Int` without `Abort`. `read` also returns its value directly, though the view may still be processing recent sales.
 
 ## Handling failures
 

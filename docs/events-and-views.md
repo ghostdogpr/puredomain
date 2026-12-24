@@ -32,7 +32,7 @@ case Command.Sell(order)              =>
 
 The product code (`Sku`) is the instance id, so `Sold` doesn't have to repeat it.
 
-A command can emit any number of events. Here `Sell` succeeds without emitting anything if there's no reservation. If a command is refused, Crucible discards all the events it emitted.
+A command can emit any number of events. Here `Sell` succeeds without emitting anything if there's no reservation. If a command is rejected, Crucible discards all the events it emitted.
 
 ## Defining a view
 

@@ -27,9 +27,9 @@ object Delivery extends StateMachine[OrderId, Customer] {
 
 Each state carries just the data available at that stage. A `Shipped` delivery always has a tracking number. A `Waiting` delivery doesn't need a field for one. Once the customer receives the delivery, the shop needs the time of receipt to decide whether a return is still possible.
 
-Every state machine command returns `Unit` on success. If the command is unavailable in the current state, Crucible refuses it with `NotAllowed`.
+Every state machine command returns `Unit` on success. If the command is unavailable in the current state, Crucible rejects it with `NotAllowed`.
 
-`Error` and `Event` are optional. Define a shared `Error` type if transitions can refuse commands for other reasons. Define `Event` if transitions emit events. The shop emits an event for each outcome that calls for a refund.
+`Error` and `Event` are optional. Define a shared `Error` type if transitions can reject commands for other reasons. Define `Event` if transitions emit events. The shop emits an event for each outcome that calls for a refund.
 
 ```scala
 enum Event {
@@ -88,21 +88,21 @@ Return `state` to accept a command and stay in the current state. Crucible sets 
 
 A transition can [emit events](./events-and-views.md) and [schedule commands](./time-and-deadlines.md#scheduling-a-command). Keep values that later commands need. Both `Ready` and `Packed` carry the payment id so `Cancel` can include it in the event. A policy uses that id to refund the customer.
 
-## Refusing a command
+## Rejecting a command
 
-Send a command as you would to any aggregate, for example `shop.send(Delivery(order, Pack(2)), ann)`. The refusal type is `Delivery.NotAllowed | Delivery.Error`.
+Send a command as you would to any aggregate, for example `shop.send(Delivery(order, Pack(2)), ann)`. The rejection type is `Delivery.NotAllowed | Delivery.Error`.
 
-- In `Waiting`, packing isn't available yet. The machine refuses `Pack(1)` with `NotAllowed(Waiting, Pack(1))`.
-- In `Ready("pay-42")`, the machine refuses `Pack(0)` with `NoParcels`. A delivery needs at least one parcel.
+- In `Waiting`, packing isn't available yet. The machine rejects `Pack(1)` with `NotAllowed(Waiting, Pack(1))`.
+- In `Ready("pay-42")`, the machine rejects `Pack(0)` with `NoParcels`. A delivery needs at least one parcel.
 - In the same state, `Pack(2)` succeeds. The delivery becomes `Packed("pay-42", 2)` and the caller receives `()`.
 
-A refused command leaves the state unchanged, emits no events and schedules no commands.
+A rejected command leaves the state unchanged, emits no events and schedules no commands.
 
 ### Guards and `ensure`
 
 Crucible tries cases in declaration order. If a pattern or an `if` guard doesn't match, it tries the next matching case. This can be another command case or a later case for the same state. If no case matches, the caller gets `NotAllowed` with the current state and the command.
 
-Use a guard when another case should get a chance to handle the command. Use `ensure` or `fail` when the caller should get a specific refusal. Once a transition refuses, Crucible stops looking.
+Use a guard when another case should get a chance to handle the command. Use `ensure` or `fail` to reject the command with a specific reason. Crucible then stops looking for a match.
 
 For example, if the shop used `case Pack(parcels) if parcels > 0 =>` with no fallback, `Pack(0)` in `Ready` would give `NotAllowed`. The `ensure` in the shop's code tells the caller what's wrong by returning `NoParcels`.
 
@@ -159,10 +159,10 @@ These checks cover the structure of the machine. To test the rules inside the tr
 
 `Delivery.mermaid` returns the machine as Mermaid text. The [shop README](https://github.com/ghostdogpr/crucible/blob/main/examples/README.md#delivery-diagram) shows how GitHub renders it. `Delivery.machine.graph` gives you the states and transitions as Scala values.
 
-Each arrow below shows the command that moves a delivery between two states. Final states are green. The names after ✗ are the reasons a transition can refuse the command.
+Each arrow below shows the command that moves a delivery between two states. Final states are green. The names after ✗ tell you why a transition might reject the command.
 
-<img src="./images/delivery.svg" width="468" style="margin: 1.5rem auto" alt="Prepare, Pack, Ship, Receive and Return take a delivery from Waiting to Returned. Ready and Packed allow Cancel. Shipped allows ReportLost. Pack can refuse with NoParcels and Return with TooLate." />
+<img src="./images/delivery.svg" width="468" style="margin: 1.5rem auto" alt="Prepare, Pack, Ship, Receive and Return take a delivery from Waiting to Returned. Ready and Packed allow Cancel. Shipped allows ReportLost. The machine can reject Pack with NoParcels and Return with TooLate." />
 
 The diagram shows possible transitions. It doesn't guarantee that a guard will ever match or that a command will pass every check.
 
-If you move the packing logic into a helper returning `Read[Error, Packed]`, the diagram will also list `TooLate` under `Pack`, because Crucible considers every case of `Error`. Use `inline def` to let Crucible inspect the helper's body and show only the refusals it uses.
+If you move the packing logic into a helper returning `Read[Error, Packed]`, the diagram will also list `TooLate` under `Pack`, because Crucible considers every case of `Error`. Use `inline def` to let Crucible inspect the helper's body and show only the reasons it can reject the command.

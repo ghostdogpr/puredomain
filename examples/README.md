@@ -142,7 +142,7 @@ To see what happens when two customers want the last item, try [the checkout wal
 
 ## Delivery diagram
 
-The [delivery state machine](domain/src/main/scala/shop/Delivery.scala) generates this diagram with `Delivery.mermaid`. A cross marks a reason to refuse a command. A [test](app/src/test/scala/shop/app/ReadmeSpec.scala) keeps the diagram in sync with the code.
+The [delivery state machine](domain/src/main/scala/shop/Delivery.scala) generates this diagram with `Delivery.mermaid`. A cross marks a reason to reject a command. A [test](app/src/test/scala/shop/app/ReadmeSpec.scala) keeps the diagram in sync with the code.
 
 ```mermaid
 stateDiagram-v2
