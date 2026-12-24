@@ -462,7 +462,7 @@ Policies run on the threads of the runtime, so a capability can't start a fork i
 
 ### Store
 
-A store is where runtimes keep their data. `Store.inMemory()` is for tests and for trying a model. `PostgresStore(dataSource)` keeps it in Postgres, and creates its own tables. The application opens the pool of connections, and closes it after the runtime.
+A store is where runtimes keep their data. `Store.inMemory()` is for tests and for trying a model. `PostgresStore(dataSource)` keeps it in Postgres, and creates its own tables. To follow the naming convention of your database, choose their names with `PostgresStore(dataSource, keys = "tbl_key", entries = "tbl_stream_entry")`. The application opens the pool of connections, and closes it after the runtime.
 
 The values are kept as JSON. Their codecs are derived where the runtime is created, so your domain has no code for it.
 
