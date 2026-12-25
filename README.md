@@ -1,4 +1,4 @@
-# <img src="docs/public/puredomain.svg" height="34" alt="" valign="middle">&nbsp; PureDomain
+# <img src="docs/public/puredomain.svg" height="34" alt="" align="top"> PureDomain
 
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
