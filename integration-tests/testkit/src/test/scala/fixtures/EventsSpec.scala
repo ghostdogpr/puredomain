@@ -1,6 +1,6 @@
 package fixtures
 
-import crucible.testkit.*
+import puredomain.testkit.*
 
 class EventsSpec extends munit.FunSuite {
 

@@ -2,8 +2,8 @@ package fixtures
 
 import java.time.Instant
 
-import crucible.*
-import crucible.testkit.*
+import puredomain.*
+import puredomain.testkit.*
 
 class DeadlinesSpec extends munit.FunSuite {
   import Reminder.Command.Start

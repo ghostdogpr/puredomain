@@ -2,8 +2,8 @@ package app
 
 import fixtures.*
 
-import crucible.Model
-import crucible.runtime.Formats
+import puredomain.Model
+import puredomain.runtime.Formats
 
 type FormatsOf[M] = M match { case Model[g, w] => Formats[g, w] }
 

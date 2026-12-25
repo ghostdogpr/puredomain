@@ -1,6 +1,6 @@
 # Run the shop
 
-The [Crucible](../../README.md) shop has two HTTP servers, one in [direct style with Ox](app/direct/src/main/scala/shop/app) and one with [ZIO](app/zio/src/main/scala/shop/app). Both run the same [business rules](domain/src/main/scala/shop) and use [Tapir](https://tapir.softwaremill.com) and Postgres.
+The [PureDomain](../../README.md) shop has two HTTP servers, one in [direct style with Ox](app/direct/src/main/scala/shop/app) and one with [ZIO](app/zio/src/main/scala/shop/app). Both run the same [business rules](domain/src/main/scala/shop) and use [Tapir](https://tapir.softwaremill.com) and Postgres.
 
 You need JDK 21 or later, sbt, Docker with Compose and curl.
 

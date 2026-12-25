@@ -10,7 +10,7 @@ Pass the store and the [capabilities](./policies.md#running-a-policy) your polic
 
 ```scala ignore
 import scala.util.Using
-import crucible.runtime.*
+import puredomain.runtime.*
 import shop.*
 
 def runShop(store: Store, payments: Payments)(
@@ -19,9 +19,9 @@ def runShop(store: Store, payments: Payments)(
   Using.resource(Runtime(Shop, store, payments))(serve)
 ```
 
-Use `Store.inMemory()` to try the application locally. Each call creates a fresh store. To keep orders across restarts, [use Postgres](#using-postgres) or implement the [store interface](https://github.com/ghostdogpr/crucible/blob/main/runtime/src/main/scala/crucible/runtime/Store.scala) for another database.
+Use `Store.inMemory()` to try the application locally. Each call creates a fresh store. To keep orders across restarts, [use Postgres](#using-postgres) or implement the [store interface](https://github.com/ghostdogpr/puredomain/blob/main/runtime/src/main/scala/puredomain/runtime/Store.scala) for another database.
 
-The runtime stores values as JSON. Crucible derives the codecs with jsoniter-scala where you create the runtime. To choose how a type `A` is stored, bring a `given JsonValueCodec[A]` into scope there.
+The runtime stores values as JSON. PureDomain derives the codecs with jsoniter-scala where you create the runtime. To choose how a type `A` is stored, bring a `given JsonValueCodec[A]` into scope there.
 
 `Using.resource` closes the runtime when `serve` returns or throws. Let the server finish its requests before leaving the block. Closing interrupts the background threads and waits for them to finish. Make sure calls to external services respond to interruption. Another runtime sharing the store can pick up unfinished work, including one that starts later.
 
@@ -45,7 +45,7 @@ Each command commits independently. If a second command in the block fails, the 
 
 ## Retrying a request
 
-The order id (`"42"`) identifies the order. The command id (`"req-7"`) identifies one attempt by the customer to check out. Generate it once per request and keep it across network retries. The [shop server](https://github.com/ghostdogpr/crucible/blob/main/examples/shop/app/src/main/scala/shop/app/Endpoints.scala) takes it from the `Idempotency-Key` header.
+The order id (`"42"`) identifies the order. The command id (`"req-7"`) identifies one attempt by the customer to check out. Generate it once per request and keep it across network retries. The [shop server](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/app/src/main/scala/shop/app/Endpoints.scala) takes it from the `Idempotency-Key` header.
 
 Suppose Ann tried to check out an empty order, then added tea. What happens if the client sends checkout again?
 
@@ -57,18 +57,18 @@ Suppose Ann tried to check out an empty order, then added tea. What happens if t
 
 The runtime stores the outcome of each identified command on that instance. These records don't expire. Order 43 can use `req-7` independently of order 42. Without a command id, every call is a new request.
 
-On a retry, Crucible compares the command and context with the saved ones. Each matches if it's equal with Scala's `==` or has the same JSON. When both match, the runtime returns the original reply or rejection without applying the command again.
+On a retry, PureDomain compares the command and context with the saved ones. Each matches if it's equal with Scala's `==` or has the same JSON. When both match, the runtime returns the original reply or rejection without applying the command again.
 
 ## Concurrent commands
 
-Commands to the same instance give the same results as if they ran one after the other. If Ann and Bob both try to reserve the last box of tea, only one succeeds. Crucible uses **optimistic concurrency**: when the instance changes before the runtime can save a decision, it decides the command again against the new state. Under heavy contention this can happen several times. It's safe to retry because [safe mode](./getting-started.md#no-side-effects) rules out external side effects during the decision.
+Commands to the same instance give the same results as if they ran one after the other. If Ann and Bob both try to reserve the last box of tea, only one succeeds. PureDomain uses **optimistic concurrency**: when the instance changes before the runtime can save a decision, it decides the command again against the new state. Under heavy contention this can happen several times. It's safe to retry because [safe mode](./getting-started.md#no-side-effects) rules out external side effects during the decision.
 
 ::: tip Reducing contention on a busy instance
 If many commands target the same instance, you can reduce contention by processing them one at a time. Different instances can still proceed in parallel.
 
 For example, you could send commands through [Kafka](https://kafka.apache.org/41/getting-started/introduction/) using the aggregate instance id as the message key, and process each partition sequentially. Another option is [Shard](https://ghostdogpr.github.io/shard/entities), with one entity per instance.
 
-Commands sent directly by policies can still conflict with those requests. Crucible checks the version either way.
+Commands sent directly by policies can still conflict with those requests. PureDomain checks the version either way.
 :::
 
 If each warehouse can decide reservations independently, you can also track stock per product and warehouse. Requests for the same product in different warehouses then update separate instances.
@@ -99,7 +99,7 @@ The direct runtime throws a `RuntimeFailure` when it can't complete an operation
 The store may have saved the command before the connection failed. If you supplied an id, retry with the same command, context and id. Without an id, retrying `AddItem` can add the same boxes twice.
 :::
 
-Exceptions thrown by your command or query reach the caller unchanged. For failures in background work, check the JDK `System.Logger` named `crucible.runtime` and the model's [dead letters](./policies.md#dead-letters).
+Exceptions thrown by your command or query reach the caller unchanged. For failures in background work, check the JDK `System.Logger` named `puredomain.runtime` and the model's [dead letters](./policies.md#dead-letters).
 
 ## Using Postgres
 
@@ -107,7 +107,7 @@ After adding the [Postgres dependencies](./project-setup.md#choosing-the-applica
 
 ```scala ignore
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
-import crucible.postgres.PostgresStore
+import puredomain.postgres.PostgresStore
 
 def runPostgres(config: HikariConfig, payments: Payments)(
   serve: Runtime[Shop] => Unit
@@ -117,11 +117,11 @@ def runPostgres(config: HikariConfig, payments: Payments)(
   }
 ```
 
-The [shop's settings](https://github.com/ghostdogpr/crucible/blob/main/examples/shop/app/src/main/scala/shop/app/Settings.scala) show how to configure the pool from environment variables.
+The [shop's settings](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/app/src/main/scala/shop/app/Settings.scala) show how to configure the pool from environment variables.
 
 ### Choosing table names
 
-By default, `PostgresStore` uses `crucible_keys` and `crucible_stream_entries`. To follow your database's naming convention, supply the names when you open the store.
+By default, `PostgresStore` uses `puredomain_keys` and `puredomain_stream_entries`. To follow your database's naming convention, supply the names when you open the store.
 
 ```scala ignore
 PostgresStore(pool, keys = "tbl_key", entries = "tbl_stream_entry")
@@ -135,7 +135,7 @@ Changing these arguments doesn't move any data. The store creates empty tables f
 
 ## Ox
 
-With Ox, register the runtime with `useCloseableInScope` in the application's `Ox` scope. The [direct shop server](https://github.com/ghostdogpr/crucible/blob/main/examples/shop/app/direct/src/main/scala/shop/app/ShopApp.scala) acquires the pool, runtime and server in that order so they close in reverse order.
+With Ox, register the runtime with `useCloseableInScope` in the application's `Ox` scope. The [direct shop server](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/app/direct/src/main/scala/shop/app/ShopApp.scala) acquires the pool, runtime and server in that order so they close in reverse order.
 
 Policies run on the runtime's own threads. If a capability needs to fork work, open a scope with `supervised` inside the capability.
 
@@ -154,6 +154,6 @@ val checkout = ZIO.serviceWithZIO[ZioRuntime[Shop]] { shop =>
 }
 ```
 
-The effect's error channel includes `Order.CheckoutError`, `IdReuse` and `RuntimeFailure`. The [ZIO shop server](https://github.com/ghostdogpr/crucible/blob/main/examples/shop/app/zio/src/main/scala/shop/app/ShopApp.scala) provides the layer for the lifetime of the server.
+The effect's error channel includes `Order.CheckoutError`, `IdReuse` and `RuntimeFailure`. The [ZIO shop server](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/app/zio/src/main/scala/shop/app/ShopApp.scala) provides the layer for the lifetime of the server.
 
-Inside a capability called by a ZIO policy, import `crucible.runtime.await` and use `.await` to run a `Task`. The [shop's payment adapter](https://github.com/ghostdogpr/crucible/blob/main/examples/shop/app/zio/src/main/scala/shop/app/Bank.scala) uses it to wait for the bank's answer.
+Inside a capability called by a ZIO policy, import `puredomain.runtime.await` and use `.await` to run a `Task`. The [shop's payment adapter](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/app/zio/src/main/scala/shop/app/Bank.scala) uses it to wait for the bank's answer.

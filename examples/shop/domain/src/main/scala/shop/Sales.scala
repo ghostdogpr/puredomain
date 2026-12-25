@@ -1,6 +1,6 @@
 package shop
 
-import crucible.*
+import puredomain.*
 
 // For each item, how many are reserved by orders that aren't paid yet, and how many were sold.
 object Sales extends View[Sku, Sales.Item] {

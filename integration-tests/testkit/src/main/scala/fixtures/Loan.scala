@@ -2,7 +2,7 @@ package fixtures
 
 import java.time.Instant
 
-import crucible.*
+import puredomain.*
 
 // A loan lasts 14 days, and can be renewed until its end. The reader is then reminded.
 object Loan extends Aggregate[String, Unit] {

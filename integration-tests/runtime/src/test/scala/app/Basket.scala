@@ -1,6 +1,6 @@
 package app
 
-import crucible.*
+import puredomain.*
 
 // Its state has fields whose defaults aren't empty, and a field of a recursive type.
 object Basket extends Aggregate[String, Unit] {

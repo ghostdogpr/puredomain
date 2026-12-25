@@ -6,8 +6,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 import scala.concurrent.duration.DurationInt
 
-import crucible.runtime.Store
-import crucible.runtime.Store.{Change, Key, Wake}
+import puredomain.runtime.Store
+import puredomain.runtime.Store.{Change, Key, Wake}
 
 class InMemoryStoreSpec extends StoreSpec with InMemory {
   test("a key is taken while others are written all the time, even when many keys wait") {

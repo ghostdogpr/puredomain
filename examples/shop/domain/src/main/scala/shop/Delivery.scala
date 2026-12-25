@@ -2,7 +2,7 @@ package shop
 
 import java.time.Instant
 
-import crucible.*
+import puredomain.*
 
 object Delivery extends StateMachine[OrderId, User] {
   enum State {

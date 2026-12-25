@@ -1,6 +1,6 @@
 package fixtures
 
-import crucible.*
+import puredomain.*
 
 // Sends three reminders: the first one after the delay that the command gives, then one a day.
 object Reminder extends EventSourced[String, String] {

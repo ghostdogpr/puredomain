@@ -6,7 +6,7 @@ import sttp.tapir.PublicEndpoint
 import sttp.tapir.ztapir.*
 import zio.{IO, ZIO}
 
-import crucible.runtime.{RuntimeFailure, ZioRuntime}
+import puredomain.runtime.{RuntimeFailure, ZioRuntime}
 
 object ShopRoutes {
   import Body.{amount, nameOf}

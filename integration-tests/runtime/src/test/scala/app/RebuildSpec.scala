@@ -6,8 +6,8 @@ import java.util.concurrent.TimeUnit.SECONDS
 
 import fixtures.*
 
-import crucible.{Model, Subscriber, View}
-import crucible.runtime.*
+import puredomain.{Model, Subscriber, View}
+import puredomain.runtime.*
 
 abstract class RebuildSpec extends RuntimeSuite {
   import Points.Command.Earn
@@ -149,6 +149,6 @@ object RebuildSpec {
           at("all")(_ :+ member)
       }
     }
-    val Model = crucible.Model(Points)(Earnings)
+    val Model = puredomain.Model(Points)(Earnings)
   }
 }

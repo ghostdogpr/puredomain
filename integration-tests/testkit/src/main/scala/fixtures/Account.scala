@@ -1,6 +1,6 @@
 package fixtures
 
-import crucible.*
+import puredomain.*
 
 final case class AccountId(value: String)
 

@@ -1,6 +1,6 @@
 package fixtures
 
-import crucible.*
+import puredomain.*
 
 trait Transfers {
   def transfer(to: String, amount: Int)(using CallKey): String

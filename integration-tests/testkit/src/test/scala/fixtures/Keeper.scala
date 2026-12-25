@@ -1,6 +1,6 @@
 package fixtures
 
-import crucible.*
+import puredomain.*
 
 trait Later {
   def keep(send: () => Unit)(using CallKey): Unit

@@ -6,8 +6,8 @@ import fixtures.*
 import fixtures.Refund.Command.Ask
 import zio.{durationInt, Chunk, FiberRef, Promise, Ref, Schedule, Task, ZIO}
 
-import crucible.CallKey
-import crucible.runtime.*
+import puredomain.CallKey
+import puredomain.runtime.*
 
 class ZioPoliciesSpec extends munit.ZSuite with InMemory {
 

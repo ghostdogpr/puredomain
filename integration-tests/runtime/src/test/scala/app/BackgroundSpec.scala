@@ -9,18 +9,18 @@ import scala.concurrent.duration.DurationInt
 
 import fixtures.*
 
-import crucible.Duration
-import crucible.runtime.*
+import puredomain.Duration
+import puredomain.runtime.*
 
 abstract class BackgroundSpec extends RuntimeSuite {
   import Points.Command.Earn
   import WatchedStore.Call
 
-  private val none: Duration   = crucible.seconds(0)
-  private val second: Duration = crucible.second(1)
+  private val none: Duration   = puredomain.seconds(0)
+  private val second: Duration = puredomain.second(1)
 
   // With one view, so that a test knows which one a runtime folds.
-  private val Activities = crucible.Model(Points, Referral, Card)(Activity)
+  private val Activities = puredomain.Model(Points, Referral, Card)(Activity)
 
   test("the events of each instance are folded in order and once, by any of the runtimes that share a store") {
     val store   = newStore()
@@ -186,7 +186,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
     val sender = Runtime(Alarms, store.node())
     sender.close()
     sender.send(Alarm("a", Alarm.Command.Set(early = false)), "ann")
-    sender.send(Alarm("a", Alarm.Command.Set(early = false, after = crucible.hours(-1))), "bob")
+    sender.send(Alarm("a", Alarm.Command.Set(early = false, after = puredomain.hours(-1))), "bob")
     useRuntimes(Runtime(Alarms, store))(eventually(sender.read(Rings("a")), List("ann", "bob")))
   }
 
@@ -388,13 +388,13 @@ abstract class BackgroundSpec extends RuntimeSuite {
 // An older version of `Activity`, which reads the events of fewer aggregates, and one of `Alarm`, which schedules a
 // command that was removed since.
 object Before {
-  object Activity extends crucible.View[String, List[String]] {
+  object Activity extends puredomain.View[String, List[String]] {
     def initial = Nil
     val on      = from(Points) { case (member, Points.Event.Earned(points)) => at(member)(_ :+ s"earned $points") }
   }
-  val Loyalty = crucible.Model(Points, Card)(Activity)
+  val Loyalty = puredomain.Model(Points, Card)(Activity)
 
-  object Alarm extends crucible.Aggregate[String, String] {
+  object Alarm extends puredomain.Aggregate[String, String] {
     type State = Unit
 
     enum Command[+E, +A] {
@@ -404,8 +404,8 @@ object Before {
     def initial: State = ()
 
     def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
-      case Command.Snooze => schedule(crucible.seconds(0))(Command.Snooze)
+      case Command.Snooze => schedule(puredomain.seconds(0))(Command.Snooze)
     }
   }
-  val Alarms = crucible.Model(Alarm)
+  val Alarms = puredomain.Model(Alarm)
 }

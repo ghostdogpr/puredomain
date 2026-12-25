@@ -2,8 +2,8 @@ package airport
 
 import scala.collection.mutable
 
-import crucible.*
-import crucible.testkit.*
+import puredomain.*
+import puredomain.testkit.*
 
 final class FakeWeather(var conditions: Conditions = Conditions(Sky.Clear, 18, 10)) extends Weather {
   var isDown = false
@@ -45,7 +45,7 @@ class AirportStories extends munit.FunSuite {
 
   // Flight 7 has two seats and boards after two minutes.
   final private class Story(val weather: FakeWeather = FakeWeather(), val notifications: FakeNotifications = FakeNotifications()) {
-    val airport = TestRuntime(CrucibleAir, weather, notifications)
+    val airport = TestRuntime(BlackbirdAir, weather, notifications)
     val plan    = Plan(reykjavik, "B4", airport.now + 2.minutes)
     assertEquals(tell(Announce(plan, Vector(window, aisle))), Right(()))
 
@@ -210,7 +210,7 @@ class AirportStories extends munit.FunSuite {
   }
 
   test("the schedule adds a flight every 30 seconds, even when it is started twice, and the board shows the latest dozen") {
-    val airport = TestRuntime(CrucibleAir, FakeWeather(), FakeNotifications())
+    val airport = TestRuntime(BlackbirdAir, FakeWeather(), FakeNotifications())
     def rows    = airport.read(Departures(Airport.Hub.code)).rows
     airport.send(Schedule(Airport.Hub.code, Schedule.Command.Start))
     assertEquals(rows.keySet, (100 to 103).map(FlightNumber(_)).toSet)

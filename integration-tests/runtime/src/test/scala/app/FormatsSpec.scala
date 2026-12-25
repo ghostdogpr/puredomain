@@ -1,6 +1,6 @@
 package app
 
-import crucible.runtime.Json
+import puredomain.runtime.Json
 
 class FormatsSpec extends munit.FunSuite {
   import FormatsSpec.*

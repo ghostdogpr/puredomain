@@ -2,7 +2,7 @@
 
 A `StateMachine` is an [aggregate](./aggregates.md) with a fixed set of named states. Each state determines which commands are available. A **transition** describes what happens when the machine accepts a command and which state comes next. As with `Aggregate`, the runtime stores only the current state.
 
-Use a state machine when the rules depend on the stage of a process. The [example shop](https://github.com/ghostdogpr/crucible/blob/main/examples/shop/domain/src/main/scala/shop/Delivery.scala) accepts cancellations from the moment a delivery is ready to pack until it ships.
+Use a state machine when the rules depend on the stage of a process. The [example shop](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/domain/src/main/scala/shop/Delivery.scala) accepts cancellations from the moment a delivery is ready to pack until it ships.
 
 Each arrow below shows the command that moves a delivery between two states. Final states are green. The names after ✗ tell you why a transition might reject the command.
 
@@ -36,7 +36,7 @@ object Delivery extends StateMachine[OrderId, User] {
 
 The context of a delivery is a `User`, which is either a `Customer` or the `Warehouse`. Each state carries just the data available at that stage. A `Shipped` delivery always has a tracking number. A `Waiting` delivery doesn't need a field for one. Once the customer receives the delivery, the shop needs the time of receipt to decide whether a return is still possible.
 
-Every state machine command returns `Unit` on success. If the command is unavailable in the current state, Crucible rejects it with `NotAllowed`.
+Every state machine command returns `Unit` on success. If the command is unavailable in the current state, PureDomain rejects it with `NotAllowed`.
 
 `Error` and `Event` are optional. Define a shared `Error` type if transitions can reject commands for other reasons. Define `Event` if transitions emit events. The shop emits an event for each outcome that calls for a refund.
 
@@ -99,7 +99,7 @@ val machine = states(Waiting) {
 
 `states(Waiting)` sets the initial state. When the order is paid, the shop sends `Prepare` with the payment id and the customer. The delivery becomes `Ready`. A successful `Pack` carries both forward and adds the parcel count. `mustBeWarehouse` is a rule that [checks who sends the command](#time-and-context).
 
-Return `state` to accept a command and stay in the current state. Crucible sets the state from the value you return, so there's no `set` or `update` inside a transition.
+Return `state` to accept a command and stay in the current state. PureDomain sets the state from the value you return, so there's no `set` or `update` inside a transition.
 
 A transition can [emit events](./events-and-views.md) and [schedule commands](./time-and-deadlines.md#scheduling-a-command). Keep values that later commands need. Both `Ready` and `Packed` carry the payment id so `Cancel` can include it in the event. A policy uses that id to refund the customer.
 
@@ -116,9 +116,9 @@ A rejected command leaves the state unchanged, emits no events and schedules no 
 
 ### Guards and `ensure`
 
-Crucible tries cases in declaration order. If a pattern or an `if` guard doesn't match, it tries the next matching case. This can be another command case or a later case for the same state. If no case matches, the caller gets `NotAllowed` with the current state and the command.
+PureDomain tries cases in declaration order. If a pattern or an `if` guard doesn't match, it tries the next matching case. This can be another command case or a later case for the same state. If no case matches, the caller gets `NotAllowed` with the current state and the command.
 
-Use a guard when another case should get a chance to handle the command. Use `ensure` or `fail` to reject the command with a specific reason. Crucible then stops looking for a match.
+Use a guard when another case should get a chance to handle the command. Use `ensure` or `fail` to reject the command with a specific reason. PureDomain then stops looking for a match.
 
 For example, if the shop used `case Pack(parcels) if parcels > 0 =>` with no fallback, `Pack(0)` in `Ready` would give `NotAllowed`. The `ensure` in the shop's code tells the caller what's wrong by returning `NoParcels`.
 
@@ -167,7 +167,7 @@ The `Return` command uses the time of receipt to [check the return window](./tim
 
 ## Compile-time checks
 
-Crucible reads the transitions at compile time. It reports states that can't be reached from the initial state and cases that earlier cases always handle.
+PureDomain reads the transitions at compile time. It reports states that can't be reached from the initial state and cases that earlier cases always handle.
 
 For example, remove the `ReportLost` transition but keep `Lost` in `State`. The compiler reports the missing path.
 
@@ -185,8 +185,8 @@ These checks cover the structure of the machine. To test the rules inside the tr
 
 ## Diagrams
 
-To generate the diagram at the top of this page, call `Delivery.mermaid`. It returns Mermaid text. The [shop README](https://github.com/ghostdogpr/crucible/blob/main/examples/shop/README.md#delivery-diagram) shows how GitHub renders it. `Delivery.machine.graph` gives you the states and transitions as Scala values.
+To generate the diagram at the top of this page, call `Delivery.mermaid`. It returns Mermaid text. The [shop README](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/README.md#delivery-diagram) shows how GitHub renders it. `Delivery.machine.graph` gives you the states and transitions as Scala values.
 
 The diagram shows possible transitions. It doesn't guarantee that a guard will ever match or that a command will pass every check.
 
-If you move the packing logic into a helper returning `Read[Error, Packed]`, the diagram will also list `NotYourDelivery` and `TooLate` under `Pack`, because Crucible considers every case of `Error`. Use `inline def` to let Crucible inspect the helper's body and show only the reasons it can reject the command.
+If you move the packing logic into a helper returning `Read[Error, Packed]`, the diagram will also list `NotYourDelivery` and `TooLate` under `Pack`, because PureDomain considers every case of `Error`. Use `inline def` to let PureDomain inspect the helper's body and show only the reasons it can reject the command.

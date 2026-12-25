@@ -1,6 +1,6 @@
 package fixtures
 
-import crucible.*
+import puredomain.*
 
 // Rules that are inline, so that the graph shows the rejections in their bodies.
 object Door extends StateMachine[String, Unit] {

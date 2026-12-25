@@ -1,6 +1,6 @@
 package airport
 
-import crucible.*
+import puredomain.*
 
 object Schedule extends Aggregate[AirportCode, Unit] {
   final case class State(flights: Int) {

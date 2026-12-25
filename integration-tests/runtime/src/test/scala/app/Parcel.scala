@@ -1,6 +1,6 @@
 package app
 
-import crucible.*
+import puredomain.*
 
 trait Carrier {
   def ship(parcel: String)(using CallKey): Unit

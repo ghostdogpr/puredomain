@@ -1,7 +1,7 @@
 package shop
 
-import crucible.*
-import crucible.testkit.*
+import puredomain.*
+import puredomain.testkit.*
 
 final class FakePayments(outcome: OrderId => Payment = order => Payment.Charged(s"pay-${order.value}")) extends Payments {
   var isDown  = false

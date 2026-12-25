@@ -4,7 +4,7 @@
 
 You can use it to record when something happened or check whether a time limit has passed. With `schedule`, you can also arrange for a command to run later.
 
-The [example shop](https://github.com/ghostdogpr/crucible/tree/main/examples/shop/domain/src/main/scala/shop) checks whether a return falls within 14 days of delivery. It also schedules the cancellation of unpaid orders to release reserved stock.
+The [example shop](https://github.com/ghostdogpr/puredomain/tree/main/examples/shop/domain/src/main/scala/shop) checks whether a return falls within 14 days of delivery. It also schedules the cancellation of unpaid orders to release reserved stock.
 
 ## Reading the clock
 
@@ -22,7 +22,7 @@ case Received(payment, by, at)               => {
 }
 ```
 
-With `import crucible.*`, you can express durations in seconds, minutes, hours and days and add them to an `Instant` with `+`. A day is exactly 24 hours.
+With `import puredomain.*`, you can express durations in seconds, minutes, hours and days and add them to an `Instant` with `+`. A day is exactly 24 hours.
 
 For a delivery received at 10:00 UTC on 1 June, a return at 09:59 UTC on 15 June succeeds. At 10:00 UTC, `isBefore` is false and the shop rejects the return with `TooLate`.
 
@@ -44,7 +44,7 @@ schedule(30.minutes)(Command.Cancel("unpaid"))
 
 The 30 minutes start at the time `CheckOut` reads as `now`. If you already have the payment deadline as an `Instant` called `payBy`, you can write `schedule(payBy)(Command.Cancel("unpaid"))`. A time in the past or a delay of zero or less makes the command due immediately.
 
-You can call `schedule` inside a command or a transition. Crucible saves the deadline together with the state change. If checkout is rejected, it leaves no deadline. If the server stops after checkout succeeds, another runtime sharing the store can pick up the cancellation.
+You can call `schedule` inside a command or a transition. PureDomain saves the deadline together with the state change. If checkout is rejected, it leaves no deadline. If the server stops after checkout succeeds, another runtime sharing the store can pick up the cancellation.
 
 ## When the deadline arrives
 
@@ -85,8 +85,8 @@ If a second command must wait for the first to succeed, schedule it from the fir
 To test cancellation in isolation, run just `Order`. Leaving `Fulfillment` out of the model keeps the order unpaid. In a MUnit test with the shop types in scope, check the status a minute before the deadline and again when it's due.
 
 ```scala ignore
-import crucible.*
-import crucible.testkit.*
+import puredomain.*
+import puredomain.testkit.*
 import Order.Command.{AddItem, CheckOut}
 
 val shop = TestRuntime(Model(Order))

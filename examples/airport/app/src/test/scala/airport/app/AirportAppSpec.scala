@@ -9,7 +9,7 @@ import sttp.client4.*
 import sttp.model.{Method, Uri}
 import sttp.model.Method.{DELETE, GET, POST}
 
-import crucible.runtime.Store
+import puredomain.runtime.Store
 
 class AirportAppSpec extends munit.FunSuite {
   private val http = DefaultSyncBackend()

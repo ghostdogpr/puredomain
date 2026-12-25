@@ -1,6 +1,6 @@
 package fixtures
 
-import crucible.*
+import puredomain.*
 
 // Its states are a sealed trait that groups some of them. Pausing a job that hasn't made progress puts it back in the
 // queue.

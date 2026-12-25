@@ -1,7 +1,7 @@
 package fixtures
 
-import crucible.*
-import crucible.testkit.*
+import puredomain.*
+import puredomain.testkit.*
 
 class StateMachinesSpec extends munit.FunSuite {
   import Order.Command.*
@@ -206,16 +206,16 @@ class StateMachinesSpec extends munit.FunSuite {
 
   test("the text of a label is escaped for Mermaid") {
     val conditions = List("a; b: #1", "f(_) * 2", "`owner`", "Set[Int](1)", "\"ann@acme.com\"", "\"$$~a~$$\"", "direction LR")
-    val switch     = crucible.Graph.Transition("Off", "Switch", List("On"), Nil, conditions)
+    val switch     = puredomain.Graph.Transition("Off", "Switch", List("On"), Nil, conditions)
     val label      =
       "Switch [a#59; b#58; #35;1, f(#95;) #42; 2, #96;owner#96;, Set[Int#93;(1), #34;ann#64;acme.com#34;, #34;#36;#36;#126;a#126;#36;#36;#34;, direction#32;LR]"
-    assertEquals(crucible.Graph("Off", List("Off", "On"), List(switch)).mermaid.linesIterator.toList.lift(3), Some(s"  Off --> On : $label"))
+    assertEquals(puredomain.Graph("Off", List("Off", "On"), List(switch)).mermaid.linesIterator.toList.lift(3), Some(s"  Off --> On : $label"))
   }
 
   test("a state whose name is a word or an id of Mermaid is declared with an id") {
     // Mermaid draws _Muted_ in italics, and misreads the LR of LRU after a line that ends with "direction".
     for (name <- List("Note", "root", "root_start", "_Muted_", "LRU")) {
-      val graph = crucible.Graph(name, List(name, "Noted"), List(crucible.Graph.Transition(name, "Save", List("Noted"), Nil, Nil)))
+      val graph = puredomain.Graph(name, List(name, "Noted"), List(puredomain.Graph.Transition(name, "Save", List("Noted"), Nil, Nil)))
       assert(graph.mermaid.linesIterator.contains(s"  state \"${name.replace("_", "#95;")}\" as s0"), graph.mermaid)
       assert(graph.mermaid.linesIterator.contains("  s0 --> Noted : Save"), graph.mermaid)
     }

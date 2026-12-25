@@ -11,12 +11,12 @@ Put this `build.sbt` at the root of your project.
 ```scala ignore
 ThisBuild / scalaVersion := "3.10.1"
 
-val crucibleVersion = "@VERSION@"
+val puredomainVersion = "@VERSION@"
 
 lazy val domain = project.in(file("domain")).settings(
   libraryDependencies ++= Seq(
-    "com.github.ghostdogpr" %% "crucible-core" % crucibleVersion,
-    "com.github.ghostdogpr" %% "crucible-testkit" % crucibleVersion % Test,
+    "com.github.ghostdogpr" %% "puredomain-core" % puredomainVersion,
+    "com.github.ghostdogpr" %% "puredomain-testkit" % puredomainVersion % Test,
     "org.scalameta" %% "munit" % "1.3.7" % Test
   ),
   // Test inherits Compile's options. Remove safe mode so tests can use MUnit.
@@ -26,11 +26,11 @@ lazy val domain = project.in(file("domain")).settings(
 
 lazy val app = project.in(file("app")).dependsOn(domain).settings(
   libraryDependencies +=
-    "com.github.ghostdogpr" %% "crucible-runtime" % crucibleVersion
+    "com.github.ghostdogpr" %% "puredomain-runtime" % puredomainVersion
 )
 ```
 
-The [example shop](https://github.com/ghostdogpr/crucible/tree/main/examples/shop) illustrates what belongs in each source directory.
+The [example shop](https://github.com/ghostdogpr/puredomain/tree/main/examples/shop) illustrates what belongs in each source directory.
 
 | Directory | What to put there |
 | --- | --- |
@@ -50,17 +50,17 @@ Let Scala infer the type of [the `Shop` model](./events-and-views.md#reading-a-v
 
 ## Choosing the application dependencies
 
-`crucible-runtime` includes an in-memory store. To use [Postgres](./runtime.md#using-postgres), add `crucible-postgres` and a JDBC driver to `app`. For a connection pool with HikariCP, replace the `libraryDependencies` setting in `app` with this one.
+`puredomain-runtime` includes an in-memory store. To use [Postgres](./runtime.md#using-postgres), add `puredomain-postgres` and a JDBC driver to `app`. For a connection pool with HikariCP, replace the `libraryDependencies` setting in `app` with this one.
 
 ```scala ignore
 libraryDependencies ++= Seq(
-  "com.github.ghostdogpr" %% "crucible-runtime" % crucibleVersion,
-  "com.github.ghostdogpr" %% "crucible-postgres" % crucibleVersion,
+  "com.github.ghostdogpr" %% "puredomain-runtime" % puredomainVersion,
+  "com.github.ghostdogpr" %% "puredomain-postgres" % puredomainVersion,
   "org.postgresql" % "postgresql" % "42.7.15",
   "com.zaxxer" % "HikariCP" % "7.1.0"
 )
 ```
 
-For [ZIO](./runtime.md#zio), add `"com.github.ghostdogpr" %% "crucible-zio" % crucibleVersion` to the same list. [Ox](./runtime.md#ox) works with the direct runtime.
+For [ZIO](./runtime.md#zio), add `"com.github.ghostdogpr" %% "puredomain-zio" % puredomainVersion` to the same list. [Ox](./runtime.md#ox) works with the direct runtime.
 
-`crucible-core` also runs on Scala.js and Scala Native. You can share the domain with a client on those platforms and keep the testkit and the application runtime on the JVM.
+`puredomain-core` also runs on Scala.js and Scala Native. You can share the domain with a client on those platforms and keep the testkit and the application runtime on the JVM.

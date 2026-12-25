@@ -2,8 +2,8 @@ package fixtures
 
 import Stock.Command.{Reserve, Restock}
 
-import crucible.*
-import crucible.testkit.*
+import puredomain.*
+import puredomain.testkit.*
 
 class InvariantsSpec extends munit.FunSuite {
   private val Tasks  = Model(Task)(Keeper)

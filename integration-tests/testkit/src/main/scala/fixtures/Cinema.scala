@@ -1,6 +1,6 @@
 package fixtures
 
-import crucible.*
+import puredomain.*
 
 trait Payments {
   def charge(booking: String)(using CallKey): Answer

@@ -2,8 +2,8 @@ package app
 
 import scala.concurrent.duration.*
 
-import crucible.runtime.Store
-import crucible.runtime.Store.*
+import puredomain.runtime.Store
+import puredomain.runtime.Store.*
 
 // Covers what runtimes rely on in a store and the other suites don't show.
 abstract class StoreSpec extends RuntimeSuite {

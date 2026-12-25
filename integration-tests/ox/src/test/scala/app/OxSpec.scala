@@ -10,8 +10,8 @@ import fixtures.*
 import fixtures.Refund.Command.Ask
 import ox.{fork, never, supervised, useCloseableInScope, Ox}
 
-import crucible.CallKey
-import crucible.runtime.*
+import puredomain.CallKey
+import puredomain.runtime.*
 
 // Only covers what depends on Ox. The tests of the runtime cover the rest.
 class OxSpec extends RuntimeSuite with InMemory {

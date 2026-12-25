@@ -2,7 +2,7 @@ package app
 
 import java.time.Instant
 
-import crucible.*
+import puredomain.*
 
 // Keeps the time that it reads at the start and at the end of a decision.
 object Stopwatch extends Aggregate[String, Unit] {

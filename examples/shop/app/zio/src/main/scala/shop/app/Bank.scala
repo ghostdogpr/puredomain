@@ -3,8 +3,8 @@ package shop.app
 import shop.*
 import zio.{Console, Ref, Task, ULayer, ZLayer}
 
-import crucible.CallKey
-import crucible.runtime.await
+import puredomain.CallKey
+import puredomain.runtime.await
 
 // A fake bank, in memory. It accepts every charge, and does each one once for an idempotency key, as a payment provider
 // does.

@@ -3,8 +3,8 @@ package fixtures
 import java.time.{Instant, LocalDate}
 import java.util.UUID
 
-import crucible.*
-import crucible.testkit.*
+import puredomain.*
+import puredomain.testkit.*
 
 class ExplorationSpec extends munit.FunSuite {
 
@@ -300,13 +300,13 @@ class ExplorationSpec extends munit.FunSuite {
 
   test("a model whose type doesn't list its aggregates can't be explored") {
     assertNoDiff(
-      compileErrors("def verify[G <: crucible.Decider](model: crucible.Model[G, ?]) = model.check()"),
+      compileErrors("def verify[G <: puredomain.Decider](model: puredomain.Model[G, ?]) = model.check()"),
       """|error: The aggregates of the model are unknown here, since its type lists G, which isn't an object: explore or check a model whose type lists the objects of its aggregates.
-         |      compileErrors("def verify[G <: crucible.Decider](model: crucible.Model[G, ?]) = model.check()"),
+         |      compileErrors("def verify[G <: puredomain.Decider](model: puredomain.Model[G, ?]) = model.check()"),
          |                   ^
          |""".stripMargin
     )
-    val one = compileErrors("def verify(one: crucible.Decider) = crucible.Model(one).check()")
+    val one = compileErrors("def verify(one: puredomain.Decider) = puredomain.Model(one).check()")
     assert(one.contains("since its type lists one, which isn't an object"), one)
   }
 
@@ -325,7 +325,7 @@ class ExplorationSpec extends munit.FunSuite {
   test("two given samples of a type are ambiguous") {
     assertNoDiff(
       compileErrors("given one: Sample[Int] = Sample(1); given two: Sample[Int] = Sample(2); Sample.of[Int]"),
-      """|error: both given instance two and given instance one match type crucible.testkit.Sample[Int]
+      """|error: both given instance two and given instance one match type puredomain.testkit.Sample[Int]
          |      compileErrors("given one: Sample[Int] = Sample(1); given two: Sample[Int] = Sample(2); Sample.of[Int]"),
          |                   ^
          |""".stripMargin

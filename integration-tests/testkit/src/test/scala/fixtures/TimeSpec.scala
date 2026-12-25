@@ -5,8 +5,8 @@ import java.time.Instant
 import Loan.Command.Lend
 import Trial.Command.{Pay, Start}
 
-import crucible.*
-import crucible.testkit.*
+import puredomain.*
+import puredomain.testkit.*
 
 class TimeSpec extends munit.FunSuite {
   private val start = Instant.parse("1970-01-01T00:00:00Z")

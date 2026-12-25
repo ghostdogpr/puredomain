@@ -2,8 +2,8 @@ package app
 
 import javax.sql.DataSource
 
-import crucible.postgres.PostgresStore
-import crucible.runtime.Store.{Change, Key}
+import puredomain.postgres.PostgresStore
+import puredomain.runtime.Store.{Change, Key}
 
 class PostgresStoreSpec extends StoreSpec with Postgres {
   test("a node whose role can't create tables uses those that exist") {
@@ -23,8 +23,8 @@ class PostgresStoreSpec extends StoreSpec with Postgres {
       PostgresStore(dataSource, keys = "Tbl.Key"): Unit
       PostgresStore(dataSource, entries = "Tbl\"StreamEntry"): Unit
     }
-    val keys    = Set("crucible_keys", "Tbl.Key").flatMap(name => Set(name, s"${name}_pkey", s"${name}_wake"))
-    val entries = Set("crucible_stream_entries", "Tbl\"StreamEntry").flatMap(name => Set(name, s"${name}_pkey"))
+    val keys    = Set("puredomain_keys", "Tbl.Key").flatMap(name => Set(name, s"${name}_pkey", s"${name}_wake"))
+    val entries = Set("puredomain_stream_entries", "Tbl\"StreamEntry").flatMap(name => Set(name, s"${name}_pkey"))
     assertEquals(names, keys ++ entries)
   }
 }

@@ -1,10 +1,10 @@
 package airport
 
-import crucible.testkit.*
+import puredomain.testkit.*
 
 class AirportRules extends munit.FunSuite {
   test("the airport follows its rules in the states that the sample commands reach") {
-    CrucibleAir.check()
+    BlackbirdAir.check()
   }
 
   test("four passengers never get in each other's way on a flight with two seats") {

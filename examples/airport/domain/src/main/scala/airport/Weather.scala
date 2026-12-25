@@ -1,6 +1,6 @@
 package airport
 
-import crucible.*
+import puredomain.*
 
 enum Sky {
   case Clear

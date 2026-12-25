@@ -1,10 +1,10 @@
 # FAQ
 
-## What is the difference between Crucible and PureLogic?
+## What is the difference between PureDomain and PureLogic?
 
-Crucible is built on top of [PureLogic](https://ghostdogpr.github.io/purelogic/), a Scala library for writing pure business logic in direct style. The `ensure` and `update` methods you use in an `Aggregate` come from PureLogic.
+PureDomain is built on top of [PureLogic](https://ghostdogpr.github.io/purelogic/), a Scala library for writing pure business logic in direct style. The `ensure` and `update` methods you use in an `Aggregate` come from PureLogic.
 
-Crucible adds aggregates, commands, events, policies and views. Its runtime handles persistence and concurrency, and its testkit checks your rules.
+PureDomain adds aggregates, commands, events, policies and views. Its runtime handles persistence and concurrency, and its testkit checks your rules.
 
 ## Do I need ZIO or Ox?
 
@@ -12,7 +12,7 @@ No. You can call the [direct runtime](./runtime.md#sending-a-command) from plain
 
 ## Can I use my existing Postgres tables?
 
-You can share a database with the rest of your application and [choose the names](./runtime.md#choosing-table-names) of Crucible's two tables. `PostgresStore` expects its own table layout. It won't read an existing `orders` table or keep it in sync. A command and a write to your own tables commit separately.
+You can share a database with the rest of your application and [choose the names](./runtime.md#choosing-table-names) of PureDomain's two tables. `PostgresStore` expects its own table layout. It won't read an existing `orders` table or keep it in sync. A command and a write to your own tables commit separately.
 
 ## Do I need event sourcing to use a view?
 
@@ -32,14 +32,14 @@ In tests, [`TestRuntime.send`](./testing.md#following-a-command-through-the-mode
 
 ## Does a command id prevent duplicate payments?
 
-A command id alone can't prevent duplicate charges. If a client [retries checkout](./runtime.md#retrying-a-request) with the same command, customer, order and id, Crucible returns the original result without placing the order again.
+A command id alone can't prevent duplicate charges. If a client [retries checkout](./runtime.md#retrying-a-request) with the same command, customer, order and id, PureDomain returns the original result without placing the order again.
 
 The runtime can also [retry the payment policy](./policies.md#retries). If the bank charged the card but its reply never arrived, the policy may call the bank again.
 
-Crucible supplies a `CallKey` to [capability calls](./policies.md#capabilities), which stays the same on every attempt. Pass its `key` to the bank as an idempotency key. The bank or your payment implementation must recognise that key and return the original payment id.
+PureDomain supplies a `CallKey` to [capability calls](./policies.md#capabilities), which stays the same on every attempt. Pass its `key` to the bank as an idempotency key. The bank or your payment implementation must recognise that key and return the original payment id.
 
 If the bank can't recognise repeated requests, you can [limit the policy to one attempt](./policies.md#when-a-policy-gives-up) and flag uncertain payments for review.
 
-## Which platforms does Crucible support?
+## Which platforms does PureDomain support?
 
-Use Scala 3.9 or later and JDK 21 or later on the JVM. You can share your model with Scala.js and Scala Native through `crucible-core`. The [runtime and testkit](./project-setup.md#choosing-the-application-dependencies) run on the JVM.
+Use Scala 3.9 or later and JDK 21 or later on the JVM. You can share your model with Scala.js and Scala Native through `puredomain-core`. The [runtime and testkit](./project-setup.md#choosing-the-application-dependencies) run on the JVM.

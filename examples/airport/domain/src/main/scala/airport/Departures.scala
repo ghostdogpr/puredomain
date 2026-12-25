@@ -1,6 +1,6 @@
 package airport
 
-import crucible.*
+import puredomain.*
 
 object Departures extends View[AirportCode, Departures.Board] {
   import Flight.Event.*

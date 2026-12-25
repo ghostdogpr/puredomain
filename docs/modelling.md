@@ -12,8 +12,8 @@ To follow along, use Scala CLI with JDK 21 or later. Create an empty directory a
 
 ```scala
 //> using scala 3.10.1
-//> using dep com.github.ghostdogpr::crucible-core:@VERSION@
-//> using test.dep com.github.ghostdogpr::crucible-testkit:@VERSION@
+//> using dep com.github.ghostdogpr::puredomain-core:@VERSION@
+//> using test.dep com.github.ghostdogpr::puredomain-testkit:@VERSION@
 //> using test.dep org.scalameta::munit:1.3.7
 ```
 
@@ -29,7 +29,7 @@ Let's create a file called `Club.scala` and define the types we'll need. We can 
 ```scala
 import scala.language.experimental.safe
 
-import crucible.*
+import puredomain.*
 
 case class LessonId(value: String)
 case class Member(id: String)
@@ -88,7 +88,7 @@ object Lesson extends Aggregate[LessonId, Member] {
 }
 ```
 
-Each `LessonId` identifies one instance of `Lesson`. Crucible guarantees the same result as if the requests for that lesson came one after the other. If Ann gets the first place, Ben's request sees only one place left.
+Each `LessonId` identifies one instance of `Lesson`. PureDomain guarantees the same result as if the requests for that lesson came one after the other. If Ann gets the first place, Ben's request sees only one place left.
 
 The second type, `Member`, is the **context** the application supplies with each request. That's why `Cancel` needs no arguments. It cancels the booking of the member making the request.
 
@@ -141,7 +141,7 @@ override val invariants = List(
 In `ClubSpec.test.scala`, ask the testkit to find a way to break the invariant. Starting from an empty lesson, `check` tries sequences of commands. It derives the commands from `Command` and `Party`.
 
 ```scala
-import crucible.testkit.*
+import puredomain.testkit.*
 
 class ClubSpec extends munit.FunSuite {
   import Lesson.Command.*
@@ -231,7 +231,7 @@ Finish `Club.scala` with a **model** that lists the parts that run together. The
 val Club = Model(Lesson)(MyLessons, ConfirmBookings)
 ```
 
-`Lesson.check()` explored the rules of a single lesson. Let's now test what Ann and Ben see. `TestRuntime` runs the model in memory. Add `import crucible.CallKey` at the top of `ClubSpec.test.scala`. Inside `ClubSpec`, add an implementation of `Mail` that records each confirmation.
+`Lesson.check()` explored the rules of a single lesson. Let's now test what Ann and Ben see. `TestRuntime` runs the model in memory. Add `import puredomain.CallKey` at the top of `ClubSpec.test.scala`. Inside `ClubSpec`, add an implementation of `Mail` that records each confirmation.
 
 ```scala
 class FakeMail extends Mail {
@@ -279,7 +279,7 @@ Put these three files in one directory and run `scala test .` there.
 ```scala [Club.scala]
 import scala.language.experimental.safe
 
-import crucible.*
+import puredomain.*
 
 case class LessonId(value: String)
 case class Member(id: String)
@@ -357,8 +357,8 @@ val Club = Model(Lesson)(MyLessons, ConfirmBookings)
 ```
 
 ```scala [ClubSpec.test.scala]
-import crucible.CallKey
-import crucible.testkit.*
+import puredomain.CallKey
+import puredomain.testkit.*
 
 class ClubSpec extends munit.FunSuite {
   import Lesson.Command.*
@@ -402,8 +402,8 @@ class ClubSpec extends munit.FunSuite {
 
 ```scala [project.scala]
 //> using scala 3.10.1
-//> using dep com.github.ghostdogpr::crucible-core:@VERSION@
-//> using test.dep com.github.ghostdogpr::crucible-testkit:@VERSION@
+//> using dep com.github.ghostdogpr::puredomain-core:@VERSION@
+//> using test.dep com.github.ghostdogpr::puredomain-testkit:@VERSION@
 //> using test.dep org.scalameta::munit:1.3.7
 ```
 

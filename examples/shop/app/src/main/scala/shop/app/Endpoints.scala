@@ -5,7 +5,7 @@ import sttp.model.StatusCode
 import sttp.tapir.*
 import sttp.tapir.json.jsoniter.jsonBody
 
-import crucible.runtime.IdReuse
+import puredomain.runtime.IdReuse
 
 object Endpoints {
   import Body.{nameOf, given}

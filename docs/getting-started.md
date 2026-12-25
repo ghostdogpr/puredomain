@@ -1,6 +1,6 @@
 # Getting started
 
-Alice has 10 in her account and asks to withdraw 20. Here's how you write the withdrawal rule in Scala with Crucible.
+Alice has 10 in her account and asks to withdraw 20. Here's how you write the withdrawal rule in Scala with PureDomain.
 
 ```scala
 case Command.Withdraw(amount) =>
@@ -12,7 +12,7 @@ case Command.Withdraw(amount) =>
 
 The amount is positive, but the balance is too low. The bank rejects the withdrawal with `Insufficient(10)` and leaves Alice's money in her account. If she asks for 3 instead, both checks pass and she gets her new balance of 7.
 
-**Can you overdraw an account without making a withdrawal?** We'll build a bank account and test Alice's example. Then we'll introduce a bug that slips past that test and let Crucible find it.
+**Can you overdraw an account without making a withdrawal?** We'll build a bank account and test Alice's example. Then we'll introduce a bug that slips past that test and let PureDomain find it.
 
 ## Set up the project
 
@@ -22,8 +22,8 @@ Save this as `project.scala`.
 
 ```scala
 //> using scala 3.10.1
-//> using dep com.github.ghostdogpr::crucible-runtime:@VERSION@
-//> using test.dep com.github.ghostdogpr::crucible-testkit:@VERSION@
+//> using dep com.github.ghostdogpr::puredomain-runtime:@VERSION@
+//> using test.dep com.github.ghostdogpr::puredomain-testkit:@VERSION@
 //> using test.dep org.scalameta::munit:1.3.7
 ```
 
@@ -34,8 +34,8 @@ Use the following settings in `build.sbt` instead of `project.scala`.
 scalaVersion := "3.10.1"
 
 libraryDependencies ++= Seq(
-  "com.github.ghostdogpr" %% "crucible-runtime" % "@VERSION@",
-  "com.github.ghostdogpr" %% "crucible-testkit" % "@VERSION@" % Test,
+  "com.github.ghostdogpr" %% "puredomain-runtime" % "@VERSION@",
+  "com.github.ghostdogpr" %% "puredomain-testkit" % "@VERSION@" % Test,
   "org.scalameta"         %% "munit"            % "1.3.7"     % Test
 )
 ```
@@ -50,7 +50,7 @@ An account keeps its own balance and decides which requests to accept. We call t
 ```scala
 import scala.language.experimental.safe
 
-import crucible.*
+import puredomain.*
 
 case class AccountId(value: String)
 
@@ -122,7 +122,7 @@ from safe code since it is tagged @rejectSafe
 
 You can try it with `scala compile .` (or `sbt compile`). Remove the `println` before continuing.
 
-Imagine two requests to withdraw 7 arrive at the same time. Both might see Alice's balance of 10. When the first withdrawal goes through, Crucible can retry the second against the new balance of 3 and reject it. A `println` inside `handle` could have logged two successful withdrawals.
+Imagine two requests to withdraw 7 arrive at the same time. Both might see Alice's balance of 10. When the first withdrawal goes through, PureDomain can retry the second against the new balance of 3 and reject it. A `println` inside `handle` could have logged two successful withdrawals.
 
 We'll print the result in the application once we know which commands succeeded.
 
@@ -144,10 +144,10 @@ Outside `Account`, define the **model**. It lists the parts of the business that
 val Bank = Model(Account)
 ```
 
-In `BankSpec.test.scala`, write two tests. The first runs Alice's example with `TestRuntime`, which keeps the accounts in memory. Each `send` returns either a rejection (`Left`) or a reply (`Right`). The second asks Crucible to look for a way to break the invariant.
+In `BankSpec.test.scala`, write two tests. The first runs Alice's example with `TestRuntime`, which keeps the accounts in memory. Each `send` returns either a rejection (`Left`) or a reply (`Right`). The second asks PureDomain to look for a way to break the invariant.
 
 ```scala
-import crucible.testkit.*
+import puredomain.testkit.*
 
 class BankSpec extends munit.FunSuite {
   import Account.Command.*
@@ -190,13 +190,13 @@ Account AccountId(a) breaks "the balance is never negative" after 1 command:
 
 Without that check, a single deposit was enough to overdraw the account. The bank added a negative amount to a balance of zero.
 
-Where did `-1` come from? It's one of the [default samples](./invariants.md#choosing-samples) for an `Int`. Crucible also tries the smallest and largest `Int` values and looks for amounts where the bank starts or stops accepting a request.
+Where did `-1` come from? It's one of the [default samples](./invariants.md#choosing-samples) for an `Int`. PureDomain also tries the smallest and largest `Int` values and looks for amounts where the bank starts or stops accepting a request.
 
 Put `mustBePositive(amount)` back and run the tests again. The testkit checks the invariant. The running application doesn't, so it relies on `handle` to reject negative deposits.
 
 ## Run the application
 
-Now we can run the same `Bank` with Crucible's **runtime**. It stores the accounts and coordinates requests that arrive at the same time.
+Now we can run the same `Bank` with PureDomain's **runtime**. It stores the accounts and coordinates requests that arrive at the same time.
 
 In the tests, each call to `send` returned an `Either`. With `Runtime`, we need an `Abort` in scope to handle rejections. We can group several calls in one `Abort` block and get a single `Either` for the whole block.
 
@@ -206,7 +206,7 @@ Save this as `BankApp.scala`.
 import scala.util.Using
 
 import Account.Command.*
-import crucible.runtime.*
+import puredomain.runtime.*
 
 @main def run(): Unit =
   Using.resource(Runtime(Bank, Store.inMemory())) { bank =>
@@ -249,15 +249,15 @@ With Scala CLI, put these four files in an empty directory. Run `scala test .` f
 
 ```scala [project.scala]
 //> using scala 3.10.1
-//> using dep com.github.ghostdogpr::crucible-runtime:@VERSION@
-//> using test.dep com.github.ghostdogpr::crucible-testkit:@VERSION@
+//> using dep com.github.ghostdogpr::puredomain-runtime:@VERSION@
+//> using test.dep com.github.ghostdogpr::puredomain-testkit:@VERSION@
 //> using test.dep org.scalameta::munit:1.3.7
 ```
 
 ```scala [Account.scala]
 import scala.language.experimental.safe
 
-import crucible.*
+import puredomain.*
 
 case class AccountId(value: String)
 
@@ -303,7 +303,7 @@ val Bank = Model(Account)
 ```
 
 ```scala [BankSpec.test.scala]
-import crucible.testkit.*
+import puredomain.testkit.*
 
 class BankSpec extends munit.FunSuite {
   import Account.Command.*
@@ -330,7 +330,7 @@ class BankSpec extends munit.FunSuite {
 import scala.util.Using
 
 import Account.Command.*
-import crucible.runtime.*
+import puredomain.runtime.*
 
 @main def run(): Unit =
   Using.resource(Runtime(Bank, Store.inMemory())) { bank =>
@@ -350,5 +350,5 @@ import crucible.runtime.*
 
 ## Next steps
 
-- [Why Crucible?](./why-crucible.md) uses an online shop to show what you gain with Crucible and when it's a good fit.
+- [Why PureDomain?](./why-puredomain.md) uses an online shop to show what you gain with PureDomain and when it's a good fit.
 - [Modelling your business](./modelling.md) builds a booking system step by step, including a view and a policy.

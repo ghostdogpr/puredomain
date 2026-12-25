@@ -10,11 +10,11 @@ import airport.*
 import airport.Flight.Command.{Board, Book, GiveUp, JoinStandby}
 import ox.{forever, forkDiscard, sleep, Ox}
 
-import crucible.runtime.{Abort, Runtime, StoreFailure}
+import puredomain.runtime.{Abort, Runtime, StoreFailure}
 
 // Simulated travellers, so that the airport lives when nobody is on the page. They only do what a visitor can do.
 object Travellers {
-  def arrive(airport: Runtime[CrucibleAir])(using Ox): Unit = forkDiscard {
+  def arrive(airport: Runtime[BlackbirdAir])(using Ox): Unit = forkDiscard {
     var known = Set.empty[FlightNumber]
     forever {
       val flights = insist(airport.read(Departures(Airport.Hub.code))).rows.keySet
@@ -32,7 +32,7 @@ object Travellers {
     }
 
   // A flight has the same travellers when the server starts again.
-  final private class Group(airport: Runtime[CrucibleAir], flight: FlightNumber) {
+  final private class Group(airport: Runtime[BlackbirdAir], flight: FlightNumber) {
     private val random     = new Random(flight.value)
     private val size       = if (flight.value % 4 == 1) Seat.all.size + 3 else 16 + random.nextInt(18)
     private val travellers = Vector.tabulate(size)(n => Passenger(s"Traveller ${n + 1} of flight ${flight.value}"))

@@ -12,8 +12,8 @@ import scala.jdk.CollectionConverters.*
 import fixtures.*
 import fixtures.Refund.Command.Ask
 
-import crucible.CallKey
-import crucible.runtime.*
+import puredomain.CallKey
+import puredomain.runtime.*
 
 abstract class PoliciesSpec extends RuntimeSuite {
   import WatchedStore.Call
@@ -486,25 +486,25 @@ abstract class PoliciesSpec extends RuntimeSuite {
 }
 
 object Quick {
-  object Refunds extends crucible.Policy[(Transfers, Notices)] {
-    override val retries = crucible.Retries(attempts = 3, first = crucible.seconds(0), max = crucible.seconds(0))
+  object Refunds extends puredomain.Policy[(Transfers, Notices)] {
+    override val retries = puredomain.Retries(attempts = 3, first = puredomain.seconds(0), max = puredomain.seconds(0))
     val on               = fixtures.Refunds.on
   }
-  val Refunding = crucible.Model(Refund)(Refunds)
+  val Refunding = puredomain.Model(Refund)(Refunds)
 }
 
 // A version of `Refunds` that waits an hour before it tries again. A test ends this wait with `WatchedStore.endHour`.
 object Hourly {
-  object Refunds extends crucible.Policy[(Transfers, Notices)] {
-    override val retries = crucible.Retries(attempts = 3, first = crucible.hour(1), max = crucible.hour(1))
+  object Refunds extends puredomain.Policy[(Transfers, Notices)] {
+    override val retries = puredomain.Retries(attempts = 3, first = puredomain.hour(1), max = puredomain.hour(1))
     val on               = fixtures.Refunds.on
   }
-  val Refunding = crucible.Model(Refund)(Refunds)
+  val Refunding = puredomain.Model(Refund)(Refunds)
 }
 
 // A version of `Refunds` that tries to tell the customer when it can't settle the refund.
 object Careful {
-  object Refunds extends crucible.Policy[(Transfers, Notices)] {
+  object Refunds extends puredomain.Policy[(Transfers, Notices)] {
     val on = from(Refund) {
       case (refund, Refund.Event.Asked(amount)) =>
         val transfer = Transfers.transfer(refund, amount)
@@ -512,12 +512,12 @@ object Careful {
         catch { case _: Exception => Notices.tell(refund, "not refunded") }
     }
   }
-  val Refunding = crucible.Model(Refund)(Refunds)
+  val Refunding = puredomain.Model(Refund)(Refunds)
 }
 
 // A newer version of `Refunds`, which pays twice as much and catches what fails.
 object Doubled {
-  object Refunds extends crucible.Policy[(Transfers, Notices)] {
+  object Refunds extends puredomain.Policy[(Transfers, Notices)] {
     val on = from(Refund) {
       case (refund, Refund.Event.Asked(amount)) =>
         val transfer = Transfers.transfer(refund, amount * 2)
@@ -527,11 +527,11 @@ object Doubled {
         } catch { case _: Exception => () }
     }
   }
-  val Refunding = crucible.Model(Refund)(Refunds)
+  val Refunding = puredomain.Model(Refund)(Refunds)
 }
 
 object Rewarding {
-  object Refunds extends crucible.Policy[(Transfers, Notices)] {
+  object Refunds extends puredomain.Policy[(Transfers, Notices)] {
     val on = from(Refund) {
       case (refund, Refund.Event.Asked(amount)) =>
         send(Points(refund, Points.Command.Earn(1)))
@@ -539,41 +539,41 @@ object Rewarding {
         send(Refund(refund, Refund.Command.Settle(Transfers.transfer(refund, amount))))
     }
   }
-  val Refunding = crucible.Model(Refund, Points)(Refunds)
+  val Refunding = puredomain.Model(Refund, Points)(Refunds)
 }
 
 object Recovering {
-  object Refunds extends crucible.Policy[(Transfers, Notices)] {
+  object Refunds extends puredomain.Policy[(Transfers, Notices)] {
     val on                 = Doubled.Refunds.on
     override val onFailure = Payouts.onFailure
   }
-  val Refunding = crucible.Model(Refund)(Refunds)
+  val Refunding = puredomain.Model(Refund)(Refunds)
 }
 
 object Unsure {
-  object Refunds extends crucible.Policy[Transfers] {
-    override val retries   = crucible.Retries.none
+  object Refunds extends puredomain.Policy[Transfers] {
+    override val retries   = puredomain.Retries.none
     val on                 = from(Refund) {
       case (refund, Refund.Event.Asked(amount)) if amount >= 10 =>
         send(Refund(refund, Refund.Command.Settle(Transfers.transfer(refund, amount))))
     }
     override val onFailure = from(Refund) { case (refund, _) => send(Refund(refund, Refund.Command.Settle("unknown"))) }
   }
-  val Refunding = crucible.Model(Refund)(Refunds)
+  val Refunding = puredomain.Model(Refund)(Refunds)
 }
 
 object Sorry {
-  object Refunds extends crucible.Policy[Transfers] {
+  object Refunds extends puredomain.Policy[Transfers] {
     val on                 = Unsure.Refunds.on
     override val onFailure = from(Refund) { case (refund, _) => send(Refund(refund, Refund.Command.Settle("sorry"))) }
   }
-  val Refunding = crucible.Model(Refund)(Refunds)
+  val Refunding = puredomain.Model(Refund)(Refunds)
 }
 
 // A newer version of `Refunds`, which doesn't read the events of `Refund` any more.
 object Moved {
-  object Refunds extends crucible.Policy[Unit] {
+  object Refunds extends puredomain.Policy[Unit] {
     val on = from(Points) { case _ => () }
   }
-  val Refunding = crucible.Model(Refund, Points)(Refunds)
+  val Refunding = puredomain.Model(Refund, Points)(Refunds)
 }

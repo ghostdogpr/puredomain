@@ -4,13 +4,13 @@ import fixtures.*
 import fixtures.Account.{Closed, Command, Insufficient}
 import zio.ZIO
 
-import crucible.runtime.{IdReuse, RuntimeFailure, StoreFailure, ZioRuntime}
+import puredomain.runtime.{IdReuse, RuntimeFailure, StoreFailure, ZioRuntime}
 
 // Only covers what depends on ZIO. The tests of the runtime cover the rest.
 class ZioSpec extends munit.ZSuite with InMemory {
   private val alice = AccountId("alice")
 
-  private def send[E, A](request: crucible.Request[Account.type, E, A]): ZIO[ZioRuntime[Bank.type], E | RuntimeFailure, A] =
+  private def send[E, A](request: puredomain.Request[Account.type, E, A]): ZIO[ZioRuntime[Bank.type], E | RuntimeFailure, A] =
     ZIO.serviceWithZIO[ZioRuntime[Bank.type]](_.send(request, ()))
 
   testZ("commands succeed with their reply, and fail with their rejection or a failure of the runtime") {

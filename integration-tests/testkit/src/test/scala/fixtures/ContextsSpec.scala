@@ -2,9 +2,9 @@ package fixtures
 
 import Document.{Command, Locked, NotAdmin}
 
-import crucible.Model
-import crucible.runtime.IdReuse
-import crucible.testkit.*
+import puredomain.Model
+import puredomain.runtime.IdReuse
+import puredomain.testkit.*
 
 class ContextsSpec extends munit.FunSuite {
   private val ann = Editor("ann", admin = true)

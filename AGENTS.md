@@ -4,9 +4,9 @@ The first section is specific to this repository. The others are shared by all o
 
 ## This repository
 
-crucible is a library for writing a business's rules in Scala as pure, declarative aggregates, views, policies and state machines, with pluggable runtimes. It builds with sbt 2 and Scala 3.9 with capture checking.
+puredomain is a library for writing a business's rules in Scala as pure, declarative aggregates, views, policies and state machines, with pluggable runtimes. It builds with sbt 2 and Scala 3.9 with capture checking.
 
-- User code may use Scala Next, and its main code is compiled in safe mode with the `userSettings` of `build.sbt`. So each file of `core` outside `crucible.internal`, which has the macros, starts with `import scala.language.experimental.safe`. `core` has no casts and no `@caps.assumeSafe`.
+- User code may use Scala Next, and its main code is compiled in safe mode with the `userSettings` of `build.sbt`. So each file of `core` outside `puredomain.internal`, which has the macros, starts with `import scala.language.experimental.safe`. `core` has no casts and no `@caps.assumeSafe`.
 - `core` is the only module built for JS and Native, which is slow. Run `sbt --client '...@platform=jvm/test'` while you work, and the tests of `sjs1` and `native0.5` once at the end if `core` changed.
 - `runtime` has the engine, in direct style, and the `Store` interface. `testkit` runs the same engine in memory for users' tests, and explores the states of a model. `zio` wraps the runtime, and `postgres` is a store. The documentation of `Store` is for someone who writes a store and knows nothing of the runtime.
 - Test behavior through what users see, once: features in `integration-tests/testkit`, background work and stores in `integration-tests/runtime`, compile errors in `integration-tests/compile`, and only what depends on ZIO or Ox in `zio` and `ox`. `CoreSpec` covers what can differ between platforms.
