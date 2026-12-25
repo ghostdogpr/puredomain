@@ -33,7 +33,7 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
 
   // The key of the state, or of the history of an event-sourced instance. A store that writes keys in order writes it
   // before the directory and the receipts, so it finds early that the instance has changed, with nothing to undo.
-  private val content: String = if (formats.state.isLeft) Records.history(formats.name) else Records.name("latest state", formats.name)
+  private val content: String = if (formats.state.isLeft) Records.history(formats.name) else Records.states(formats.name)
 
   def name: String = formats.name
 

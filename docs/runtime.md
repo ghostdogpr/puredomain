@@ -92,7 +92,7 @@ The direct runtime throws a `RuntimeFailure` when it can't complete an operation
 | Failure | What to do |
 | --- | --- |
 | `StoreFailure` | The store couldn't confirm the operation. Only retry a command automatically if you sent it with an id. |
-| `CodecFailure` | Check the value and its [JSON format](./deploying-changes.md#testing-stored-values). The runtime couldn't write or read it. |
+| `CodecFailure` | Check the value and its [JSON format](./deploying-changes.md#testing-stored-values). The runtime couldn't write or read it, or the store refused it. |
 | `RebuildInProgress` | [The view is being built](./events-and-views.md#while-the-view-is-being-built). Retry the read later. |
 
 ::: warning Retrying after a store failure
@@ -131,6 +131,53 @@ The store preserves case. Set the schema on the JDBC connection. Passing `keys =
 
 ::: warning Renaming an existing store
 Changing these arguments doesn't move any data. The store creates empty tables for names it can't find. To keep your data, stop every server, rename the tables and the index in Postgres, then restart all servers with the new names.
+:::
+
+### Using your own tables
+
+`PostgresStore` keeps states and view values as JSON. If you want to list them in SQL or join them with other tables, you can keep an aggregate or a view in a table of your own instead. For example, the shop could keep its [`Sales` view](./events-and-views.md#defining-a-view) in this table.
+
+```sql
+CREATE TABLE sales (
+  sku      text PRIMARY KEY,
+  reserved int  NOT NULL,
+  sold     int  NOT NULL
+)
+```
+
+Extend `Table` to read and write a row with [Magnum](https://github.com/AugustNagro/magnum), which comes with `puredomain-postgres`. Then pass the table to the store.
+
+```scala ignore
+import com.augustnagro.magnum.{sql, DbCon, DbTx}
+import puredomain.postgres.{PostgresStore, Table}
+
+object SalesTable extends Table(Sales) {
+  def read(sku: Sku)(using DbCon): Option[Sales.Item] =
+    sql"SELECT reserved, sold FROM sales WHERE sku = ${sku.value}"
+      .query[(Int, Int)]
+      .run()
+      .headOption
+      .map(Sales.Item(_, _))
+
+  def write(sku: Sku, item: Sales.Item)(using DbTx): Unit =
+    sql"""INSERT INTO sales (sku, reserved, sold)
+          VALUES (${sku.value}, ${item.reserved}, ${item.sold})
+          ON CONFLICT (sku) DO UPDATE SET
+            reserved = EXCLUDED.reserved,
+            sold = EXCLUDED.sold""".update.run()
+}
+
+PostgresStore(pool, tables = List(SalesTable))
+```
+
+The table holds the only copy of the counts. Your application creates it and is the only owner of its schema. Any query can read the rows, but only PureDomain should write them.
+
+`read` must return exactly what `write` was given. For example, if you store the items of a `Map` as rows, their order is lost unless a column keeps it.
+
+You can do the same for an `Aggregate` or a `StateMachine`. An `EventSourced` aggregate has no stored state, so define a view with the data you want to query. When you [raise the version of a view](./events-and-views.md#adding-or-changing-a-view), give the new version another table.
+
+::: warning Adding a table to an existing store
+It's best to add a table before there is any data. States and values that were saved earlier stay as JSON until they next change, so joins miss them. Stop every server that runs without the table first, since it can't read what the table holds. For the same reason, you can't remove the table from the store later without losing access to its data.
 :::
 
 ## Ox

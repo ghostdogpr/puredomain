@@ -14,8 +14,8 @@ import scala.util.control.NonFatal
 
 import com.augustnagro.magnum.{sql, DbCodec, DbCon, Frag, SqlLiteral, Transactor}
 
-import puredomain.postgres.internal.Tables
-import puredomain.runtime.{Json, Store, StoreFailure}
+import puredomain.postgres.internal.{Rows, Tables}
+import puredomain.runtime.{CodecFailure, Formats, Json, Store, StoreFailure}
 import puredomain.runtime.Store.*
 
 /**
@@ -26,22 +26,40 @@ import puredomain.runtime.Store.*
   * }}}
   * The application owns `dataSource`, such as a pool of connections, and closes it after its runtimes.
   */
-final class PostgresStore private (transactor: Transactor, tables: Tables) extends Store {
+final class PostgresStore private (
+  transactor: Transactor,
+  tables: Tables,
+  appTables: List[Table[?]],
+  appRows: Map[String, Rows[?]]
+) extends Store {
   import PostgresStore.{*, given}
 
   // For an operation that is a single statement, which then commits by itself in one round trip. A pool may turn
   // auto-commit off by default.
   private val single = transactor.withConnectionConfig(_.setAutoCommit(true))
 
+  override def withFormats(formats: Formats[?, ?]): PostgresStore =
+    new PostgresStore(transactor, tables, appTables, appTables.flatMap(Rows.find(_, formats)).toMap)
+
   def get(keys: Set[Key]): Map[Key, Value] = attempt {
-    single.connect {
-      sql"""SELECT name, id, version, value FROM ${tables.keys}
-            WHERE place = ANY (ARRAY(SELECT json_array_elements_text(${Texts.encode(keys.toList.map(place))}::json))) AND version > 0"""
-        .query[(Key, Value)]
-        .run()
-        .toMap
-    }
+    if (!keys.exists(key => appRows.contains(key.name))) single.connect(select(keys))
+    else
+      transactor.transact {
+        // One snapshot, so that the version is that of the rows.
+        sql"SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY".update.run(): Unit
+        select(keys).map {
+          case (key, value @ Value(_, Some(InTable))) => key -> appRows.get(key.name).fold(value)(rows => value.copy(text = Some(rows.read(key.id))))
+          case other                                  => other
+        }
+      }
   }
+
+  private def select(keys: Set[Key])(using DbCon): Map[Key, Value] =
+    sql"""SELECT name, id, version, value FROM ${tables.keys}
+          WHERE place = ANY (ARRAY(SELECT json_array_elements_text(${Texts.encode(keys.toList.map(place))}::json))) AND version > 0"""
+      .query[(Key, Value)]
+      .run()
+      .toMap
 
   def read(stream: Key, after: Long, limit: Int): Vector[Entry] = attempt {
     single.connect {
@@ -53,12 +71,27 @@ final class PostgresStore private (transactor: Transactor, tables: Tables) exten
   def write(changes: Map[Key, Change]): Boolean = attempt {
     // Every write locks its keys in the same order, so that two of them don't deadlock.
     val keys          = changes.toList.sortBy((key, _) => (key.name, key.id))
+    val puts          = for {
+      (key, change) <- keys
+      rows          <- appRows.get(key.name)
+      text          <- change.put
+    } yield (rows = rows, id = key.id, text = text)
     val statements    = keys.grouped(MostParts).toList
     // A single statement can commit by itself if a conflict leaves nothing to roll back, which saves a round trip. This
     // is the case when no key that expects a version comes after one that changes. A trim doesn't count as a change
     // here, since it waits for the last key.
-    val commitsItself = statements.size <= 1 && keys.dropWhile(_._2.copy(expect = None, trim = None) == Change()).drop(1).forall(_._2.expect.isEmpty)
-    if (commitsItself) single.connect(statements.forall(run)) else boundary(transactor.transact(statements.forall(run) || break(false)))
+    val commitsItself =
+      puts.isEmpty && statements.size <= 1 && keys.dropWhile(_._2.copy(expect = None, trim = None) == Change()).drop(1).forall(_._2.expect.isEmpty)
+    if (commitsItself) single.connect(statements.forall(run))
+    else
+      boundary(transactor.transact {
+        if (!statements.forall(run)) break(false)
+        puts.foreach { put =>
+          try put.rows.write(put.id, put.text)
+          catch { case NonFatal(error) if hasState(error)(state => RefusalClasses(state.take(2))) => throw CodecFailure(error) }
+        }
+        true
+      })
   }
 
   // Changes `keys` in one statement. Returns false if one of them doesn't have the expected version.
@@ -84,10 +117,11 @@ final class PostgresStore private (transactor: Transactor, tables: Tables) exten
       case Some(Wake.Advance(delay)) => (delay = Some(delay), time = sql"least(keys.wake, EXCLUDED.wake)")
       case Some(Wake.Set(delay))     => (delay = delay, time = sql"EXCLUDED.wake")
     }
+    val value   = change.put.map(text => if (appRows.contains(key.name)) InTable else text)
     val follows = if (i == 0) sql"" else sql" AND EXISTS (SELECT FROM ${upsertOf(i - 1)})"
     // A key without a row has the version 0.
     val upsert  = sql"""INSERT INTO ${tables.keys} AS keys (place, name, id, version, value, wake)
-          SELECT $at, ${key.name}, ${key.id}, ${change.put.size + change.append.size}, ${change.put},
+          SELECT $at, ${key.name}, ${key.id}, ${change.put.size + change.append.size}, $value,
             $Now + ${wake.delay.map(_.toMillis)}
           WHERE (${change.expect.forall(_ == 0)} OR EXISTS (SELECT FROM ${tables.keys} WHERE place = $at))$follows
           ON CONFLICT (place) DO UPDATE SET
@@ -141,15 +175,24 @@ object PostgresStore {
     * `keys` and `entries` are the names of the two tables, used exactly as given, case included. Other names make new,
     * empty tables. To keep the data of an application when its names change, first stop its nodes, then rename
     * the tables and the index, which has the name of the `keys` table with `_wake` added.
+    *
+    * `tables` are those of the application, for the aggregates and the views that it keeps in its own ones. What is
+    * already saved moves there when it next changes. Stop the nodes that run without a table before you add it, since
+    * they can't read what it holds.
     */
-  def apply(dataSource: DataSource, keys: String = "puredomain_keys", entries: String = "puredomain_stream_entries"): PostgresStore = {
+  def apply(
+    dataSource: DataSource,
+    keys: String = "puredomain_keys",
+    entries: String = "puredomain_stream_entries",
+    tables: List[Table[?]] = Nil
+  ): PostgresStore = {
     val transactor = Transactor(dataSource)
-    val tables     = Tables(keys, entries)
-    def create()   = transactor.transact(tables.create())
+    val own        = Tables(keys, entries)
+    def create()   = transactor.transact(own.create())
     // When several nodes create the tables at the same time, all but one can fail. The second attempt finds the tables.
     try create()
     catch { case NonFatal(_) => create() }
-    new PostgresStore(transactor, tables)
+    new PostgresStore(transactor, own, tables, Map.empty)
   }
 
   // The time of the database in milliseconds, so that the nodes agree on it. Unlike `clock_timestamp()`, it doesn't
@@ -158,6 +201,10 @@ object PostgresStore {
 
   // How many keys a statement changes at most. Postgres takes disproportionately longer with more of them.
   private val MostParts = 50
+
+  // The value of a key whose value is in a table of the application. It isn't JSON, so a node that doesn't know this
+  // table fails to decode it instead of using the initial state.
+  private val InTable = "in a table of the application"
 
   private def upsertOf(i: Int): SqlLiteral = SqlLiteral(s"upsert$i")
 
@@ -180,19 +227,24 @@ object PostgresStore {
       )
 
   // The errors with which Postgres stops a transaction because of another one. Nothing is written then. The order of
-  // the writes prevents them at READ COMMITTED, but a database or a pool can use a stricter isolation level by default.
+  // the writes prevents them at READ COMMITTED, but a database or a pool can use a stricter isolation level by default,
+  // and the tables of the application can cause others.
   private val StopCodes = Set("40001", "40P01")
+
+  // The classes of the errors with which Postgres refuses a row for good: data exceptions and broken constraints.
+  private val RefusalClasses = Set("22", "23")
 
   // Runs `operation` again each time that Postgres stops it because of another transaction.
   @tailrec private def attempt[A](operation: => A): A =
     Try(operation) match {
-      case Success(a)                            => a
-      case Failure(error) if isConcurrent(error) => attempt(operation)
-      case Failure(error)                        => throw StoreFailure(error)
+      case Success(a)                                   => a
+      case Failure(error: CodecFailure)                 => throw error
+      case Failure(error) if hasState(error)(StopCodes) => attempt(operation)
+      case Failure(error)                               => throw StoreFailure(error)
     }
 
-  private def isConcurrent(error: Throwable): Boolean = error match {
-    case cause: SQLException if StopCodes.contains(cause.getSQLState) => true
-    case _                                                            => Option(error.getCause).exists(isConcurrent)
+  private def hasState(error: Throwable)(matches: String => Boolean): Boolean = error match {
+    case cause: SQLException if Option(cause.getSQLState).exists(matches) => true
+    case _                                                                => Option(error.getCause).exists(hasState(_)(matches))
   }
 }

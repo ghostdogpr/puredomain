@@ -12,11 +12,11 @@ import puredomain.runtime.*
 import puredomain.runtime.Store.*
 
 // The connection of one node to a store that it shares with others. A test can count its calls, and make them fail or
-// wait. `activity` gets a permit after each write and each take.
+// wait. It has the formats of its last runtime. `activity` gets a permit after each write and each take.
 class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
   import WatchedStore.Call
 
-  private val shared = open()
+  private var shared = open()
   private val made   = new ConcurrentLinkedQueue[Call]
   private val active = new AtomicInteger
 
@@ -59,6 +59,11 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
 
   private def wake(keys: java.util.Set[Key]): Unit =
     shared.write(keys.asScala.map(_ -> Change(wake = Some(Wake.Set(Some(Duration.Zero))))).toMap): Unit
+
+  override def withFormats(formats: Formats[?, ?]): Store = {
+    shared = shared.withFormats(formats)
+    this
+  }
 
   def get(keys: Set[Key]): Map[Key, Value] = reach(callOn(keys, Call.Get))(shared.get(keys))
 

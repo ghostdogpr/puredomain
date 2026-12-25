@@ -13,7 +13,7 @@ import puredomain.runtime.Store.*
 final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store: Store, background: Background) {
   val view: View[K, A] = formats.view
 
-  private val name: String = s"${formats.name}/${view.version}"
+  private val name: String = formats.versionName
   // Each reader of an event-sourced aggregate adds its rebuild, before the first read.
   private var rebuilds     = List.empty[Rebuild]
 
@@ -77,7 +77,7 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
     }
   }
 
-  private def keyOf(key: K): Key = Key(Records.name("view", name), formats.key.encode(key))
+  private def keyOf(key: K): Key = Key(Records.values(name), formats.key.encode(key))
 
   private def valueIn(current: Option[Value]): A = current.flatMap(_.text).fold(view.initial)(formats.value.decode)
 }
