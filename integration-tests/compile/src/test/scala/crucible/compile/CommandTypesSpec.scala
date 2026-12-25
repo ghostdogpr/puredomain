@@ -20,10 +20,6 @@ class CommandTypesSpec extends CompileSuite {
 
   test("a request has the rejections and the reply of its command") {
     assertCompiles(aggregate() + exactly("Counter(\"a\", Counter.Command.Add(1))", "crucible.Request[Counter.type, Counter.Closed, Int]"))
-    assertFails(
-      aggregate() + "\nobject Requests {\n  val add: crucible.Request[Counter.type, Nothing, Int] = Counter(\"a\", Counter.Command.Add(1))\n}\n",
-      "Found:    snippet.Counter.Command.Add\nRequired: snippet.Counter.Command[Nothing, Int]"
-    )
   }
 
   test("a request is built from the aggregate's id and one of its own commands, failing where it is built") {

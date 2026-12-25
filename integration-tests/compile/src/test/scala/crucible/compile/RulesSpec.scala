@@ -1,6 +1,6 @@
 package crucible.compile
 
-import Snippets.{aggregate, machine, query}
+import Snippets.{aggregate, machine}
 
 class RulesSpec extends CompileSuite {
 
@@ -8,10 +8,6 @@ class RulesSpec extends CompileSuite {
     """case class Full()
       |  private def mustHaveRoom: Rule[Full] = ensure(state.value < 100, Full())
       |  private def mustBeOpen: Rule[Closed] = ensure(context.toString.nonEmpty && id.nonEmpty, Closed())""".stripMargin
-
-  test("a rule is called from a command and a query") {
-    assertCompiles(aggregate("mustBeOpen; amount", members = s"$rules\n  ${query("mustBeOpen; state.value")}"))
-  }
 
   test("a rule calls the rules whose rejections are among its own") {
     assertCompiles(

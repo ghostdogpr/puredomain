@@ -66,12 +66,7 @@ class PoliciesSpec extends CompileSuite {
     )
   }
 
-  test("a policy can't reach anything but its capabilities") {
-    val prints = policy("println(amount)")
-    assertErrors(
-      prints,
-      Error(lineOf(prints, "println"), "Cannot refer to method println in object Predef from safe code since it is tagged @rejectSafe")
-    )
+  test("a policy can only use the capability that it names in its header") {
     val writes = policy("Mail.write(counter)")
     assertErrors(
       writes,

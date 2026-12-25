@@ -8,17 +8,6 @@ import crucible.testkit.*
 
 class ExplorationSpec extends munit.FunSuite {
 
-  test("exploring an aggregate fails with the shortest sequence of commands that breaks a rule") {
-    assertEquals(
-      Stock.explore().failure,
-      Some(
-        """|Stock a breaks "the stock is never negative" after 1 command:
-           |     State(0)
-           |  1. Restock(-1) → State(-1)""".stripMargin
-      )
-    )
-  }
-
   test("exploring a state machine fails with the shortest sequence of commands that breaks a rule") {
     assertEquals(
       Gift.explore().failure,

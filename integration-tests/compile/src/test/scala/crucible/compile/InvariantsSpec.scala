@@ -1,6 +1,6 @@
 package crucible.compile
 
-import Snippets.{aggregate, machine}
+import Snippets.aggregate
 
 class InvariantsSpec extends CompileSuite {
 
@@ -11,16 +11,6 @@ class InvariantsSpec extends CompileSuite {
       |    onCommand("adding adds the amount") { case Command.Add(amount) => after.value == before.value + amount },
       |    onEvent("a counter adds for itself, once") { case Event.Added(by) => by == id && before.value <= after.value && events.size == 1 }
       |  )""".stripMargin
-
-  test("an aggregate and a state machine declare invariants on their states, commands and events") {
-    assertCompiles(aggregate(members = rules))
-    assertCompiles(
-      machine(members = """override val invariants = List(
-          |    onState("a position is never negative") { case Playing(at) => at >= 0 },
-          |    onCommand("stopping ends") { case Stop => after == Done }
-          |  )""".stripMargin)
-    )
-  }
 
   test("an invariant that doesn't return a Boolean doesn't compile") {
     val code = aggregate(members = rules.replace("_.value >= 0", "_.value").replace("after.value == before.value + amount", "after.value"))

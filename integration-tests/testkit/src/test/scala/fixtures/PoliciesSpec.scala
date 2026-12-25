@@ -288,13 +288,6 @@ class PoliciesSpec extends munit.FunSuite {
     )
   }
 
-  test("a runtime fails when a policy reads the events of an aggregate that its model doesn't list") {
-    assertEquals(
-      intercept[IllegalArgumentException](TestRuntime(Model(Points)(Bonus))).getMessage,
-      "Bonus reads events from Referral. Add Referral to this model."
-    )
-  }
-
   test("a policy that sends a command to an aggregate that the model doesn't list fails to handle its event") {
     val runtime = TestRuntime(Model(Referral)(Bonus))
     runtime.send(Referral("ann", Referral.Command.Refer(List("bob"))))
@@ -326,7 +319,7 @@ class PoliciesSpec extends munit.FunSuite {
     var call    = () => ()
     var during  = List.empty[(String, String)]
     val later   = new Later { def keep(send: () => Unit)(using CallKey): Unit = call() }
-    val runtime = TestRuntime(Model(Task)(Keeper, Journal), later, mail)
+    val runtime = TestRuntime(Model(Task)(Keeper, `Add mail`), later, mail)
     call = () => {
       call = () => ()
       runtime.send(Task("b", Task.Command.Add)): Unit

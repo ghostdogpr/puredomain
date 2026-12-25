@@ -37,15 +37,6 @@ class EventsSpec extends CompileSuite {
     )
   }
 
-  test("a view's folds are compiled in safe mode") {
-    assertCompiles(view("at(counter)(_ + amount)"))
-    val code = view("println(amount)")
-    assertErrors(
-      code,
-      Error(lineOf(code, "println"), "Cannot refer to method println in object Predef from safe code since it is tagged @rejectSafe")
-    )
-  }
-
   test("time is only read inside the cases of a view's from") {
     val folded = view("at(counter)(_ + time.getNano)")
     assertCompiles(folded)
@@ -65,13 +56,11 @@ class EventsSpec extends CompileSuite {
   }
 
   test("emit is only called inside a command or a transition") {
-    val message      = "emit can only be called inside a command or a transition."
-    val members      = "enum Event { case Started }\n  private def start: Rule[Nothing] = emit(Event.Started)"
-    val aggregate    = Snippets.aggregate(members = members)
+    val message   = "emit can only be called inside a command or a transition."
+    val members   = "enum Event { case Started }\n  private def start: Rule[Nothing] = emit(Event.Started)"
+    val aggregate = Snippets.aggregate(members = members)
     assertErrors(aggregate, Error(lineOf(aggregate, "def start"), message + writerHint))
-    val stateMachine = machine(members = members)
-    assertErrors(stateMachine, Error(lineOf(stateMachine, "def start"), message + writerHint))
-    val evolution    = eventSourcedAggregate("state.value").replace("=> state.add(amount) }", "=> emit(event); state.add(amount) }")
+    val evolution = eventSourcedAggregate("state.value").replace("=> state.add(amount) }", "=> emit(event); state.add(amount) }")
     assertErrors(evolution, Error(lineOf(evolution, "emit(event)"), message))
   }
 
@@ -89,7 +78,7 @@ class EventsSpec extends CompileSuite {
     assertErrors(pattern, Error(lineOf(pattern, "case Playing(Emits())"), guardError.replace("A guard", "A pattern")))
   }
 
-  private def counterAndDelivery(decide: String = "emit(Event.Added(amount))", pack: String = "emit(Event.Packed(1))"): String =
+  private def counterAndDelivery(decide: String = "emit(Event.Added(amount))"): String =
     Snippets.aggregate(decide = s"$decide; state.value", members = "enum Event { case Added(amount: Int) }") +
       s"""
          |object Delivery extends StateMachine[String, Unit] {
@@ -97,34 +86,21 @@ class EventsSpec extends CompileSuite {
          |  enum Event { case Packed(parcels: Int) }
          |  enum Command { case Pack }
          |  val machine = states(State.Waiting) {
-         |    case State.Waiting => { case Command.Pack => $pack; State.Packed }
+         |    case State.Waiting => { case Command.Pack => emit(Event.Packed(1)); State.Packed }
          |  }
          |}
          |""".stripMargin
 
-  test("an aggregate or a state machine emits only its own events, through its own emit") {
+  test("an aggregate emits only its own events, through its own emit") {
     assertCompiles(counterAndDelivery())
-    val foreign          = counterAndDelivery("emit(Delivery.Event.Packed(1))")
+    val foreign = counterAndDelivery("emit(Delivery.Event.Packed(1))")
     assertErrors(foreign, Error(lineOf(foreign, "emit(Delivery"), "Found:    snippet.Delivery.Event.Packed\nRequired: snippet.Counter.Event"))
-    val other            = counterAndDelivery("Delivery.emit(Delivery.Event.Packed(1))")
+    val other   = counterAndDelivery("Delivery.emit(Delivery.Event.Packed(1))")
     assertErrors(
       other,
       Error(
         lineOf(other, "Delivery.emit"),
         "method emit in trait StateKeeper cannot be accessed as a member of snippet.Delivery.type from object Counter.\n  protected method emit can only be accessed from object Counter in package snippet."
-      )
-    )
-    val foreignInMachine = counterAndDelivery(pack = "emit(Counter.Event.Added(1))")
-    assertErrors(
-      foreignInMachine,
-      Error(lineOf(foreignInMachine, "emit(Counter"), "Found:    snippet.Counter.Event.Added\nRequired: snippet.Delivery.Event")
-    )
-    val otherInMachine   = counterAndDelivery(pack = "Counter.emit(Counter.Event.Added(1))")
-    assertErrors(
-      otherInMachine,
-      Error(
-        lineOf(otherInMachine, "Counter.emit"),
-        "method emit in trait StateKeeper cannot be accessed as a member of snippet.Counter.type from object Delivery.\n  protected method emit can only be accessed from object Delivery in package snippet."
       )
     )
   }

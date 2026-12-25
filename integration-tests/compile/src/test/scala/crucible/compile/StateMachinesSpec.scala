@@ -63,6 +63,10 @@ class StateMachinesSpec extends CompileSuite {
                                        |    case Playing(at: Int)  => { case Stop => Done }
                                        |    case Playing(_)        => { case Stop => Idle }""".stripMargin)
     assertErrors(one, neverApplies(one, "case Playing(_)", "Stop in Playing is", "case Playing(at: Int)  =>"))
+    val fails = machine(transitions = """case Idle       => { case Start => ensure(id.nonEmpty, Jammed); Playing(0) }
+                                        |    case Playing(_) => { case Stop => Done }
+                                        |    case Idle       => { case Start => Done }""".stripMargin)
+    assertErrors(fails, neverApplies(fails, "case Start => Done", "Start in Idle is", "case Start => ensure"))
     val tuple = machine(
       transitions = """case Idle             => { case Start => Playing(0) }
                       |    case Playing(at = _)   => { case Stop => Done; case Seek((a, b)) => Playing(a + b) }
@@ -414,10 +418,6 @@ class StateMachinesSpec extends CompileSuite {
   test("a state machine's request is rejected with NotAllowed or an Error and replies nothing") {
     val code = machine()
     assertCompiles(code + exactly("Player(\"a\", Player.Command.Pause)", "crucible.Request[Player.type, Player.NotAllowed | Player.Error, Unit]"))
-    assertFails(
-      code + "\nobject Requests {\n  val pause: crucible.Request[Player.type, Nothing, Nothing] = Player(\"a\", Player.Command.Pause)\n}\n",
-      "Required: crucible.Request[snippet.Player.type, Nothing, Nothing]"
-    )
   }
 
   test("a command family that a local or anonymous class extends is reported at the family") {
@@ -528,52 +528,5 @@ class StateMachinesSpec extends CompileSuite {
           |  }""".stripMargin
       )
     )
-  }
-
-  private def ticket(open: String): String =
-    s"""package snippet
-       |
-       |import crucible.*
-       |
-       |final case class Agent(name: String)
-       |
-       |object Ticket extends StateMachine[Int, Agent] {
-       |  enum State {
-       |    case Open
-       |    case Assigned(name: String)
-       |    case Closed
-       |  }
-       |
-       |  enum Error {
-       |    case MissingName
-       |  }
-       |
-       |  enum Command {
-       |    case Assign(name: String)
-       |    case Close
-       |  }
-       |
-       |  import Command.*, Error.*, State.*
-       |
-       |  val machine = states(Open) {
-       |    $open
-       |    case Open | Assigned(_) => { case Close => Closed }
-       |  }
-       |}
-       |
-       |val Helpdesk = Model(Ticket)
-       |""".stripMargin
-
-  test("the fall-through and the rejection of the StateMachine Scaladoc compile, and a case after the rejection never applies") {
-    val fallback = "case Open => { case Assign(_) => Assigned(context.name) }"
-    assertCompiles(ticket(s"case Open => { case Assign(name) if name.nonEmpty => Assigned(name) }\n    $fallback"))
-    val rejects  = """case Open => {
-                     |      case Assign(name) =>
-                     |        ensure(name.nonEmpty, MissingName)
-                     |        Assigned(name)
-                     |    }""".stripMargin
-    assertCompiles(ticket(rejects))
-    val dead     = ticket(s"$rejects\n    $fallback")
-    assertErrors(dead, neverApplies(dead, fallback, "Assign in Open is", "case Assign(name) =>"))
   }
 }

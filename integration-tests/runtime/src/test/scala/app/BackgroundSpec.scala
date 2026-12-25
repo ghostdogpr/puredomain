@@ -69,12 +69,12 @@ abstract class BackgroundSpec extends RuntimeSuite {
     assertEquals(closeDuring(Call.Finish(0), store, meanwhile = sender.send(Points("ann", Earn(2))): Unit)(Runtime(Activities, store)), 0)
   }
 
-  test("closing a runtime stops a rebuild between two pages of a history, even if its view matches none of the events") {
+  test("closing a runtime stops a rebuild before it folds what it has read, even if the store swallowed the interruption") {
     val store  = newStore()
     val sender = Runtime(RebuildSpec.NoView, store.node())
     sender.close()
-    (1 to 101).foreach(n => sender.send(Points("ann", Earn(n))): Unit)
-    assertEquals(closeDuring(Call.Read, store)(Runtime(crucible.Model(Points)(Silent), store)), 0)
+    sender.send(Points("ann", Earn(1))): Unit
+    assertEquals(closeDuring(Call.Read, store)(Runtime(RebuildSpec.First, store)), 0)
   }
 
   test("a key that two runtimes change at the same time, for the events of two instances, keeps both changes") {
@@ -383,11 +383,6 @@ abstract class BackgroundSpec extends RuntimeSuite {
       eventually(loyalty.read(Earnings("ann")), 3)
     }
   }
-}
-
-object Silent extends crucible.View[String, Int] {
-  def initial = 0
-  val on      = from(Points) { case ("nobody", _) => at("nobody")(_ + 1) }
 }
 
 // An older version of `Activity`, which reads the events of fewer aggregates, and one of `Alarm`, which schedules a
