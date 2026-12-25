@@ -57,6 +57,19 @@ object Macros {
     }
   }
 
+  // Only an object can't declare the type later, so any other state machine keeps its abstract `Error`.
+  def rejections[E: Type](using Quotes): Expr[StateMachine.Rejections[E, ?]] = {
+    import quotes.reflect.*
+    val errorMember = TypeRepr.of[StateMachine[?, ?]].typeSymbol.typeMember("Error")
+    TypeRepr.of[E].dealias match {
+      case error @ TypeRef(owner, _) if error.typeSymbol == errorMember && owner.typeSymbol.flags.is(Flags.Module) =>
+        // Never called, since an `E` that isn't declared has no value.
+        '{ new StateMachine.Rejections[E, Nothing]([N] => (_, notAllowed) => notAllowed) }
+      case _                                                                                                       =>
+        '{ new StateMachine.Rejections[E, E]([N] => (error, _) => error) }
+    }
+  }
+
   private def nameOf(using q: Quotes)(member: q.reflect.TypeRepr): String =
     Members.union(member).map(one => if (one.termSymbol.exists) one.termSymbol.name else one.typeSymbol.name).mkString(", ")
 }
