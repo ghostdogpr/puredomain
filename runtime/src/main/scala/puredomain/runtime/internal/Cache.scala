@@ -15,10 +15,16 @@ final private[runtime] class Cache[K, S] {
 
   def get(key: K): Option[Snapshot[S]] = Option(entries.get(key)).map(_.snapshot)
 
-  // Keeps the newest of the two snapshots.
+  // Keeps the newest of the two snapshots. It never keeps the version 0, since the state can then come from a table of
+  // the application, which can still change it.
   def put(key: K, snapshot: Snapshot[S]): Snapshot[S] = {
     val now  = System.nanoTime()
-    entries.merge(key, Entry(snapshot, now), (old, next) => if (old.snapshot.version > next.snapshot.version) old.copy(usedAt = now) else next): Unit
+    if (snapshot.version > 0)
+      entries.merge(
+        key,
+        Entry(snapshot, now),
+        (old, next) => if (old.snapshot.version > next.snapshot.version) old.copy(usedAt = now) else next
+      ): Unit
     val last = swept.get
     if (now - last > Keep.toNanos && swept.compareAndSet(last, now)) entries.values.removeIf(e => now - e.usedAt > Keep.toNanos): Unit
     snapshot

@@ -170,15 +170,23 @@ object SalesTable extends Table(Sales) {
 PostgresStore(pool, tables = List(SalesTable))
 ```
 
-The table holds the only copy of the counts. Your application creates it and is the only owner of its schema. Any query can read the rows, but only PureDomain should write them.
+The table holds the only copy of the counts. Your application creates it and is the only owner of its schema. Any query can read the rows, but once PureDomain uses the table, only PureDomain should write them.
 
 `read` must return exactly what `write` was given. For example, if you store the items of a `Map` as rows, their order is lost unless a column keeps it.
 
 You can do the same for an `Aggregate` or a `StateMachine`. An `EventSourced` aggregate has no stored state, so define a view with the data you want to query. When you [raise the version of a view](./events-and-views.md#adding-or-changing-a-view), give the new version another table.
 
 ::: warning Adding a table to an existing store
-It's best to add a table before there is any data. States and values that were saved earlier stay as JSON until they next change, so joins miss them. Stop every server that runs without the table first, since it can't read what the table holds. For the same reason, you can't remove the table from the store later without losing access to its data.
+If PureDomain has already saved states or values as JSON, they stay as JSON until they next change, so joins miss them. It's best to add the table before PureDomain saves any data for this aggregate or view. Stop every server that runs without the table first, since it can't read what the table holds. For the same reason, you can't remove the table from the store later without losing access to its data.
 :::
+
+### Starting from existing rows
+
+An `Aggregate` or a `StateMachine` starts from the rows that are already in its table, so you can use PureDomain with an `orders` table that your application already fills. Queries see these orders, and commands are decided on them. An order without a row starts at `initial`. If PureDomain has already saved an order as JSON, it uses that state, and overwrites the row when the state next changes.
+
+- Before PureDomain handles commands, stop the code that wrote to the table. If this code changes an order between the moment PureDomain reads it and its first write, its change is lost.
+- Existing rows have no past events and no scheduled commands, so policies and views don't see what happened before. For example, if an order in the [shop](./shop.md) was already placed, the payment policy doesn't run for it, and it isn't cancelled after 30 minutes.
+- A view needs an empty table, because its values come only from events. It ignores the rows that are already there, and overwrites them when events change their values.
 
 ## Ox
 
