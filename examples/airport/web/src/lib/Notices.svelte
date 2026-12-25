@@ -17,7 +17,7 @@
           airport.dismiss(notice.id)
         }}
       >
-        {#if notice.flight !== null}<strong>CRU {notice.flight}</strong>{/if}
+        {#if notice.flight !== null}<strong>BLK {notice.flight}</strong>{/if}
         {notice.text}
       </button>
     </li>

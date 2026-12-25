@@ -8,8 +8,8 @@ import com.github.plokhotnyuk.jsoniter_scala.macros.JsonCodecMaker
 import fixtures.*
 import fixtures.Account.{Closed, Command, Insufficient}
 
-import crucible.Duration
-import crucible.runtime.*
+import puredomain.Duration
+import puredomain.runtime.*
 
 abstract class SendingSpec extends RuntimeSuite {
   import Cell.State.*
@@ -130,13 +130,13 @@ abstract class SendingSpec extends RuntimeSuite {
 
   test("a command sent again with its id has its first outcome, even if its codec doesn't keep all of it") {
     given JsonValueCodec[Duration] {
-      def nullValue: Duration                                      = crucible.seconds(0)
+      def nullValue: Duration                                      = puredomain.seconds(0)
       def encodeValue(value: Duration, out: JsonWriter): Unit      = out.writeVal(value.millis / 60000)
-      def decodeValue(in: JsonReader, default: Duration): Duration = crucible.minutes(in.readInt())
+      def decodeValue(in: JsonReader, default: Duration): Duration = puredomain.minutes(in.readInt())
     }
     val reminders = Runtime(Reminders, newStore())
     useRuntimes(reminders) {
-      def start(minutes: Int) = Reminder("a", Reminder.Command.Start(crucible.seconds(minutes * 60 + 30)))
+      def start(minutes: Int) = Reminder("a", Reminder.Command.Start(puredomain.seconds(minutes * 60 + 30)))
       val first               = Abort(reminders.send(start(5), "ann", id = "1"))
       assert(first.isRight)
       assertEquals(Abort(reminders.send(start(5), "ann", id = "1")), first)
@@ -222,13 +222,13 @@ abstract class SendingSpec extends RuntimeSuite {
 
   test("a codec given where the runtime is created is used for its type in the fields of the others too") {
     given JsonValueCodec[Duration] {
-      def nullValue: Duration                                      = crucible.seconds(0)
+      def nullValue: Duration                                      = puredomain.seconds(0)
       def encodeValue(value: Duration, out: JsonWriter): Unit      = throw new IllegalArgumentException("the given codec")
       def decodeValue(in: JsonReader, default: Duration): Duration = default
     }
     val reminders = Runtime(Reminders, newStore())
     useRuntimes(reminders) {
-      val start = Reminder("a", Reminder.Command.Start(crucible.hours(1)))
+      val start = Reminder("a", Reminder.Command.Start(puredomain.hours(1)))
       assertEquals(intercept[CodecFailure](Abort(reminders.send(start, "ann", id = "1"))).cause.getMessage, "the given codec")
     }
     // The codec of one case doesn't write which case it is.

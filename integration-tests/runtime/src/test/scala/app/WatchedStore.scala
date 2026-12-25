@@ -8,8 +8,8 @@ import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
 import scala.util.control.NonFatal
 
-import crucible.runtime.*
-import crucible.runtime.Store.*
+import puredomain.runtime.*
+import puredomain.runtime.Store.*
 
 // The connection of one node to a store that it shares with others. A test can count its calls, and make them fail or
 // wait. `activity` gets a permit after each write and each take.

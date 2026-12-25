@@ -1,6 +1,6 @@
 package airport
 
-import crucible.*
+import puredomain.*
 
 object Flight extends StateMachine[FlightNumber, User] {
   enum State {

@@ -2,7 +2,7 @@ package airport.app
 
 import airport.*
 
-import crucible.CallKey
+import puredomain.CallKey
 
 final case class Message(id: String, to: Passenger, flight: FlightNumber, notice: Notice)
 

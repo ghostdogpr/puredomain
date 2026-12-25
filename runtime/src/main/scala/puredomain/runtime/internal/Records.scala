@@ -1,0 +1,49 @@
+package puredomain.runtime.internal
+
+import puredomain.runtime.{DeadLetter, Json}
+import puredomain.runtime.Store.Key
+
+// What the runtime stores besides the values of a model. These values are in the records as JSON texts.
+private[runtime] object Records {
+
+  // The outcome of a command that was sent with an id.
+  final case class Receipt(command: String, context: String, rejection: Option[String], outcome: String)
+
+  // `due` is in milliseconds.
+  final case class Deadline(due: Long, command: String, context: String)
+
+  final case class Job(id: String, event: String)
+
+  // How far a task is in its stream. `failures` counts those of the entry after `position`, or those of `onFailure`
+  // once a policy gave up on it. `deadlines` are the commands that it has read and not sent yet.
+  final case class Progress(position: Long, failures: Int = 0, deadlines: Vector[Deadline] = Vector.empty, giveUp: Option[GiveUp] = None)
+
+  final case class GiveUp(attempts: Int, error: String)
+
+  // `task` is the key of the task that failed.
+  final case class Letter(deadLetter: DeadLetter, job: Job, task: Key)
+
+  // The events that one command emitted. `time` is in milliseconds.
+  final case class Batch(time: Long, events: Vector[String])
+
+  val receipt: Json[Receipt]       = Json.derived
+  val deadline: Json[Deadline]     = Json.derived
+  val batch: Json[Batch]           = Json.derived
+  val job: Json[Job]               = Json.derived
+  val progress: Json[Progress]     = Json.derived
+  // None once it is removed.
+  val letter: Json[Option[Letter]] = Json.derived
+  val position: Json[Long]         = Json.derived
+
+  private val names: Json[List[String]] = Json.derived
+
+  // Joined as a JSON array, so that the names `a` and `b` can't be confused with the name `a,b`.
+  def name(first: String, others: String*): String = names.encode(first :: others.toList)
+
+  def history(aggregate: String): String = name("history", aggregate)
+
+  // The stream of the ids of the instances of an event-sourced aggregate.
+  def directory(aggregate: String): Key = Key(Instances, name(aggregate))
+
+  val Instances: String = name("instances")
+}

@@ -2,7 +2,7 @@ package airport
 
 import java.time.Instant
 
-import crucible.*
+import puredomain.*
 
 final case class FlightNumber(value: Int)
 

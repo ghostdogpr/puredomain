@@ -8,8 +8,8 @@
 
 <header>
   <h1>
-    <img src="/crucible.svg" alt="" />
-    <span>Crucible Air</span>
+    <img src="/puredomain.svg" alt="" />
+    <span>Blackbird Air</span>
   </h1>
   <p class="place">Departures <span>{airport.board?.hub.city ?? 'Lisbon'}</span></p>
   {#if airport.isDown}

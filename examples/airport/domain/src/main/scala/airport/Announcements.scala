@@ -2,7 +2,7 @@ package airport
 
 import java.time.Instant
 
-import crucible.*
+import puredomain.*
 
 enum Notice {
   case Delay(boarding: Instant, conditions: Conditions)

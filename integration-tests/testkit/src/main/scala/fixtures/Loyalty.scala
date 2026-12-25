@@ -2,7 +2,7 @@ package fixtures
 
 import java.time.Instant
 
-import crucible.*
+import puredomain.*
 
 // Earning deliberately accepts points that aren't positive, so that its rule breaks.
 object Points extends EventSourced[String, Unit] {

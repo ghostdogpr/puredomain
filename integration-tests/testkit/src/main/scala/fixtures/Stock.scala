@@ -1,6 +1,6 @@
 package fixtures
 
-import crucible.*
+import puredomain.*
 
 // It deliberately accepts quantities that aren't positive, so that its rules break.
 object Stock extends Aggregate[String, Unit] {

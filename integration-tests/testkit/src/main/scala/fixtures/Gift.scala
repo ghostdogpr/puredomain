@@ -1,6 +1,6 @@
 package fixtures
 
-import crucible.*
+import puredomain.*
 
 // Spending deliberately doesn't check the balance, so that it can become negative.
 object Gift extends StateMachine[String, Unit] {

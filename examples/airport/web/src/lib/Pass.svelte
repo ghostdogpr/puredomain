@@ -35,7 +35,7 @@
   <div class="printer">
     <article class="pass" aria-label="Your boarding pass">
       <div class="main">
-        <p class="airline">Crucible Air <span>{booking.state === 'Standby' ? 'Standby' : 'Boarding pass'}</span></p>
+        <p class="airline">Blackbird Air <span>{booking.state === 'Standby' ? 'Standby' : 'Boarding pass'}</span></p>
         <p class="route">
           <span>{airport.board?.hub.code}</span>
           <svg viewBox="0 0 60 24" aria-hidden="true"><path d="M0 12 H50" stroke="currentColor" stroke-width="2.5" /><path d="M44 4 L56 12 L44 20 Z" fill="currentColor" /></svg>
@@ -43,7 +43,7 @@
         </p>
         <dl>
           <div class="name"><dt>Passenger</dt><dd>{passenger}</dd></div>
-          <div><dt>Flight</dt><dd>CRU{departure.flight}</dd></div>
+          <div><dt>Flight</dt><dd>BLK{departure.flight}</dd></div>
           <div><dt>Boarding</dt><dd>{clock(departure.boarding)}</dd></div>
         </dl>
       </div>

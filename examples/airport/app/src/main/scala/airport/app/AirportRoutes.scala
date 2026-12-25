@@ -6,12 +6,12 @@ import sttp.shared.Identity
 import sttp.tapir.*
 import sttp.tapir.server.ServerEndpoint
 
-import crucible.runtime.*
+import puredomain.runtime.*
 
 object AirportRoutes {
   import Endpoints.{explain, Rejection}
 
-  def apply(airport: Runtime[CrucibleAir], push: PushService): List[ServerEndpoint[Any, Identity]] = {
+  def apply(airport: Runtime[BlackbirdAir], push: PushService): List[ServerEndpoint[Any, Identity]] = {
     def summary(flight: FlightNumber, passenger: Passenger)(using Abort[Rejection]): Body.Flight =
       Body.flight(flight, airport.query(Flight.summary(flight), passenger))
 

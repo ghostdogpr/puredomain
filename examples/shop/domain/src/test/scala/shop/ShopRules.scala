@@ -1,6 +1,6 @@
 package shop
 
-import crucible.testkit.*
+import puredomain.testkit.*
 
 class ShopRules extends munit.FunSuite {
   test("the shop follows its rules in the states that the sample commands reach") {

@@ -1,6 +1,6 @@
 package app
 
-import crucible.*
+import puredomain.*
 
 // Rings after a delay. If it is set `early`, it first schedules a command that is rejected.
 object Alarm extends Aggregate[String, String] {

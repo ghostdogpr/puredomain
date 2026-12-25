@@ -2,7 +2,7 @@ package fixtures
 
 import Account.{Closed, Command}
 
-import crucible.testkit.*
+import puredomain.testkit.*
 
 class QueriesSpec extends munit.FunSuite {
   private val alice = AccountId("alice")

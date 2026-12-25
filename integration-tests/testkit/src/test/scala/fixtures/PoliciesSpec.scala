@@ -2,8 +2,8 @@ package fixtures
 
 import scala.collection.mutable
 
-import crucible.*
-import crucible.testkit.*
+import puredomain.*
+import puredomain.testkit.*
 
 class PoliciesSpec extends munit.FunSuite {
 

@@ -1,6 +1,6 @@
 package shop
 
-import crucible.*
+import puredomain.*
 
 final case class OrderId(value: String)
 

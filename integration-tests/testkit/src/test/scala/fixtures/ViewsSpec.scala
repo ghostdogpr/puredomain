@@ -1,7 +1,7 @@
 package fixtures
 
-import crucible.{Model, View}
-import crucible.testkit.*
+import puredomain.{Model, View}
+import puredomain.testkit.*
 
 class ViewsSpec extends munit.FunSuite {
 

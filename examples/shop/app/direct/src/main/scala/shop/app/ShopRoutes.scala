@@ -6,7 +6,7 @@ import sttp.shared.Identity
 import sttp.tapir.*
 import sttp.tapir.server.ServerEndpoint
 
-import crucible.runtime.*
+import puredomain.runtime.*
 
 object ShopRoutes {
   import Body.{amount, nameOf}

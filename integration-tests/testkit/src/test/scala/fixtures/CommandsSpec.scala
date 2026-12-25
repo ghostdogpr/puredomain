@@ -2,9 +2,9 @@ package fixtures
 
 import Account.{Command, Insufficient}
 
-import crucible.*
-import crucible.runtime.IdReuse
-import crucible.testkit.*
+import puredomain.*
+import puredomain.runtime.IdReuse
+import puredomain.testkit.*
 
 class CommandsSpec extends munit.FunSuite {
   private val alice = AccountId("alice")

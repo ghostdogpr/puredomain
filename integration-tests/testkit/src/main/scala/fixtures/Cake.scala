@@ -1,6 +1,6 @@
 package fixtures
 
-import crucible.*
+import puredomain.*
 
 // Its cases look into the values of a state, by position and by name.
 object Cake extends StateMachine[Int, Unit] {

@@ -2,7 +2,7 @@ package app
 
 import com.github.plokhotnyuk.jsoniter_scala.core.{JsonReader, JsonValueCodec, JsonWriter}
 
-import crucible.*
+import puredomain.*
 
 // Its state has its own codec, which fails to encode or to decode some values.
 object Cell extends Aggregate[String, Unit] {

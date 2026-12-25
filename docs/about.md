@@ -1,10 +1,10 @@
 # About
 
-I'm [Pierre Ricadat](https://github.com/ghostdogpr), the creator and maintainer of Crucible.
+I'm [Pierre Ricadat](https://github.com/ghostdogpr), the creator and maintainer of PureDomain.
 
-Crucible builds on [PureLogic](https://github.com/ghostdogpr/purelogic), my library for writing pure business rules in direct style. The [FAQ](./faq.md#what-is-the-difference-between-crucible-and-purelogic) explains how the two libraries differ.
+PureDomain builds on [PureLogic](https://github.com/ghostdogpr/purelogic), my library for writing pure business rules in direct style. The [FAQ](./faq.md#what-is-the-difference-between-puredomain-and-purelogic) explains how the two libraries differ.
 
-One of the inspirations for Crucible is [Alchemy Domain](https://alchemy.run/domain), a domain-driven design framework for Effect, in TypeScript.
+One of the inspirations for PureDomain is [Alchemy Domain](https://alchemy.run/domain), a domain-driven design framework for Effect, in TypeScript.
 
 You can find my other Scala libraries in the [ghostdogpr stack](https://ghostdogpr.github.io/).
 
@@ -13,4 +13,4 @@ You can find my other Scala libraries in the [ghostdogpr stack](https://ghostdog
 - [Proteus](https://github.com/ghostdogpr/proteus) lets you define Protobuf messages and gRPC services in Scala.
 - [Sage](https://github.com/ghostdogpr/sage) is a Scala 3 client for Redis and Valkey.
 
-If you use Crucible, you can support its development by [sponsoring me on GitHub](https://github.com/sponsors/ghostdogpr).
+If you use PureDomain, you can support its development by [sponsoring me on GitHub](https://github.com/sponsors/ghostdogpr).

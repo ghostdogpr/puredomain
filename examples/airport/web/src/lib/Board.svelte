@@ -30,7 +30,7 @@
 
   const departures = $derived(isWelcome ? [] : (airport.board?.departures ?? []).slice(-layout.rows))
   const lines = $derived.by(() => {
-    if (isWelcome) return message('Welcome to', 'Crucible Air')
+    if (isWelcome) return message('Welcome to', 'Blackbird Air')
     if (!airport.board && airport.isDown) return message('The tower', "doesn't answer", 'Trying again')
     if (departures.length === 0) return message('The first', 'flights are', 'coming up')
     return departures.map(line)
@@ -56,7 +56,7 @@
     const city = { text: destination.city.replace('.', ''), tone: quiet } as const
     if (!wide.current) return [time, city, { text: status === 'GateClosed' ? 'Closed' : remark, tone }]
     const seats = isOver(status) ? '' : String(free).padStart(2)
-    return [time, city, { text: `CRU${flight}`, tone: quiet }, { text: gate, tone: quiet }, { text: seats, tone: quiet }, { text: remark, tone }]
+    return [time, city, { text: `BLK${flight}`, tone: quiet }, { text: gate, tone: quiet }, { text: seats, tone: quiet }, { text: remark, tone }]
   }
 
   function message(...texts: string[]): Line[] {

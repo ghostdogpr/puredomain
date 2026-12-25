@@ -1,6 +1,6 @@
 package app
 
-import crucible.*
+import puredomain.*
 
 // An aggregate that fails when it divides by 0. One of its views fails on the events of "bad", and on those of "broken"
 // with an error that isn't an exception.

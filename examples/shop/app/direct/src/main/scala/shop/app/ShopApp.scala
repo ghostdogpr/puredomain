@@ -5,8 +5,8 @@ import shop.Shop
 import sttp.tapir.server.model.ValuedEndpointOutput
 import sttp.tapir.server.netty.sync.{NettySyncServer, NettySyncServerBinding, NettySyncServerOptions}
 
-import crucible.postgres.PostgresStore
-import crucible.runtime.{Runtime, Store}
+import puredomain.postgres.PostgresStore
+import puredomain.runtime.{Runtime, Store}
 
 object ShopApp extends OxApp.Simple {
   // When the process is stopped, the server ends its requests, then the runtime and the pool are closed.

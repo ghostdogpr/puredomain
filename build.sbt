@@ -19,9 +19,9 @@ val zioVersion            = "2.1.28"
 
 scalaVersion := scala3Version
 organization := "com.github.ghostdogpr"
-homepage     := Some(uri("https://github.com/ghostdogpr/crucible/"))
+homepage     := Some(uri("https://github.com/ghostdogpr/puredomain/"))
 licenses     := List(License.Apache2)
-scmInfo      := Some(ScmInfo(uri("https://github.com/ghostdogpr/crucible/"), "scm:git:git@github.com:ghostdogpr/crucible.git"))
+scmInfo      := Some(ScmInfo(uri("https://github.com/ghostdogpr/puredomain/"), "scm:git:git@github.com:ghostdogpr/puredomain.git"))
 developers   := List(Developer("ghostdogpr", "Pierre Ricadat", "ghostdogpr@gmail.com", uri("https://github.com/ghostdogpr")))
 
 addCommandAlias("fmt", "all scalafmtSbt scalafmt Test/scalafmt")
@@ -38,7 +38,7 @@ lazy val root = project
 // User code can be shared with Scala.js and Scala Native, such as the page of an application. The rest runs on the JVM.
 lazy val core = (projectMatrix in file("core"))
   .settings(
-    name                                           := "crucible-core",
+    name                                           := "puredomain-core",
     commonSettings,
     librarySettings,
     libraryDependencies += "com.github.ghostdogpr" %% "purelogic" % purelogicVersion,
@@ -53,10 +53,10 @@ lazy val javaTime = Seq(libraryDependencies += "io.github.cquiroz" %% "scala-jav
 
 lazy val coreJvm = core.finder(VirtualAxis.jvm)(scala3Version)
 
-lazy val testkit = library(project in file("testkit"), "crucible-testkit").dependsOn(runtime)
+lazy val testkit = library(project in file("testkit"), "puredomain-testkit").dependsOn(runtime)
 
 // Codecs are derived where the runtime is created, so applications need the macros of jsoniter-scala too.
-lazy val runtime = library(project in file("runtime"), "crucible-runtime")
+lazy val runtime = library(project in file("runtime"), "puredomain-runtime")
   .dependsOn(coreJvm)
   .settings(
     libraryDependencies ++= Seq(
@@ -65,11 +65,11 @@ lazy val runtime = library(project in file("runtime"), "crucible-runtime")
     )
   )
 
-lazy val zio = library(project in file("zio"), "crucible-zio")
+lazy val zio = library(project in file("zio"), "puredomain-zio")
   .dependsOn(runtime)
   .settings(libraryDependencies += "dev.zio" %% "zio" % zioVersion)
 
-lazy val postgres = library(project in file("postgres"), "crucible-postgres")
+lazy val postgres = library(project in file("postgres"), "puredomain-postgres")
   .dependsOn(runtime)
   .settings(libraryDependencies += "com.augustnagro" %% "magnum" % magnumVersion)
 
@@ -194,7 +194,7 @@ lazy val compileTests = project
     Test / javaOptions += {
       val converter = fileConverter.value
       val classpath = (Test / dependencyClasspath).value.map(a => converter.toPath(a.data))
-      s"-Dcrucible.snippets.classpath=${classpath.mkString(java.io.File.pathSeparator)}"
+      s"-Dpuredomain.snippets.classpath=${classpath.mkString(java.io.File.pathSeparator)}"
     },
     // The harness compiles snippets against the library without referring to it, so an incremental `test` wouldn't run
     // it again when the library changes.

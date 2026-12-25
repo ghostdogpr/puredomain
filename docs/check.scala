@@ -20,7 +20,7 @@ import com.kubuszok.scalaclimdspec.testSnippets
   errors.foreach(println)
   if (errors.nonEmpty) sys.exit(1)
 
-  val examples = Files.createTempDirectory("crucible-docs")
+  val examples = Files.createTempDirectory("puredomain-docs")
   pages.foreach(page => Files.writeString(examples.resolve(page.name), page.example.replace("@VERSION@", version)))
   testSnippets(Array(examples.toString))()
 }

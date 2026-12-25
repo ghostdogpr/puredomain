@@ -2,7 +2,7 @@ package shop.app
 
 import ox.supervised
 
-import crucible.runtime.Store
+import puredomain.runtime.Store
 
 class DirectSpec extends ShopAppSpec {
   protected def testShop(name: String)(check: Client => Unit): Unit =

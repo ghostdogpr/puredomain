@@ -1,0 +1,95 @@
+package puredomain
+
+import scala.annotation.implicitNotFound
+import scala.language.experimental.safe
+
+import purelogic.{Abort, Reader, Writer}
+
+/**
+  * A part of a model that decides the commands of each instance and keeps its state. It is an object that names the
+  * type of its ids, `I`, and the type of the context it reads, `C`, which is `Unit` if it reads none:
+  * {{{
+  * import puredomain.*
+  *
+  * object Account extends Aggregate[AccountId, Unit] {
+  *   case class State(balance: Int) {
+  *     def withdraw(amount: Int): State = State(balance - amount)
+  *   }
+  *   case class Insufficient(account: AccountId, balance: Int)
+  *   enum Command[+E, +A] {
+  *     case Withdraw(amount: Int) extends Command[Insufficient, Int]
+  *   }
+  *   def initial = State(0)
+  *   def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
+  *     case Command.Withdraw(amount) =>
+  *       ensure(state.balance >= amount, Insufficient(id, state.balance))
+  *       update(_.withdraw(amount))
+  *       state.balance
+  *   }
+  *   def balance(account: Id): Query[Nothing, Int] = query(account) {
+  *     state.balance
+  *   }
+  * }
+  * }}}
+  * A caller sends a command as `Account(alice, Withdraw(20))` and asks a query as `Account.balance(alice)`.
+  *
+  * A command can also read `id`, `context` and `now`, emit events with `emit`, and send a command to its own instance
+  * later with `schedule`. A rejected command changes nothing, emits nothing and schedules nothing.
+  *
+  * A runtime only stores the current state. An [[EventSourced]] aggregate keeps its history instead.
+  */
+trait Aggregate[I, C] extends Commands[I, C] with StateKeeper {
+
+  // Exported so that user code doesn't import PureLogic.
+  export purelogic.State.{set, update}
+}
+
+// What an Aggregate and a StateMachine share: a runtime stores their state.
+private[puredomain] trait StateKeeper extends Decider {
+
+  /**
+    * The result type of a method that decides a command. The method replies an `A` or rejects with an `E`. It can read
+    * and set the state, emit events and schedule commands.
+    */
+  type Decide[+E, +A] = (purelogic.State[State], Abort[E], Reader[Call[Context, Id]], Writer[Event], Writer[Deadline[AnyCommand]]) ?-> A
+
+  final private[puredomain] def stored[E, A](body: Decide[E, A]): Stored[E, A] = body
+
+  /**
+    * Emits `event`, in a command or a transition.
+    */
+  final protected def emit(event: Event)(using @implicitNotFound(Decider.outsideDecision) events: Writer[Event]): Unit = events.write(event)
+}
+
+// What an Aggregate and an EventSourced aggregate share: each command declares its own rejections and its reply.
+private[puredomain] trait Commands[I, C] extends Decider {
+  final type Id      = I
+  final type Context = C
+
+  /**
+    * The commands, as an enum. Each case declares its rejections, which are `Nothing` if there are none, and its reply:
+    * {{{
+    * enum Command[+E, +A] {
+    *   case Withdraw(amount: Int) extends Command[Insufficient | Closed, Int]
+    * }
+    * }}}
+    */
+  type Command[+E, +A]
+
+  final type AnyCommand = Command[Any, Any]
+
+  /**
+    * Decides `command`, usually with a case for each command.
+    */
+  def handle[E, A](command: Command[E, A]): Decide[E, A]
+
+  /**
+    * The request that sends `command` to the instance `id`, as in `Account(alice, Withdraw(20))`.
+    */
+  final def apply[E, A](id: Id, command: Command[E, A]): Request[this.type, E, A] = {
+    val sent = command
+    new Request[this.type, E, A](this)(id, sent) { def decide: aggregate.Decide[E, A] = handle(sent) }
+  }
+
+  final private[puredomain] def request(id: Id, command: AnyCommand): Request[this.type, Any, Any] = apply(id, command)
+}

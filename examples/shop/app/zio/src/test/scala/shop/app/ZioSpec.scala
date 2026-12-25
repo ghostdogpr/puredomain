@@ -2,7 +2,7 @@ package shop.app
 
 import zio.{ZIO, ZLayer}
 
-import crucible.runtime.Store
+import puredomain.runtime.Store
 
 class ZioSpec extends munit.ZSuite with ShopAppSpec {
   protected def testShop(name: String)(check: Client => Unit): Unit =

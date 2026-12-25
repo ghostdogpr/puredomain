@@ -2,7 +2,7 @@
 
 An **aggregate** owns a piece of the business's state and defines the rules for changing it. It handles commands, answers queries and can emit events or schedule commands for later.
 
-Each instance has its own id. A command can change only the instance it addresses. When several commands reach the same instance at once, Crucible guarantees the same result as if it had handled them one after another. This holds across servers that share a store.
+Each instance has its own id. A command can change only the instance it addresses. When several commands reach the same instance at once, PureDomain guarantees the same result as if it had handled them one after another. This holds across servers that share a store.
 
 ## Identity and context
 
@@ -19,7 +19,7 @@ object Order extends Aggregate[OrderId, Customer] {
 }
 ```
 
-In the [example shop](https://github.com/ghostdogpr/crucible/tree/main/examples/shop/domain/src/main/scala/shop), `OrderId` identifies the order and `Customer` identifies the customer making the request. A `Customer` is a `User`, like the warehouse that handles the [deliveries](./state-machines.md#states-and-commands). The same customer can have several orders, each with its own state.
+In the [example shop](https://github.com/ghostdogpr/puredomain/tree/main/examples/shop/domain/src/main/scala/shop), `OrderId` identifies the order and `Customer` identifies the customer making the request. A `Customer` is a `User`, like the warehouse that handles the [deliveries](./state-machines.md#states-and-commands). The same customer can have several orders, each with its own state.
 
 Choose the id by asking which requests must see each other's changes. Payment and cancellation compete for the same order, so both go to its `OrderId`. Two different orders can compete for the last item in stock. That decision belongs to `Inventory`, which keeps one instance per product code (`Sku`).
 
@@ -93,7 +93,7 @@ case Command.AddItem(sku, quantity, price) =>
 
 `AddItem` returns the new quantity of the item as an `Int`. If the order already contains two boxes of tea and the customer adds one, `state.quantityOf(sku)` returns three.
 
-**When a command is rejected, Crucible discards all its changes**, including earlier updates, events and scheduled commands.
+**When a command is rejected, PureDomain discards all its changes**, including earlier updates, events and scheduled commands.
 
 ## Reusable rules
 
@@ -152,15 +152,15 @@ Use `schedule` to [send a command to the same instance later](./time-and-deadlin
 
 ## Choosing between Aggregate and EventSourced
 
-Use `Aggregate` when the current state is enough. Crucible stores the latest state. A command can change the state without emitting an event. A new view receives only the events the aggregate emits from then on.
+Use `Aggregate` when the current state is enough. PureDomain stores the latest state. A command can change the state without emitting an event. A new view receives only the events the aggregate emits from then on.
 
 If the rules depend on a fixed set of stages, consider a [state machine](./state-machines.md). It also stores just the current state.
 
-Use `EventSourced` when you need the history. Every state change goes through an event. Crucible keeps those events and can use them to populate a new view or rebuild an existing one. The runtime can recover the current state by replaying the events in order from `initial`.
+Use `EventSourced` when you need the history. Every state change goes through an event. PureDomain keeps those events and can use them to populate a new view or rebuild an existing one. The runtime can recover the current state by replaying the events in order from `initial`.
 
 Commands, rules, queries and deadlines work the same way with both kinds of aggregate. In an event-sourced aggregate, `emit` changes state by calling `evolve` immediately. There is no `update` or `set`.
 
-The shop's [inventory](https://github.com/ghostdogpr/crucible/blob/main/examples/shop/domain/src/main/scala/shop/Inventory.scala) extends `EventSourced[Sku, Unit]`. Both commands below return the stock **after** the change.
+The shop's [inventory](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/domain/src/main/scala/shop/Inventory.scala) extends `EventSourced[Sku, Unit]`. Both commands below return the stock **after** the change.
 
 ```scala
 case Command.Restock(quantity)        =>

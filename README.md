@@ -1,8 +1,8 @@
-# <img src="docs/public/crucible.svg" height="34" alt="" valign="middle">&nbsp; Crucible
+# <img src="docs/public/puredomain.svg" height="34" alt="" valign="middle">&nbsp; PureDomain
 
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-Crucible is a Scala 3 library for writing, testing and running business rules. You describe what a request can change, when to reject it and what should happen next. Crucible handles persistence, concurrent requests and retries.
+PureDomain is a Scala 3 library for writing, testing and running business rules. You describe what a request can change, when to reject it and what should happen next. PureDomain handles persistence, concurrent requests and retries.
 
 ```scala
 private def checkOut(): Decide[CheckoutError, Receipt] = {
@@ -20,10 +20,10 @@ private def checkOut(): Decide[CheckoutError, Receipt] = {
 - `check` tries sequences of commands and shows you how to reproduce any broken rule it finds.
 - The runtime works in direct style or with ZIO, and stores data in Postgres or in memory.
 
-Crucible supports Scala 3.9.x LTS and later and requires JDK 21 or later.
+PureDomain supports Scala 3.9.x LTS and later and requires JDK 21 or later.
 
-### Consult the [Documentation](docs/getting-started.md) to learn how to use Crucible.
+### Consult the [Documentation](docs/getting-started.md) to learn how to use PureDomain.
 
-### See it in action: [Crucible Air](examples/airport/README.md), the departures board of an airline
+### See it in action: [Blackbird Air](examples/airport/README.md), the departures board of an airline
 
-[![The departures board of Crucible Air, a boarding pass, and the cabin of a flight that is boarding](examples/airport/screenshot.png)](examples/airport/README.md)
+[![The departures board of Blackbird Air, a boarding pass, and the cabin of a flight that is boarding](examples/airport/screenshot.png)](examples/airport/README.md)

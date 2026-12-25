@@ -2,7 +2,7 @@ package app
 
 import java.util.concurrent.Semaphore
 
-import crucible.runtime.Store
+import puredomain.runtime.Store
 
 // The store that the suites run on. To check another store, extend each abstract suite with another `Stores`, as
 // `InMemorySpecs` does.

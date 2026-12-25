@@ -4,7 +4,7 @@ A new version of the application starts with orders, reservations and unfinished
 
 ## Names and keys
 
-Crucible uses the names of aggregates, state machines, views and policies in the store. Renaming `Inventory` to `Stock` leaves the product histories under `Inventory`. A request to `Stock` can then see an empty warehouse.
+PureDomain uses the names of aggregates, state machines, views and policies in the store. Renaming `Inventory` to `Stock` leaves the product histories under `Inventory`. A request to `Stock` can then see an empty warehouse.
 
 `Aggregate` and `StateMachine` store the latest state, while `EventSourced` stores a history under a different key. Switching between these storage formats requires migrating existing instances.
 
@@ -25,7 +25,7 @@ Keep examples of the JSON written by the released application. Test that the nex
 For example, the shop keeps the history of `Inventory`. This test checks both the key that finds the history and a sale in it.
 
 ```scala ignore
-import crucible.runtime.Json
+import puredomain.runtime.Json
 import shop.*
 
 val sku = summon[Json[Sku]]

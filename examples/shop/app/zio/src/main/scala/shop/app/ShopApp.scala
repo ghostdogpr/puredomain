@@ -5,8 +5,8 @@ import sttp.tapir.server.model.ValuedEndpointOutput
 import sttp.tapir.server.netty.zio.{NettyZioServer, NettyZioServerBinding, NettyZioServerOptions}
 import zio.{Console, RIO, RLayer, Scope, Task, TaskLayer, ZIO, ZIOAppDefault, ZLayer}
 
-import crucible.postgres.PostgresStore
-import crucible.runtime.{Store, ZioRuntime}
+import puredomain.postgres.PostgresStore
+import puredomain.runtime.{Store, ZioRuntime}
 
 object ShopApp extends ZIOAppDefault {
 

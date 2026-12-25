@@ -7,8 +7,8 @@ import java.util.concurrent.TimeUnit.SECONDS
 import scala.concurrent.duration.DurationInt
 import scala.jdk.CollectionConverters.*
 
-import crucible.{CallKey, Duration}
-import crucible.runtime.*
+import puredomain.{CallKey, Duration}
+import puredomain.runtime.*
 
 abstract class IsolationSpec extends RuntimeSuite {
   import WatchedStore.Call
@@ -33,7 +33,7 @@ abstract class IsolationSpec extends RuntimeSuite {
     def parcels: List[String] = calls.asScala.toList
   }
 
-  private def send(parcels: Runtime[Parcels.type], id: String, deadline: Duration = crucible.seconds(0)): Unit =
+  private def send(parcels: Runtime[Parcels.type], id: String, deadline: Duration = puredomain.seconds(0)): Unit =
     parcels.send(Parcel(id, Parcel.Command.Send(deadline)))
 
   test("a slow policy doesn't delay the views, the deadlines or the other policies, of its instance and of others") {
@@ -76,7 +76,7 @@ abstract class IsolationSpec extends RuntimeSuite {
     val (store, carrier) = (newStore(), FakeCarrier())
     val sender           = Runtime(Parcels, store.node(), FakeMailbox(), carrier)
     sender.close()
-    (1 to 100).foreach(_ => send(sender, "a", crucible.hours(1)))
+    (1 to 100).foreach(_ => send(sender, "a", puredomain.hours(1)))
     // This would take longer than the test waits if the runtime paused after each parcel, as it does when it has
     // nothing to do.
     useRuntimes(Runtime(Parcels, store, FakeMailbox(), carrier))(eventually(carrier.parcels.size, 100, within = 5.seconds))
@@ -88,7 +88,7 @@ abstract class IsolationSpec extends RuntimeSuite {
     val stores        = List.fill(2)(store.node())
     val nodes         = stores.map(Runtime.withLease(1.second)(Parcels, _, FakeMailbox(), carrier))
     useRuntimes(nodes*) {
-      nodes.foreach(send(_, "a", crucible.hours(1)))
+      nodes.foreach(send(_, "a", puredomain.hours(1)))
       gate.waitUntilReached()
       // There is a renewal for each third of a lease, so the handling has taken longer than its lease by then.
       eventually(stores.map(_.calls { case Call.Renew => }).sum >= 4, true)
@@ -107,7 +107,7 @@ abstract class IsolationSpec extends RuntimeSuite {
     sender.close()
     node.before = { case Call.Renew => throw new IOException("the store can't be reached") }
     useRuntimes(Runtime.withLease(300.millis)(Parcels, node, FakeMailbox(), carrier)) {
-      send(sender, "a", crucible.hours(1))
+      send(sender, "a", puredomain.hours(1))
       gate.waitUntilReached()
       eventually(node.calls { case Call.Renew => } > 0, true)
       node.endLeases()

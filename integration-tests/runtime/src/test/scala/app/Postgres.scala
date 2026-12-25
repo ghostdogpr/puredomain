@@ -10,7 +10,7 @@ import scala.util.Using
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import org.testcontainers.postgresql.PostgreSQLContainer
 
-import crucible.postgres.PostgresStore
+import puredomain.postgres.PostgresStore
 
 // Postgres in Docker. Each store has its own schema and each node its own pool, which is closed after each test.
 trait Postgres extends munit.FunSuite with Stores {

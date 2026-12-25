@@ -4,7 +4,7 @@ An **event** records something that happened when an aggregate accepted a comman
 
 Use a [query](./aggregates.md#queries) when one instance already has the answer in its current state. Use a view when the answer depends on past events or combines information from several instances.
 
-In the [example shop](https://github.com/ghostdogpr/crucible/tree/main/examples/shop/domain/src/main/scala/shop), the query `Inventory.stock(tea)` tells you how much tea is available. The shop reserves tea at checkout and removes the reservation when the customer pays. `Inventory` keeps no running total of sales. The `Sales` view does.
+In the [example shop](https://github.com/ghostdogpr/puredomain/tree/main/examples/shop/domain/src/main/scala/shop), the query `Inventory.stock(tea)` tells you how much tea is available. The shop reserves tea at checkout and removes the reservation when the customer pays. `Inventory` keeps no running total of sales. The `Sales` view does.
 
 ## What belongs in an event?
 
@@ -32,7 +32,7 @@ case Command.Sell(order)              =>
 
 The product code (`Sku`) is the instance id, so `Sold` doesn't have to repeat it.
 
-A command can emit any number of events. Here `Sell` succeeds without emitting anything if there's no reservation. If a command is rejected, Crucible discards all the events it emitted.
+A command can emit any number of events. Here `Sell` succeeds without emitting anything if there's no reservation. If a command is rejected, PureDomain discards all the events it emitted.
 
 ## Defining a view
 
@@ -86,7 +86,7 @@ Call `shop.read(Sales(tea))` on the runtime with `tea` set to `Sku("tea")`. `rea
 
 The runtime updates views in the background. A read just after a command can still show the previous counts. Keep decisions that need current information in the aggregate. `Inventory` checks the stock in the same command that reserves it.
 
-Crucible saves the new counts and the view's progress together. If the runtime crashes and retries an update, the same sale still counts only once.
+PureDomain saves the new counts and the view's progress together. If the runtime crashes and retries an update, the same sale still counts only once.
 
 In a [test](./testing.md#following-a-command-through-the-model), you can assert the counts immediately after `send`.
 
@@ -114,13 +114,13 @@ One case can call `at` several times. For example, a view of orders by product c
 
 A view can listen to several aggregates by combining `from` blocks with `orElse`, as in `from(Order) { ... } orElse from(Delivery) { ... }`. Only the first matching case handles each event. If no case matches, the view ignores it.
 
-Crucible preserves the order of events from one instance. Events from different instances can arrive in either order, even when they update the same key. Adding quantities gives the same total either way. Keeping the last value to arrive can give different answers each time the view is rebuilt.
+PureDomain preserves the order of events from one instance. Events from different instances can arrive in either order, even when they update the same key. Adding quantities gives the same total either way. Keeping the last value to arrive can give different answers each time the view is rebuilt.
 
 ## Adding or changing a view
 
 Each source determines how far back a new view can look.
 
-- An [`EventSourced` aggregate](./aggregates.md#choosing-between-aggregate-and-eventsourced) keeps its history. When you add `Sales`, Crucible fills it from the history of `Inventory`, so earlier sales count too.
+- An [`EventSourced` aggregate](./aggregates.md#choosing-between-aggregate-and-eventsourced) keeps its history. When you add `Sales`, PureDomain fills it from the history of `Inventory`, so earlier sales count too.
 - An `Aggregate` or a `StateMachine` keeps only its current state. A new view receives events from commands handled by runtimes that include the view. It can't count earlier events from these sources.
 
 If you change what a view stores or computes, existing values still reflect the old definition. Raise the view's `version` to rebuild it from history. For the first change, add `override val version = 2` to the view. The runtime accepts a version above `1` only if **every** source is event-sourced.
@@ -129,8 +129,8 @@ Each runtime updates only the version it runs. If you restore an earlier definit
 
 ### While the view is being built
 
-When you add a view or raise its version, Crucible makes a first pass over the histories of the instances that existed when the rebuild started. Until that pass finishes, `Runtime.read` for that view throws `RebuildInProgress`. Commands, queries and other views can continue.
+When you add a view or raise its version, PureDomain makes a first pass over the histories of the instances that existed when the rebuild started. Until that pass finishes, `Runtime.read` for that view throws `RebuildInProgress`. Commands, queries and other views can continue.
 
 ::: warning Stop old servers within an hour
-Old servers still record events, but they don't update the new view. One hour after the rebuild starts, Crucible goes through the instances again and applies only the events the view hasn't processed yet. The view can miss events that old servers write after this second pass.
+Old servers still record events, but they don't update the new view. One hour after the rebuild starts, PureDomain goes through the instances again and applies only the events the view hasn't processed yet. The view can miss events that old servers write after this second pass.
 :::

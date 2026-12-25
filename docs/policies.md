@@ -2,7 +2,7 @@
 
 A **policy** reacts to [events](./events-and-views.md) by sending commands to aggregates or calling external services. Use one when a change in one part of the business calls for action elsewhere.
 
-In the [example shop](https://github.com/ghostdogpr/crucible/blob/main/examples/shop/domain/src/main/scala/shop/Fulfillment.scala), `Order` decides whether a customer can check out. Once it accepts `CheckOut`, it emits `Placed` and returns a receipt. The `Fulfillment` policy reserves stock and charges the customer.
+In the [example shop](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/domain/src/main/scala/shop/Fulfillment.scala), `Order` decides whether a customer can check out. Once it accepts `CheckOut`, it emits `Placed` and returns a receipt. The `Fulfillment` policy reserves stock and charges the customer.
 
 The runtime saves the order and the work for the policy together, then runs the policy in the background. The customer can receive a receipt before the bank has approved the payment.
 
@@ -136,7 +136,7 @@ By default, if an exception escapes `on`, the runtime retries the event **from t
 | Charge the card | The implementation runs again with the same key. It must return the original payment id. |
 | Record payment | The policy can now send `Pay` with that id. |
 
-The [shop's payment implementation](https://github.com/ghostdogpr/crucible/blob/main/examples/shop/app/direct/src/main/scala/shop/app/Bank.scala) passes `call.key` to the bank as an idempotency key. That lets the bank recognise a repeated request and return the original payment id. Crucible supplies the key. The provider or your implementation must prevent duplicate charges.
+The [shop's payment implementation](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/app/direct/src/main/scala/shop/app/Bank.scala) passes `call.key` to the bank as an idempotency key. That lets the bank recognise a repeated request and return the original payment id. PureDomain supplies the key. The provider or your implementation must prevent duplicate charges.
 
 The default schedule allows up to ten attempts, including the first. It waits one second before retrying, then doubles the delay each time. The nine waits add up to about eight and a half minutes. To change this, set `retries` on the policy. For example, `override val retries = Retries(attempts = 5, first = 1.second, max = 4.seconds)` gives five attempts with waits of one, two, four and four seconds.
 
@@ -214,4 +214,4 @@ Inspect `shop.deadLetters` to see what failed. After fixing the cause, use `shop
 
 `Runtime.replay` queues the event and returns without waiting for the policy. `TestRuntime.replay` runs the work due now before returning.
 
-In the [shop tests](https://github.com/ghostdogpr/crucible/blob/main/examples/shop/domain/src/test/scala/shop/ShopStories.scala), the bank stays down long enough for the policy to give up. By the time the bank recovers, the order has been cancelled. Replaying the event charges the customer, but the cancelled order rejects `Pay`. That's when the refund in the `Placed` case matters.
+In the [shop tests](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/domain/src/test/scala/shop/ShopStories.scala), the bank stays down long enough for the policy to give up. By the time the bank recovers, the order has been cancelled. Replaying the event charges the customer, but the cancelled order rejects `Pay`. That's when the refund in the `Placed` case matters.
