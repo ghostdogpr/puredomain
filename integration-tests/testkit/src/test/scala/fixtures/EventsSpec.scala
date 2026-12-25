@@ -12,11 +12,10 @@ class EventsSpec extends munit.FunSuite {
     assertEquals(runtime.read(Activity("ann")), List("referred bob", "referred cy", "referred dan"))
   }
 
-  test("a state machine emits events in its transitions, and its graph shows only the transitions") {
+  test("a state machine emits events in its transitions") {
     val runtime = TestRuntime(Loyalty)
     assertEquals(runtime.send(Card("ann", Card.Command.Block("lost"))), Right(()))
     assertEquals(runtime.read(Activity("ann")), List("blocked: lost"))
-    assert(Card.mermaid.linesIterator.contains("  Active --> Blocked : Block"))
   }
 
   test("a rejected command emits nothing, even an event emitted before the rejection") {

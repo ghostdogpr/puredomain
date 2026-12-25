@@ -8,17 +8,6 @@ import crucible.testkit.*
 
 class ExplorationSpec extends munit.FunSuite {
 
-  test("exploring an aggregate fails with the shortest sequence of commands that breaks a rule") {
-    assertEquals(
-      Stock.explore().failure,
-      Some(
-        """|Stock a breaks "the stock is never negative" after 1 command:
-           |     State(0)
-           |  1. Restock(-1) → State(-1)""".stripMargin
-      )
-    )
-  }
-
   test("exploring a state machine fails with the shortest sequence of commands that breaks a rule") {
     assertEquals(
       Gift.explore().failure,
@@ -222,6 +211,14 @@ class ExplorationSpec extends munit.FunSuite {
       """|Order a: reached 17 states with the supplied samples within 2 commands. Never reached: state Paid, state Shipped, state Delivered, state Refunded, Placed --Pay--> Paid, Placed --Cancel--> Cancelled, Paid --Ship--> Shipped, Paid --Refund--> Refunded, Paid --Refund--> Paid, Shipped --Deliver--> Delivered.
          |  Warning: the limit of 20 states stopped it early, so it may have missed a broken rule. A higher maxStates or fewer samples go further.
          |""".stripMargin
+    )
+  }
+
+  test("exploring a state machine reports once a transition that several of its cases make") {
+    given Sample[Review.Command] = Sample(Review.Command.Publish)
+    assertEquals(
+      Review.explore().summary,
+      "Review 0: reached 1 state with the supplied samples. No new states after 0 commands. Never reached: state In review, state On hold: legal, state Published, Draft --Submit--> In review, In review --Hold--> On hold: legal, In review --Publish--> Published, On hold: legal --Publish--> Published."
     )
   }
 

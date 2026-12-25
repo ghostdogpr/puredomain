@@ -143,7 +143,14 @@ trait Decider extends caps.Pure {
   final private[crucible] def run[E, A](state: State, call: Call[Context, Id])(
     body: Decide[E, A]
   ): (outcome: Either[E, A], after: State, events: Vector[Event], deadlines: Vector[Deadline[AnyCommand]]) =
-    Decider.runStored(state, call)(stored(body))
+    Abort[E, (Vector[Deadline[AnyCommand]], (Vector[Event], (State, A)))](
+      Writer[Deadline[AnyCommand], (Vector[Event], (State, A))](
+        Writer[Event, (State, A)](purelogic.State[State, A](state)(Reader[Call[Context, Id], A](call)(stored(body))))
+      )
+    ) match {
+      case Right((deadlines, (events, (after, reply)))) => (Right(reply), after, events, deadlines)
+      case Left(rejection)                              => (Left(rejection), state, Vector.empty, Vector.empty)
+    }
 
   private[crucible] def machineOf: Option[Machine[State, AnyCommand, ?, ?, ?, ?]] = None
 
@@ -224,16 +231,6 @@ object Decider {
   private[crucible] inline def attempt[A](inline work: A): Try[A] =
     try Success(work)
     catch { case error: Throwable => Failure(error) }
-
-  private[crucible] def runStored[S, Ev, C, Ctx, Id, E, A](state: S, call: Call[Ctx, Id])(
-    body: (purelogic.State[S], Abort[E], Reader[Call[Ctx, Id]], Writer[Ev], Writer[Deadline[C]]) ?=> A
-  ): (outcome: Either[E, A], after: S, events: Vector[Ev], deadlines: Vector[Deadline[C]]) =
-    Abort[E, (Vector[Deadline[C]], (Vector[Ev], (S, A)))](
-      Writer[Deadline[C], (Vector[Ev], (S, A))](Writer[Ev, (S, A)](purelogic.State[S, A](state)(Reader[Call[Ctx, Id], A](call)(body))))
-    ) match {
-      case Right((deadlines, (events, (after, reply)))) => (Right(reply), after, events, deadlines)
-      case Left(rejection)                              => (Left(rejection), state, Vector.empty, Vector.empty)
-    }
 
   // The compile errors of the operations above when they are used in the wrong place. An annotation only takes a
   // constant.

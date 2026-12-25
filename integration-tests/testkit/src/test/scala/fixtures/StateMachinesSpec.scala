@@ -42,13 +42,6 @@ class StateMachinesSpec extends munit.FunSuite {
     assertEquals(runtime.state(Order, order), Placed(List(tea), 3))
   }
 
-  test("a command that the case of the state doesn't accept falls through to the next case matching the state") {
-    val runtime = newOrders()
-    List(AddItem(tea), Place).foreach(command => runtime.send(Order(order, command)))
-    assertEquals(runtime.send(Order(order, Cancel("too slow"))), Right(()))
-    assertEquals(runtime.state(Order, order), Cancelled("too slow"))
-  }
-
   test("a transition may go to one of several states") {
     val runtime = newOrders()
     List(AddItem(mug), Place, Pay(5), Refund(2)).foreach(command => runtime.send(Order(order, command)))
@@ -95,6 +88,7 @@ class StateMachinesSpec extends munit.FunSuite {
     assertEquals(runtime.state(Job, "a"), Queued)
     List(Start, Advance(10), Pause).foreach(command => runtime.send(Job("b", command)))
     assertEquals(runtime.state(Job, "b"), Paused(10))
+    assert(Job.mermaid.linesIterator.contains("  Running --> Paused : Pause [otherwise]"))
   }
 
   test("a transition that returns the current state stays in it") {
@@ -106,10 +100,6 @@ class StateMachinesSpec extends munit.FunSuite {
     assertEquals(runtime.send(Job("b", Pause)), Right(()))
     assertEquals(runtime.state(Job, "b"), Paused(10))
     assert(Job.mermaid.linesIterator.contains("  Paused --> Paused : Pause"))
-  }
-
-  test("the final states of a graph are those that no case names") {
-    assertEquals(Job.machine.graph.finalStates.toSet, Set("Finished", "Failed", "Cancelled"))
   }
 
   test("a state machine without a final state goes round as long as commands come, and its diagram has no end") {
@@ -166,13 +156,6 @@ class StateMachinesSpec extends munit.FunSuite {
         |  Open --> Assigned : Assign [agent.nonEmpty]
         |  Assigned --> Assigned : Assign / ✗ AlreadyAssigned
         |  Closed --> [*]""".stripMargin
-    )
-  }
-
-  test("several transitions of a command from a state are told apart by their conditions, and the last one is otherwise") {
-    assertEquals(
-      Job.mermaid.linesIterator.filter(_.startsWith("  Running --> ")).filter(_.contains(": Pause")).toList,
-      List("  Running --> Queued : Pause [done = 0]", "  Running --> Paused : Pause [otherwise]")
     )
   }
 

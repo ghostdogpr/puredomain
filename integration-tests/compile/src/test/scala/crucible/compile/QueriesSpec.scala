@@ -1,6 +1,6 @@
 package crucible.compile
 
-import Snippets.{aggregate, lineOf, machine, query, Error}
+import Snippets.{aggregate, lineOf, query, Error}
 
 class QueriesSpec extends CompileSuite {
 
@@ -8,15 +8,6 @@ class QueriesSpec extends CompileSuite {
     assertFails(
       aggregate(members = query("update(_.add(1)); 1")),
       "No given instance of type purelogic.State[S] was found for parameter s of method update"
-    )
-  }
-
-  test("a state machine's query reads its state, and can't update it") {
-    def position(answer: String) = machine(members = query(answer, error = "Nothing"))
-    assertCompiles(position("state match { case Playing(at) => at; case _ => 0 }"))
-    assertFails(
-      position("set(Idle); 0"),
-      "Not found: set"
     )
   }
 

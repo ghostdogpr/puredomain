@@ -2,6 +2,7 @@ package fixtures
 
 import Account.{Command, Insufficient}
 
+import crucible.*
 import crucible.runtime.IdReuse
 import crucible.testkit.*
 
@@ -55,5 +56,32 @@ class CommandsSpec extends munit.FunSuite {
     assertEquals(runtime.send(Account(bob, Command.Deposit(10)), id = "1"), Right(10))
     assertEquals(runtime.send(Account(alice, Command.Withdraw(5)), id = "1"), Left(IdReuse("Account", "AccountId(alice)", "1")))
     assertEquals(runtime.state(Account, alice), Account.State(10, open = true))
+  }
+
+  test("a command whose type is an alias in its aggregate has its first outcome when it is sent again with the same id") {
+    val runtime = TestRuntime(Model(Safe))
+    assertEquals(List.fill(2)(runtime.send(Safe("a", SafeCommand.Open(1234)), id = "1")), List.fill(2)(Left(Safe.WrongCode(1234))))
+    assertEquals(List.fill(2)(runtime.send(Safe("a", SafeCommand.Close), id = "2")), List.fill(2)(Right(1)))
+  }
+}
+
+enum SafeCommand[+A, +E] {
+  case Open(code: Int) extends SafeCommand[Unit, Safe.WrongCode]
+  case Close           extends SafeCommand[Int, Nothing]
+}
+
+object Safe extends Aggregate[String, Unit] {
+  type State           = Int
+  type Command[+E, +A] = SafeCommand[A, E]
+
+  final case class WrongCode(code: Int)
+
+  def initial: State = 0
+
+  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
+    case SafeCommand.Open(code) => fail(WrongCode(code))
+    case SafeCommand.Close      =>
+      update(_ + 1)
+      state
   }
 }

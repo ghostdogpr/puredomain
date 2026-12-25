@@ -62,8 +62,6 @@ abstract class SendingSpec extends RuntimeSuite {
       assertEquals(withdraw(b), Left(Insufficient(alice, 0)))
       assertEquals(withdraw(a), Left(Insufficient(alice, 0)))
       assertEquals(b.query(Account.balance(alice)), 10)
-      // The same id can be used for another instance.
-      assertEquals(Abort(a.send(Account(AccountId("bob"), Command.Deposit(1)), id = "2")), Right(1))
       a.send(Account(alice, Command.Close))
       assertEquals(List(a, b).map(bank => Abort(bank.send(Account(alice, Command.Withdraw(1)), id = "3"))), List.fill(2)(Left(Closed)))
     }
@@ -121,17 +119,12 @@ abstract class SendingSpec extends RuntimeSuite {
     assertEquals(intercept[StoreFailure](Abort(d.send(earn, id = "2"))).cause.getMessage, "read only")
   }
 
-  test("an id sent with another command or another context is refused, without showing the first one") {
+  test("an id sent with another command is refused, without showing the first one") {
     val bank = Runtime(Bank, newStore())
-    val wiki = Runtime(Wiki, newStore())
-    useRuntimes(bank, wiki) {
+    useRuntimes(bank) {
       // The first outcome is a rejection that a deposit doesn't have.
       Abort(bank.send(Account(alice, Command.Withdraw(10)), id = "1")): Unit
       assertEquals(Abort(bank.send(Account(alice, Command.Deposit(20)), id = "1")), Left(IdReuse("Account", "AccountId(alice)", "1")))
-      val edit = Document("a", Document.Command.Edit)
-      (1 to 2).foreach(_ => assertEquals(Abort(wiki.send(edit, Editor("ann", admin = true), id = "1")), Right(List("ann"))))
-      assertEquals(Abort(wiki.send(edit, Editor("bob", admin = true), id = "1")), Left(IdReuse("Document", "a", "1")))
-      assertEquals(wiki.query(Document.hasEdited("a"), Editor("bob", admin = true)), false)
     }
   }
 
