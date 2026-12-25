@@ -47,10 +47,16 @@ final class PostgresStore private (
       transactor.transact {
         // One snapshot, so that the version is that of the rows.
         sql"SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY".update.run(): Unit
-        select(keys).map {
+        val saved    = select(keys).map {
           case (key, value @ Value(_, Some(InTable))) => key -> appRows.get(key.name).fold(value)(rows => value.copy(text = Some(rows.read(key.id))))
           case other                                  => other
         }
+        val existing = for {
+          key  <- keys -- saved.keySet
+          rows <- appRows.get(key.name)
+          text <- rows.readExisting(key.id)
+        } yield key -> Value(0L, Some(text))
+        saved ++ existing
       }
   }
 
@@ -176,9 +182,9 @@ object PostgresStore {
     * empty tables. To keep the data of an application when its names change, first stop its nodes, then rename
     * the tables and the index, which has the name of the `keys` table with `_wake` added.
     *
-    * `tables` are those of the application, for the aggregates and the views that it keeps in its own ones. What is
-    * already saved moves there when it next changes. Stop the nodes that run without a table before you add it, since
-    * they can't read what it holds.
+    * `tables` are those of the application, for the aggregates and the views that it keeps in its own ones. What the
+    * store has already saved as JSON moves there when it next changes. Stop the nodes that run without a table before
+    * you add it, since they can't read what it holds.
     */
   def apply(
     dataSource: DataSource,

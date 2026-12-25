@@ -28,7 +28,8 @@ trait Store {
   import Store.*
 
   /**
-    * The value and the version of each of `keys`, without the keys whose version is 0.
+    * The value and the version of each of `keys`, without the keys whose version is 0. A store that keeps the states of
+    * aggregates in tables of the application also gives the ones that it finds there and never wrote, with the version 0.
     */
   def get(keys: Set[Key]): Map[Key, Value]
 

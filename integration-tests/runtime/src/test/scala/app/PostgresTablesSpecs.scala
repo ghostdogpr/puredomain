@@ -2,7 +2,7 @@ package app
 
 import javax.sql.DataSource
 
-import com.augustnagro.magnum.{sql, DbCon, DbTx, Transactor}
+import com.augustnagro.magnum.{sql, DbCon, DbTx, Frag, Transactor}
 import com.github.plokhotnyuk.jsoniter_scala.core.JsonValueCodec
 import com.github.plokhotnyuk.jsoniter_scala.macros.{CodecMakerConfig, JsonCodecMaker}
 import fixtures.*
@@ -71,6 +71,8 @@ class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
     super.newStore(dataSource)
   }
 
+  private def execute(statement: Frag): Unit = Transactor(pool).transact(statement.update.run()): Unit
+
   private def deposit(bank: Runtime[Bank.type], amount: Int) = Abort(bank.send(Account(alice, Deposit(amount))))
 
   test("states and views are in the tables of the application, where a query can join them") {
@@ -117,7 +119,7 @@ class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
   test("a write to a table that is missing is a failure of the store") {
     val bank = Runtime(Bank, newStore())
     useRuntimes(bank) {
-      Transactor(pool).transact(sql"DROP TABLE accounts".update.run()): Unit
+      execute(sql"DROP TABLE accounts")
       intercept[StoreFailure](deposit(bank, 5)): Unit
     }
   }
@@ -156,12 +158,49 @@ class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
     assert(compileErrors("abstract class PointsTable extends Table(Points)").contains("Required: puredomain.StateKeeper"))
   }
 
+  test("an instance starts from the row that the application had before, and reads it again until a command changes it") {
+    val store = newStore()
+    execute(sql"INSERT INTO accounts (id, balance, open) VALUES ('alice', 100, false)")
+    val bank  = Runtime(Bank, store)
+    useRuntimes(bank) {
+      assertEquals(bank.query(Account.balance(alice)), 100)
+      // With an id, a command that is rejected writes its receipt.
+      assertEquals(Abort(bank.send(Account(alice, Deposit(5)), id = "1")), Left(Account.Closed))
+      assertEquals(rows, Vector(("alice", 100, false)))
+      execute(sql"UPDATE accounts SET balance = 50, open = true WHERE id = 'alice'")
+      assertEquals(bank.query(Account.balance(alice)), 50)
+      assertEquals(deposit(bank, 5), Right(55))
+      assertEquals(rows, Vector(("alice", 55, true)))
+    }
+  }
+
+  test("commands that are sent at the same time to a row that the application had before are all applied") {
+    val store = newStore()
+    execute(sql"INSERT INTO accounts (id, balance, open) VALUES ('alice', 100, true)")
+    val nodes = List.fill(4)(Runtime(Bank, store.node()))
+    useRuntimes(nodes*) {
+      runTogether(List.tabulate(20)(i => () => deposit(nodes(i % 4), 1))): Unit
+      assertEquals(rows, Vector(("alice", 120, true)))
+    }
+  }
+
+  test("a view doesn't start from a row that the application had before") {
+    val store   = newStore()
+    execute(sql"INSERT INTO earnings (member, points) VALUES ('alice', 50)")
+    val loyalty = Runtime(Loyalty, store)
+    useRuntimes(loyalty) {
+      assertEquals(loyalty.read(Earnings("alice")), 0)
+      loyalty.send(Points("alice", Points.Command.Earn(3))): Unit
+      eventually(loyalty.read(Earnings("alice")), 3)
+    }
+  }
+
   test("a state whose row is missing is a failure, and doesn't start again from the initial state") {
     val store         = newStore()
     val (bank, other) = (Runtime(Bank, store), Runtime(Bank, store.node()))
     useRuntimes(bank, other) {
       assertEquals(deposit(bank, 5), Right(5))
-      Transactor(pool).transact(sql"DELETE FROM accounts".update.run()): Unit
+      execute(sql"DELETE FROM accounts")
       intercept[StoreFailure](other.query(Account.balance(alice))): Unit
     }
   }

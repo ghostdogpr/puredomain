@@ -6,8 +6,8 @@ import puredomain.{StateKeeper, View}
 
 /**
   * A table of the application that keeps the states of an aggregate or the values of a view, so that SQL queries can
-  * join them with other tables. The application creates it, and only the store should write to it. When the version of a
-  * view is raised, give the new version another table.
+  * join them with other tables. The application creates it, and only the store should write to it. An aggregate starts
+  * from the rows that are already there. A view needs an empty table, and another one when its version is raised.
   */
 abstract class Table[P <: StateKeeper | View[?, ?]](private[postgres] val part: P) {
 

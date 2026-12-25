@@ -96,14 +96,15 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
   // Only decodes the stored state if it isn't the cached one.
   private def readLatest(instance: String): Current = {
     val key     = Key(content, instance)
-    val base    = cache.get(instance).getOrElse(Snapshot(0L, aggregate.initial))
+    val cached  = cache.get(instance)
+    val base    = cached.getOrElse(Snapshot(0L, aggregate.initial))
     val current = formats.state match {
       case Left(evolve)  =>
         val entries = store.read(key, base.version, Int.MaxValue)
         val events  = entries.flatMap(entry => Records.batch.decode(entry.text).events.map(formats.event.decode))
         Snapshot(base.version + entries.size, events.foldLeft(base.state)(evolve))
       case Right(format) =>
-        store.get(Set(key)).get(key).filter(_.version != base.version).fold(base) { state =>
+        store.get(Set(key)).get(key).filterNot(state => cached.exists(_.version == state.version)).fold(base) { state =>
           Snapshot(state.version, state.text.fold(aggregate.initial)(format.decode))
         }
     }
