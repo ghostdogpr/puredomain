@@ -29,7 +29,7 @@ Stop the server while flights are open and start it again: the flights go on fro
 
 Start with [`Flight`](domain/src/main/scala/airport/Flight.scala), the state machine of a flight, and [`Cabin`](domain/src/main/scala/airport/Cabin.scala), its seats and its standby list. [`Schedule`](domain/src/main/scala/airport/Schedule.scala) plans the flights, [`WeatherWatch`](domain/src/main/scala/airport/Weather.scala) asks for the weather, [`Announcements`](domain/src/main/scala/airport/Announcements.scala) tells the passengers, and [`Departures`](domain/src/main/scala/airport/Departures.scala) is the board. [`BlackbirdAir`](domain/src/main/scala/airport/BlackbirdAir.scala) puts them together.
 
-The [stories](domain/src/test/scala/airport/AirportStories.scala) run these rules with a clock that the test moves. [`Flight.check()`](domain/src/test/scala/airport/AirportRules.scala) goes through every state of a small flight and checks the [invariants](domain/src/main/scala/airport/Flight.scala#L160-L186), such as "two passengers never have the same seat".
+The [stories](domain/src/test/scala/airport/AirportStories.scala) run these rules with a clock that the test moves. [`Flight.check()`](domain/src/test/scala/airport/AirportRules.scala) goes through every state of a small flight and checks the [invariants](domain/src/main/scala/airport/Flight.scala#L159-L185), such as "two passengers never have the same seat".
 
 The [server](app/src/main/scala/airport/app) has the HTTP endpoints, the simulated passengers, and the calls to the weather and notification services.
 
@@ -42,29 +42,53 @@ The [server](app/src/main/scala/airport/app) has the HTTP endpoints, the simulat
 - **A notification is sent again after a failure.** Each passenger's message has [the same key](domain/src/main/scala/airport/Announcements.scala#L34) each time, so the notification service delivers it once. Without PureDomain, this key has to be made once and kept with the message.
 - **The server restarts.** Nothing in the domain is about it: a flight is [saved with what it has scheduled](domain/src/main/scala/airport/Flight.scala#L76-L78) and the messages that it has to send. Without PureDomain, it needs a table for these messages, an outbox, and code that finds what was left undone.
 
+## Model diagram
+
+`BlackbirdAir.mermaid` returns this diagram. An aggregate sends its events to views and policies. A policy calls capabilities, and sends commands to aggregates.
+
+```mermaid
+flowchart LR
+  Schedule["Schedule<br><small>aggregate</small>"]:::aggregate
+  Flight["Flight<br><small>aggregate</small>"]:::aggregate
+  Departures["Departures<br><small>view</small>"]:::view
+  Dispatch{{"Dispatch<br><small>policy</small>"}}:::policy
+  WeatherWatch{{"WeatherWatch<br><small>policy</small>"}}:::policy
+  Announcements{{"Announcements<br><small>policy</small>"}}:::policy
+  Weather(["Weather<br><small>capability</small>"]):::capability
+  Notifications(["Notifications<br><small>capability</small>"]):::capability
+  Schedule --> Dispatch
+  Flight --> Departures
+  Flight --> WeatherWatch
+  Flight --> Announcements
+  Dispatch --> Flight
+  WeatherWatch --> Flight
+  WeatherWatch --> Weather
+  Announcements --> Notifications
+  classDef aggregate fill:#ffe08a,stroke:#b8860b,color:#1d1a16
+  classDef policy fill:#d9c2f0,stroke:#7e57b5,color:#1d1a16
+  classDef view fill:#bfe3b4,stroke:#4a8b35,color:#1d1a16
+  classDef capability fill:#f7c0cb,stroke:#c0566e,color:#1d1a16
+```
+
 ## Flight diagram
 
-`Flight.mermaid` returns this diagram. A cross marks a reason to reject a command. A [test](app/src/test/scala/airport/app/ReadmeSpec.scala) keeps it in sync with the code.
+`Flight.mermaid` returns this diagram of the commands that change the state of a flight. The final states are green. A [test](app/src/test/scala/airport/app/ReadmeSpec.scala) keeps both diagrams in sync with the code.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   [*] --> Unannounced
-  Unannounced --> Open : Announce / ✗ TowerOnly
-  Open --> Open : Book / ✗ PassengersOnly, AlreadyBooked, NoSuchSeat, SeatTaken
-  Open --> Open : JoinStandby / ✗ PassengersOnly, AlreadyBooked, AlreadyOnStandby, SeatsLeft
-  Open --> Open : GiveUp / ✗ PassengersOnly, NoBooking
-  Open --> Open : RequestWeather / ✗ TowerOnly
-  Open --> Cancelled : ReportWeather [conditions.isStorm] / ✗ TowerOnly
-  Open --> Open : ReportWeather [conditions.isWindy && !plan.isDelayed] / ✗ TowerOnly
-  Open --> Open : ReportWeather [otherwise] / ✗ TowerOnly
-  Open --> Boarding : StartBoarding / ✗ TowerOnly, TooEarly
-  Boarding --> Boarding : Board / ✗ PassengersOnly, NoSeat, AlreadyAboard
-  Boarding --> Boarding : GiveUp / ✗ PassengersOnly, NoBooking, AlreadyAboard
-  Boarding --> GateClosed : CloseGate / ✗ TowerOnly
-  GateClosed --> Departed : Depart / ✗ TowerOnly
+  Unannounced --> Open : Announce
+  Open --> Cancelled : ReportWeather [conditions.isStorm]
+  Open --> Boarding : StartBoarding
+  Boarding --> GateClosed : CloseGate
+  GateClosed --> Departed : Depart
   Departed --> [*]
   Cancelled --> [*]
+  classDef active fill:#cfe2f7,stroke:#4a7fb5,color:#1d1a16
+  classDef final fill:#bfe3b4,stroke:#4a8b35,color:#1d1a16
+  class Unannounced, Open, Boarding, GateClosed active
+  class Departed, Cancelled final
 ```
 
 ## Credits

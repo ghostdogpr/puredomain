@@ -486,7 +486,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
 }
 
 object Quick {
-  object Refunds extends puredomain.Policy[(Transfers, Notices)] {
+  object Refunds extends puredomain.Policy(Transfers, Notices, Refund) {
     override val retries = puredomain.Retries(attempts = 3, first = puredomain.seconds(0), max = puredomain.seconds(0))
     val on               = fixtures.Refunds.on
   }
@@ -495,7 +495,7 @@ object Quick {
 
 // A version of `Refunds` that waits an hour before it tries again. A test ends this wait with `WatchedStore.endHour`.
 object Hourly {
-  object Refunds extends puredomain.Policy[(Transfers, Notices)] {
+  object Refunds extends puredomain.Policy(Transfers, Notices, Refund) {
     override val retries = puredomain.Retries(attempts = 3, first = puredomain.hour(1), max = puredomain.hour(1))
     val on               = fixtures.Refunds.on
   }
@@ -504,7 +504,7 @@ object Hourly {
 
 // A version of `Refunds` that tries to tell the customer when it can't settle the refund.
 object Careful {
-  object Refunds extends puredomain.Policy[(Transfers, Notices)] {
+  object Refunds extends puredomain.Policy(Transfers, Notices, Refund) {
     val on = from(Refund) {
       case (refund, Refund.Event.Asked(amount)) =>
         val transfer = Transfers.transfer(refund, amount)
@@ -517,7 +517,7 @@ object Careful {
 
 // A newer version of `Refunds`, which pays twice as much and catches what fails.
 object Doubled {
-  object Refunds extends puredomain.Policy[(Transfers, Notices)] {
+  object Refunds extends puredomain.Policy(Transfers, Notices, Refund) {
     val on = from(Refund) {
       case (refund, Refund.Event.Asked(amount)) =>
         val transfer = Transfers.transfer(refund, amount * 2)
@@ -531,7 +531,7 @@ object Doubled {
 }
 
 object Rewarding {
-  object Refunds extends puredomain.Policy[(Transfers, Notices)] {
+  object Refunds extends puredomain.Policy(Transfers, Notices, Refund, Points) {
     val on = from(Refund) {
       case (refund, Refund.Event.Asked(amount)) =>
         send(Points(refund, Points.Command.Earn(1)))
@@ -543,7 +543,7 @@ object Rewarding {
 }
 
 object Recovering {
-  object Refunds extends puredomain.Policy[(Transfers, Notices)] {
+  object Refunds extends puredomain.Policy(Transfers, Notices, Refund) {
     val on                 = Doubled.Refunds.on
     override val onFailure = Payouts.onFailure
   }
@@ -551,7 +551,7 @@ object Recovering {
 }
 
 object Unsure {
-  object Refunds extends puredomain.Policy[Transfers] {
+  object Refunds extends puredomain.Policy(Transfers, Refund) {
     override val retries   = puredomain.Retries.none
     val on                 = from(Refund) {
       case (refund, Refund.Event.Asked(amount)) if amount >= 10 =>
@@ -563,7 +563,7 @@ object Unsure {
 }
 
 object Sorry {
-  object Refunds extends puredomain.Policy[Transfers] {
+  object Refunds extends puredomain.Policy(Transfers, Refund) {
     val on                 = Unsure.Refunds.on
     override val onFailure = from(Refund) { case (refund, _) => send(Refund(refund, Refund.Command.Settle("sorry"))) }
   }
@@ -572,7 +572,7 @@ object Sorry {
 
 // A newer version of `Refunds`, which doesn't read the events of `Refund` any more.
 object Moved {
-  object Refunds extends puredomain.Policy[Unit] {
+  object Refunds extends puredomain.Policy() {
     val on = from(Points) { case _ => () }
   }
   val Refunding = puredomain.Model(Refund, Points)(Refunds)

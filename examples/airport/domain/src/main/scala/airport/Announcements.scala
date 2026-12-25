@@ -18,7 +18,7 @@ trait Notifications {
 
 object Notifications extends Capability[Notifications]
 
-object Announcements extends Policy[Notifications] {
+object Announcements extends Policy(Notifications) {
   val on = from(Flight) {
     case (flight, Flight.Event.Delayed(plan, conditions, passengers)) => tell(passengers, flight, Notice.Delay(plan.boarding, conditions))
     case (flight, Flight.Event.Cancelled(conditions, passengers))     => tell(passengers, flight, Notice.Cancellation(conditions))

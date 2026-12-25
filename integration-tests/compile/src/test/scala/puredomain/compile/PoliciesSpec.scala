@@ -4,7 +4,7 @@ import Snippets.{aggregate, lineOf, Error}
 
 class PoliciesSpec extends CompileSuite {
 
-  private def policy(react: String, caps: String = "Payments", members: String = "", context: String = "Unit"): String =
+  private def policy(react: String, header: String = "Payments, Counter", members: String = "", context: String = "Unit"): String =
     aggregate(
       decide = "emit(Event.Added(amount)); state.value",
       members = "enum Event { case Added(amount: Int) }",
@@ -17,7 +17,7 @@ class PoliciesSpec extends CompileSuite {
          |trait Mail { def write(text: String)(using CallKey): Unit }
          |object Mail extends Capability[Mail]
          |
-         |object Billing extends Policy[$caps] {
+         |object Billing extends Policy($header) {
          |  $members
          |  val on = from(Counter) {
          |    case (counter, Counter.Event.Added(amount)) => $react
@@ -29,12 +29,12 @@ class PoliciesSpec extends CompileSuite {
 
   test("a policy calls the capabilities that its header names, and sends commands whose rejections it matches") {
     assertCompiles(policy("send(Counter(counter, Counter.Command.Add(Payments.charge(counter))), ())"))
-    assertCompiles(policy("Mail.write(Payments.charge(counter).toString)", caps = "(Payments, Mail)"))
+    assertCompiles(policy("Mail.write(Payments.charge(counter).toString)", header = "Payments, Mail, Counter"))
     // A method that the cases share can call capabilities and send commands.
     assertCompiles(
       policy(
         "charge(counter): Unit",
-        caps = "(Payments, Mail)",
+        header = "Payments, Mail, Counter",
         members = """private def charge(counter: String): Handling[Either[Counter.Closed, Int]] = {
                     |    Mail.write("charged")(using key("again"))
                     |    send(Counter(counter, Counter.Command.Add(Payments.charge(counter))), ())
@@ -44,7 +44,7 @@ class PoliciesSpec extends CompileSuite {
     assertCompiles(
       policy(
         "send(Counter(counter, Counter.Command.Add(1)), ()) match { case Left(_: Counter.Closed) => (); case Right(_) => () }",
-        caps = "Unit"
+        header = "Counter"
       )
     )
   }
@@ -67,21 +67,46 @@ class PoliciesSpec extends CompileSuite {
   }
 
   test("a policy can only use the capability that it names in its header") {
-    val writes = policy("Mail.write(counter)")
-    assertErrors(
-      writes,
-      Error(lineOf(writes, "Mail.write"), "Mail can only be used in the cases of a policy that names it in its header, as in Policy[Mail].")
-    )
-    // A runtime would only look for one of the two.
-    val both   = policy("Mail.write(counter)", caps = "Payments & Mail")
-    assertErrors(
-      both,
-      Error(lineOf(both, "Mail.write"), "Mail can only be used in the cases of a policy that names it in its header, as in Policy[Mail].")
+    for (header <- List("Payments, Counter", "")) {
+      val writes = policy("Mail.write(counter)", header)
+      assertErrors(
+        writes,
+        Error(lineOf(writes, "Mail.write"), "Mail can only be used in the cases of a policy that names it in its header, as in Policy(Mail).")
+      )
+    }
+  }
+
+  test("a policy can only send commands to an aggregate that its header names") {
+    val add = "send(Counter(counter, Counter.Command.Add(1)))"
+    for (header <- List("Payments", "")) {
+      val code = policy(add, header)
+      assertErrors(
+        code,
+        Error(lineOf(code, add), "This policy sends a command to Counter, so name it in its header, as in Policy(Counter).")
+      )
+    }
+  }
+
+  test("a policy can send a command to one of several aggregates when its header names them all") {
+    def either(header: String) =
+      policy("send(if (amount > 1) Counter(counter, Counter.Command.Add(1)) else Tally(counter, Tally.Command.Clear))", header) +
+        """object Tally extends Aggregate[String, Unit] {
+          |  enum Command[+E, +A] { case Clear extends Command[Nothing, Unit] }
+          |  case class State()
+          |  enum Event { case Cleared }
+          |  def initial = State()
+          |  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match { case Command.Clear => emit(Event.Cleared) }
+          |}
+          |""".stripMargin
+    assertCompiles(either("Counter, Tally"))
+    assertFails(
+      either("Counter"),
+      "This policy sends a command to Counter, Tally, so name it in its header, as in Policy(Counter, Tally)."
     )
   }
 
   test("a capability whose trait has type parameters fails where it is called") {
-    val code = policy("if (Lookup.find(counter).isEmpty) ()", caps = "Lookup[String]") +
+    val code = policy("if (Lookup.find(counter).isEmpty) ()", header = "Lookup") +
       "trait Lookup[A] { def find(key: String)(using CallKey): A }\nobject Lookup extends Capability[Lookup[String]]\n"
     assertErrors(
       code,
@@ -104,13 +129,22 @@ class PoliciesSpec extends CompileSuite {
   }
 
   test("a policy can't take the cases of one that names other capabilities") {
-    val code = policy("()") + "object Copied extends Policy[Unit] { val on = Billing.on }"
+    val code = policy("()") + "object Copied extends Policy() { val on = Billing.on }"
     assertErrors(
       code,
       Error(
         lineOf(code, "object Copied"),
         "Found:    (snippet.Billing.on : puredomain.Subscriber.Sources[snippet.Billing.Source])\nRequired: puredomain.Subscriber.Sources[snippet.Copied.Source]"
       )
+    )
+  }
+
+  test("a policy can't call a method of one that names other capabilities") {
+    val code = policy("charge(counter): Unit", members = "def charge(counter: String): Handling[Int] = Payments.charge(counter)") +
+      "object Other extends Policy() { val on = from(Counter) { case (counter, _) => Billing.charge(counter): Unit } }"
+    assertErrors(
+      code,
+      Error(lineOf(code, "object Other"), "This can only be called inside a policy whose header names what it uses. The policy gives it a CallKey.")
     )
   }
 
@@ -133,7 +167,10 @@ class PoliciesSpec extends CompileSuite {
 
   test("a method of a capability is only given a key inside a policy") {
     val code = policy("()") + "def pay(payments: Payments) = payments.charge(\"a\")\n"
-    assertErrors(code, Error(lineOf(code, "def pay"), "This can only be called inside a policy, which gives it a CallKey."))
+    assertErrors(
+      code,
+      Error(lineOf(code, "def pay"), "This can only be called inside a policy whose header names what it uses. The policy gives it a CallKey.")
+    )
   }
 
   test("a command is only sent inside a policy's cases") {

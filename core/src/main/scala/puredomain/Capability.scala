@@ -1,10 +1,8 @@
 package puredomain
 
-import scala.annotation.unused
 import scala.language.experimental.safe
 import scala.language.implicitConversions
-
-import puredomain.internal.Macros
+import scala.reflect.ClassTag
 
 /**
   * Lets a [[Policy]] call the capability `T` by its name. `T` is a plain trait, whose companion object extends
@@ -24,10 +22,14 @@ import puredomain.internal.Macros
   * [[CallKey]], it must return the original result. If its provider can't do this, call it from a policy with
   * `Retries.none`.
   */
-trait Capability[T]
+trait Capability[T](using tag: ClassTag[T]) extends caps.Pure {
+  private[puredomain] def implementationClass: Class[?] = tag.runtimeClass
+
+  private[puredomain] def find(implementations: Seq[Any]): Option[T] = implementations.collectFirst { case tag(found) => found }
+}
 
 object Capability {
 
   // An implicit def, since a given Conversion would make the compiler warn at each call in user code.
-  implicit inline def forward[T](@unused capability: Capability[T]): T = ${ Macros.capability[T] }
+  implicit def forward[T](capability: Capability[T])(using names: Policy.Names[capability.type]): T = names.job.implementation(capability)
 }

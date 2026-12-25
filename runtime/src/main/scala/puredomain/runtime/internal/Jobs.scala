@@ -6,15 +6,15 @@ import java.util.UUID
 import scala.concurrent.duration.*
 import scala.util.{Failure, Success, Try}
 
-import puredomain.{CallKey, Decider, Policy, Request, Retries}
+import puredomain.{CallKey, Capability, Decider, Policy, Request, Retries}
 import puredomain.runtime.{DeadLetter, Formats, IdReuse, StoreFailure}
 import puredomain.runtime.Store.{Claim, Key}
 import puredomain.runtime.internal.Records.{GiveUp, Job, Letter, Progress}
 
 // Handles the events of one aggregate for one policy. After a failure or a crash, a job runs again from the start with
 // the same keys, and the later events of the same instance wait for it.
-final private[runtime] class Jobs[Caps, I, Ev](
-  bound: Policy.Bound[Caps],
+final private[runtime] class Jobs[I, Ev](
+  format: Formats.Policy,
   source: Formats.Aggregate[?, I, ?, Ev, ?],
   engine: Engine[?, ?],
   letters: DeadLetters,
@@ -22,9 +22,9 @@ final private[runtime] class Jobs[Caps, I, Ev](
   lease: FiniteDuration,
   isTest: Boolean
 ) {
-  import bound.name
-  private val on        = source.handlers(bound.policy.on)
-  private val onFailure = source.handlers(bound.policy.onFailure)
+  import format.{name, policy}
+  private val on        = source.handlers(policy.on)
+  private val onFailure = source.handlers(policy.onFailure)
 
   val task: Task =
     new Task(List("policy", name, source.name), runsApart = true)(id => s"$name's handling of an event of ${source.name} $id")(handle)
@@ -36,10 +36,10 @@ final private[runtime] class Jobs[Caps, I, Ev](
       new Run(turn.progress, job, source.id.decode(turn.id), source.event.decode(job.event)).run(turn)
     }
 
-  final private class Run(progress: Progress, job: Job, id: I, event: Ev) extends Policy.Job {
+  final private class Run(progress: Progress, job: Job, id: I, event: Ev) extends Policy.Job[Any] {
     private val giveUp                         = progress.giveUp
     private val (handlers, retries, namespace) =
-      if (giveUp.isEmpty) (on, bound.policy.retries, "on") else (onFailure, Retries.default, "onFailure")
+      if (giveUp.isEmpty) (on, policy.retries, "on") else (onFailure, Retries.default, "onFailure")
     private val attempt                        = progress.failures + 1
     private val isLast                         = attempt >= retries.attempts
     private var receipts                       = Set.empty[Key]
@@ -56,7 +56,7 @@ final private[runtime] class Jobs[Caps, I, Ev](
       // It gives up before its last attempt, so that this attempt never runs twice, even after a crash.
       else turn.giveUp(attempt, "The last attempt was interrupted.", lease).foreach(handle)
 
-    private def tryCases(): Try[Boolean] = Decider.attempt(handlers.exists(_((id, event))(bound.implementations, this)))
+    private def tryCases(): Try[Boolean] = Decider.attempt(handlers.exists(_((id, event))(this)))
 
     // When the store fails, the exception leaves the job to its lease, and it is taken again. When a send is refused
     // because another command has its key, the policy gives up at once, since trying again changes nothing. In
@@ -92,6 +92,10 @@ final private[runtime] class Jobs[Caps, I, Ev](
     def key: CallKey = {
       checkRunning(): Unit
       new CallKey(s"$name/${job.id}/$namespace")
+    }
+
+    def implementation[T](capability: Capability[T]): T = capability.find(engine.capabilities).getOrElse {
+      throw new IllegalStateException(s"$name can only call the capabilities that its header names.")
     }
 
     def send[E, A](request: Request[?, E, A], context: request.aggregate.Context, key: CallKey): Either[E, A] = {

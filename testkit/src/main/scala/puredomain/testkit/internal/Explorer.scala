@@ -13,7 +13,7 @@ import scala.util.{boundary, Failure, Success}
 
 import purelogic.{Abort, Reader, Writer}
 
-import puredomain.{Call, Deadline, Decider, Request, Step}
+import puredomain.{Call, Deadline, Decider, Model, Request, Step}
 import puredomain.internal.Members
 import puredomain.testkit.{explore, Exploration, Sample}
 
@@ -36,7 +36,7 @@ object Explorer {
   ): Exploration = boundary {
     type Walk = (seen: Paths[aggregate.State], depth: Int, isComplete: Boolean)
     val initial    = aggregate.initial
-    val title      = s"${Members.name(aggregate)} $id"
+    val title      = s"${Model.nameOf(aggregate.getClass)} $id"
     val machine    = aggregate.machineOf
     // The invariants about a state hold in the known ones, so only the others are checked there.
     val invariants = aggregate.invariants
@@ -171,7 +171,7 @@ object Explorer {
 
   private def nameOf(command: Any): String = command match {
     case command: Product => command.productPrefix
-    case command          => Members.name(command.getClass)
+    case command          => Model.nameOf(command.getClass)
   }
 
   def show(context: Any, command: Any): String = s"${Some(context).filterNot(_ == ()).fold("")(c => s"$c: ")}$command"

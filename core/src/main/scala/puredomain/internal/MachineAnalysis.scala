@@ -22,7 +22,7 @@ final private[puredomain] case class MachineAnalysis[P](states: List[String], in
           val accepted       = if (in.guard.isEmpty) live.filter(p => in.pattern.covers(p.command)) else Nil
           val transitions    = live.map { p =>
             val conditions = o.pattern.restriction(p.state).toList ++ o.guard ++ in.pattern.restriction(p.command) ++ in.guard
-            Graph.Transition(p.state, p.command, in.targets.map(_.getOrElse(p.state)).distinct, in.rejections, conditions)
+            Graph.Transition(p.state, p.command, in.targets.map(_.getOrElse(p.state)).distinct, conditions)
           }
           (decided ++ accepted.map(_ -> in.at), result :+ Either.cond(live.nonEmpty, transitions, Problem(in.at, hidden)))
       }
@@ -59,7 +59,7 @@ private[puredomain] object MachineAnalysis {
   final case class Outer[P](at: P, pattern: Matched, guard: Option[String], commands: List[Inner[P]])
 
   // A target that is None is the state that the case is in.
-  final case class Inner[P](at: P, pattern: Matched, guard: Option[String], targets: List[Option[String]], rejections: List[String])
+  final case class Inner[P](at: P, pattern: Matched, guard: Option[String], targets: List[Option[String]])
 
   final case class Pair(state: String, command: String)
 

@@ -99,10 +99,9 @@ class StateMachinesSpec extends munit.FunSuite {
     List(Start, Advance(10), Pause).foreach(command => runtime.send(Job("b", command)))
     assertEquals(runtime.send(Job("b", Pause)), Right(()))
     assertEquals(runtime.state(Job, "b"), Paused(10))
-    assert(Job.mermaid.linesIterator.contains("  Paused --> Paused : Pause"))
   }
 
-  test("a state machine without a final state goes round as long as commands come, and its diagram has no end") {
+  test("a state machine without a final state goes round as long as commands come, and its diagram has no end and no final state") {
     import Card.Command.*, Card.State.*
     val runtime = TestRuntime(Loyalty)
     List(Block("lost"), Unblock, Block("stolen")).foreach(command => assertEquals(runtime.send(Card("ann", command)), Right(())))
@@ -114,7 +113,10 @@ class StateMachinesSpec extends munit.FunSuite {
         |  direction LR
         |  [*] --> Active
         |  Active --> Blocked : Block
-        |  Blocked --> Active : Unblock""".stripMargin
+        |  Blocked --> Active : Unblock
+        |  classDef active fill:#cfe2f7,stroke:#4a7fb5,color:#1d1a16
+        |  classDef final fill:#bfe3b4,stroke:#4a8b35,color:#1d1a16
+        |  class Active, Blocked active""".stripMargin
     )
   }
 
@@ -126,36 +128,52 @@ class StateMachinesSpec extends munit.FunSuite {
     assertEquals(runtime.send(Ticket(1, Assign("ann")), Agent("bob")), Left(Ticket.Error.AlreadyAssigned("ann")))
   }
 
-  test("the graph is drawn in Mermaid with its transitions, guards and rejections, and a transition that only rejects as a note") {
+  test("a diagram has the transitions that change the state with their guards, and not those that stay in it or always reject") {
     assertEquals(
       Order.mermaid,
       """stateDiagram-v2
         |  direction LR
         |  [*] --> Draft
-        |  Draft --> Draft : AddItem / ✗ InvalidPrice
-        |  Draft --> Placed : Place / ✗ EmptyOrder
-        |  Placed --> Paid : Pay / ✗ WrongAmount
+        |  Draft --> Placed : Place
+        |  Placed --> Paid : Pay
         |  Draft --> Cancelled : Cancel
         |  Placed --> Cancelled : Cancel
         |  Paid --> Shipped : Ship
-        |  Paid --> Refunded : Refund / ✗ InvalidRefund
-        |  Paid --> Paid : Refund / ✗ InvalidRefund
+        |  Paid --> Refunded : Refund
         |  Shipped --> Delivered : Deliver
-        |  note right of Shipped : Cancel / ✗ AlreadyShipped
         |  Delivered --> [*]
         |  Cancelled --> [*]
-        |  Refunded --> [*]""".stripMargin
+        |  Refunded --> [*]
+        |  classDef active fill:#cfe2f7,stroke:#4a7fb5,color:#1d1a16
+        |  classDef final fill:#bfe3b4,stroke:#4a8b35,color:#1d1a16
+        |  class Draft, Placed, Paid, Shipped active
+        |  class Delivered, Cancelled, Refunded final""".stripMargin
     )
     assertEquals(
-      Ticket.mermaid,
-      """stateDiagram-v2
-        |  direction LR
-        |  [*] --> Open
-        |  Open --> Closed : Close / ✗ NotAssignee
-        |  Assigned --> Closed : Close / ✗ NotAssignee
-        |  Open --> Assigned : Assign [agent.nonEmpty]
-        |  Assigned --> Assigned : Assign / ✗ AlreadyAssigned
-        |  Closed --> [*]""".stripMargin
+      Ticket.mermaid.linesIterator.filter(_.contains(" : Assign")).toList,
+      List("  Open --> Assigned : Assign [agent.nonEmpty]")
+    )
+  }
+
+  test("a diagram whose states are all final has no active state") {
+    val lines = puredomain.Graph("Done", List("Done"), Nil).mermaid.linesIterator.toList
+    assertEquals(lines.filter(_.startsWith("  class ")), List("  class Done final"))
+  }
+
+  test("the graph has the targets of each transition, and none for one that always rejects") {
+    assertEquals(
+      Order.machine.graph.transitions.map(t => (t.from, t.command, t.to)),
+      List(
+        ("Draft", "AddItem", List("Draft")),
+        ("Draft", "Place", List("Placed")),
+        ("Placed", "Pay", List("Paid")),
+        ("Draft", "Cancel", List("Cancelled")),
+        ("Placed", "Cancel", List("Cancelled")),
+        ("Paid", "Ship", List("Shipped")),
+        ("Paid", "Refund", List("Refunded", "Paid")),
+        ("Shipped", "Deliver", List("Delivered")),
+        ("Shipped", "Cancel", Nil)
+      )
     )
   }
 
@@ -206,7 +224,7 @@ class StateMachinesSpec extends munit.FunSuite {
 
   test("the text of a label is escaped for Mermaid") {
     val conditions = List("a; b: #1", "f(_) * 2", "`owner`", "Set[Int](1)", "\"ann@acme.com\"", "\"$$~a~$$\"", "direction LR")
-    val switch     = puredomain.Graph.Transition("Off", "Switch", List("On"), Nil, conditions)
+    val switch     = puredomain.Graph.Transition("Off", "Switch", List("On"), conditions)
     val label      =
       "Switch [a#59; b#58; #35;1, f(#95;) #42; 2, #96;owner#96;, Set[Int#93;(1), #34;ann#64;acme.com#34;, #34;#36;#36;#126;a#126;#36;#36;#34;, direction#32;LR]"
     assertEquals(puredomain.Graph("Off", List("Off", "On"), List(switch)).mermaid.linesIterator.toList.lift(3), Some(s"  Off --> On : $label"))
@@ -215,7 +233,7 @@ class StateMachinesSpec extends munit.FunSuite {
   test("a state whose name is a word or an id of Mermaid is declared with an id") {
     // Mermaid draws _Muted_ in italics, and misreads the LR of LRU after a line that ends with "direction".
     for (name <- List("Note", "root", "root_start", "_Muted_", "LRU")) {
-      val graph = puredomain.Graph(name, List(name, "Noted"), List(puredomain.Graph.Transition(name, "Save", List("Noted"), Nil, Nil)))
+      val graph = puredomain.Graph(name, List(name, "Noted"), List(puredomain.Graph.Transition(name, "Save", List("Noted"), Nil)))
       assert(graph.mermaid.linesIterator.contains(s"  state \"${name.replace("_", "#95;")}\" as s0"), graph.mermaid)
       assert(graph.mermaid.linesIterator.contains("  s0 --> Noted : Save"), graph.mermaid)
     }
@@ -234,77 +252,11 @@ class StateMachinesSpec extends munit.FunSuite {
         |  s1 --> s2 : Hold
         |  s1 --> Published : Publish
         |  s2 --> Published : Publish
-        |  Published --> [*]""".stripMargin
-    )
-  }
-
-  test("a rejection has every error that it can be in the graph, and no other, as a variable, a value that a pattern binds or a block") {
-    object Player extends StateMachine[String, Unit] {
-      enum State   {
-        case Idle, Done
-      }
-      enum Error   {
-        case NoTrack, NoSound
-        case Stuck(at: Int)
-      }
-      enum Command {
-        case Start(track: Int)
-        case Stop(failed: Option[Error])
-        case Skip(to: Int)
-        case Seek(to: Int)
-        case Eject
-      }
-      import Command.*
-
-      private object Jams { def unapply(id: String)(using purelogic.Abort[Error]): Boolean = fail(Error.NoSound) }
-
-      val machine = states(State.Idle) {
-        case State.Idle => {
-          case Start(track) =>
-            var error: Error = Error.NoTrack
-            if (track > 2) error = Error.NoSound
-            ensure(track == 1, error)
-            State.Done
-          case Stop(failed) =>
-            failed match {
-              case Some(error) => fail(error)
-              case None        => State.Done
-            }
-          case Skip(to)     =>
-            ensure(
-              to == 1,
-              if (to > 2) Error.NoTrack
-              else {
-                val at = to + 1
-                Error.Stuck(at)
-              }
-            )
-            State.Done
-          case Seek(to)     =>
-            val found = if (to > 0) Right(()) else Left(Error.NoTrack)
-            found.orFail
-            State.Done
-          case Eject        =>
-            id match {
-              case Jams() => State.Idle
-              case _      => State.Done
-            }
-        }
-      }
-    }
-    val all = List("NoTrack", "NoSound", "Stuck")
-    assertEquals(Player.machine.graph.transitions.map(_.rejections), List(all, all, List("NoTrack", "Stuck"), all, all))
-  }
-
-  test("the graph shows the rejections in the body of an inline rule, and those in the type of any other") {
-    assertEquals(
-      Door.machine.graph.transitions.map(t => t.command -> t.rejections),
-      List(
-        "Close" -> List("Locked"),
-        "Swing" -> List("Blocked", "TooFast"),
-        "Lean"  -> List("TooFast"),
-        "Knock" -> List("Locked", "Blocked", "TooFast")
-      )
+        |  Published --> [*]
+        |  classDef active fill:#cfe2f7,stroke:#4a7fb5,color:#1d1a16
+        |  classDef final fill:#bfe3b4,stroke:#4a8b35,color:#1d1a16
+        |  class Draft, s1, s2 active
+        |  class Published final""".stripMargin
     )
   }
 

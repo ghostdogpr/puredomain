@@ -29,7 +29,7 @@ trait Weather {
 object Weather extends Capability[Weather]
 
 // A flight that no weather is reported to leaves on time.
-object WeatherWatch extends Policy[Weather] {
+object WeatherWatch extends Policy(Weather, Flight) {
   override val retries = Retries(attempts = 3, first = 1.second, max = 2.seconds)
 
   val on = from(Flight) {

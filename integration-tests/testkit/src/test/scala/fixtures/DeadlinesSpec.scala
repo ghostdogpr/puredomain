@@ -129,7 +129,7 @@ object Alarm extends Aggregate[String, Unit] {
   }
 }
 
-object Silence extends Policy[Unit] {
+object Silence extends Policy(Alarm) {
   val on = from(Alarm) { case (alarm, Alarm.Event.Repeated) => send(Alarm(alarm, Alarm.Command.Stop)) }
 }
 

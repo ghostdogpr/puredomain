@@ -4,9 +4,9 @@ A `StateMachine` is an [aggregate](./aggregates.md) with a fixed set of named st
 
 Use a state machine when the rules depend on the stage of a process. The [example shop](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/domain/src/main/scala/shop/Delivery.scala) accepts cancellations from the moment a delivery is ready to pack until it ships.
 
-Each arrow below shows the command that moves a delivery between two states. Final states are green. The names after ✗ tell you why a transition might reject the command.
+Each arrow below shows the command that moves a delivery between two states. Final states are green.
 
-<img src="./images/delivery.svg" width="562" style="margin: 1.5rem auto" alt="Prepare, Pack, Ship, Receive and Return take a delivery from Waiting to Returned. Ready and Packed allow Cancel. Shipped allows ReportLost. The machine can reject Receive and Return with NotYourDelivery, and the other commands with WarehouseOnly. It can also reject Pack with NoParcels and Return with TooLate." />
+<img src="./images/delivery.svg" width="414" style="margin: 1.5rem auto" alt="Prepare, Pack, Ship, Receive and Return take a delivery from Waiting to Returned. Ready and Packed allow Cancel. Shipped allows ReportLost." />
 
 ## States and commands
 
@@ -157,11 +157,9 @@ case Shipped(payment, customer, _, tracking) => {
 Two [rules](./aggregates.md#reusable-rules) compare the context with who can send the command.
 
 ```scala
-private inline def mustBeWarehouse: Rule[Error]            = ensure(context == Warehouse, WarehouseOnly)
-private inline def mustBe(customer: Customer): Rule[Error] = ensure(context == customer, NotYourDelivery)
+private def mustBeWarehouse: Rule[Error]            = ensure(context == Warehouse, WarehouseOnly)
+private def mustBe(customer: Customer): Rule[Error] = ensure(context == customer, NotYourDelivery)
 ```
-
-They are `inline` so that [the diagram](#diagrams) lists only the reasons each rule can reject a command.
 
 The `Return` command uses the time of receipt to [check the return window](./time-and-deadlines.md#reading-the-clock).
 
@@ -185,8 +183,6 @@ These checks cover the structure of the machine. To test the rules inside the tr
 
 ## Diagrams
 
-To generate the diagram at the top of this page, call `Delivery.mermaid`. It returns Mermaid text. The [shop README](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/README.md#delivery-diagram) shows how GitHub renders it. `Delivery.machine.graph` gives you the states and transitions as Scala values.
+To generate the diagram at the top of this page, call `Delivery.mermaid`. It returns Mermaid text. The [shop README](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/README.md#delivery-diagram) shows how GitHub renders it. A model has [a diagram too](./policies.md#drawing-a-model).
 
-The diagram shows possible transitions. It doesn't guarantee that a guard will ever match or that a command will pass every check.
-
-If you move the packing logic into a helper returning `Read[Error, Packed]`, the diagram will also list `NotYourDelivery` and `TooLate` under `Pack`, because PureDomain considers every case of `Error`. Use `inline def` to let PureDomain inspect the helper's body and show only the reasons it can reject the command.
+The diagram shows the commands that can change the state, with their guards. It doesn't guarantee that a guard will ever match or that a command will pass every check.

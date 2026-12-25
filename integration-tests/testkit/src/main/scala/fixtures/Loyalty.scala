@@ -161,7 +161,7 @@ val Timelines = Model(Points, Referral)(Timeline)
 val Loyalty = Model(Points, Referral, Card)(Activity, Earnings, LastChange)
 
 // Gives two bonuses for each friend that a member refers.
-object Bonus extends Policy[Unit] {
+object Bonus extends Policy(Points) {
   val on = from(Referral) {
     case (member, Referral.Event.Referred(_)) =>
       send(Points(member, Points.Command.Earn(5)))

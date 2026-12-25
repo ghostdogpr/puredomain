@@ -201,7 +201,7 @@ In an application, the runtime updates the view in the background, so it may be 
 We can use the same `Booked` event to send an email. A **policy** describes what to do when something happens. Add the policy and its `Mail` interface to `Club.scala` alongside `MyLessons`.
 
 ```scala
-object ConfirmBookings extends Policy[Mail] {
+object ConfirmBookings extends Policy(Mail) {
   val on = from(Lesson) {
     case (id, Lesson.Event.Booked(member, party)) =>
       Mail.confirm(member, id, party)
@@ -346,7 +346,7 @@ trait Mail {
 
 object Mail extends Capability[Mail]
 
-object ConfirmBookings extends Policy[Mail] {
+object ConfirmBookings extends Policy(Mail) {
   val on = from(Lesson) {
     case (id, Lesson.Event.Booked(member, party)) =>
       Mail.confirm(member, id, party)

@@ -206,8 +206,8 @@ class StateMachinesSpec extends CompileSuite {
     )
     assertCompiles(
       machine(
-        transitions = "case Idle if isReady().orFail => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done }",
-        members = "private def isReady(): Either[Nothing, Boolean] = Right(true)"
+        transitions = "case Idle if isNamed => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done }",
+        members = "private def isNamed: Read[Nothing, Boolean] = id.nonEmpty"
       )
     )
   }
