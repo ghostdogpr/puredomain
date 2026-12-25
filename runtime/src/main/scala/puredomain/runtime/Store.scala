@@ -18,7 +18,7 @@ import scala.concurrent.duration.FiniteDuration
   *
   * Each operation is atomic, blocks until it is done and sees every write that was done before it. An operation that
   * fails throws a [[StoreFailure]]. It may have been done all the same, such as when the connection is lost before the
-  * answer.
+  * answer. If the store refuses a value for good, `write` throws a [[CodecFailure]] instead, and nothing is written.
   *
   * Many threads use a store at once. A runtime that closes interrupts its background threads, and an operation that
   * waits on one of them should then end soon, whether it is done or not. Times are in milliseconds, so a store can
@@ -52,6 +52,12 @@ trait Store {
     * end.
     */
   def take(names: Set[String], lease: FiniteDuration): Option[Claim]
+
+  /**
+    * The store that a runtime uses instead of this one, for a store that needs more than the texts of the values. The
+    * runtime calls it once, when it starts. A store that wraps another one must forward it.
+    */
+  def withFormats(formats: Formats[?, ?]): Store^{this} = this
 }
 
 object Store {

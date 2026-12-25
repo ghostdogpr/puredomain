@@ -11,7 +11,7 @@ import puredomain.runtime.{DeadLetter, Formats, IdReuse, Store}
 // invariants, and lets an AssertionError that a policy throws reach the caller.
 final private[puredomain] class Engine[G <: Decider, W <: Subscriber](
   model: Model[G, W],
-  store: Store,
+  shared: Store,
   formats: Formats[G, W],
   val capabilities: Seq[Any],
   clock: () -> Long = () => System.currentTimeMillis(),
@@ -23,6 +23,7 @@ final private[puredomain] class Engine[G <: Decider, W <: Subscriber](
   private val problems = Members.problems(model, capabilities)
   if (problems.nonEmpty) throw new IllegalArgumentException(problems.mkString("\n"))
 
+  private val store      = shared.withFormats(formats)
   private val policies   = model.policies.map(entryOf(formats.policies)(_.policy, _))
   private val background = new Background
   private val leases     = new Leases(store, background, lease)

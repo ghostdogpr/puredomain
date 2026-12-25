@@ -40,6 +40,10 @@ private[runtime] object Records {
   // Joined as a JSON array, so that the names `a` and `b` can't be confused with the name `a,b`.
   def name(first: String, others: String*): String = names.encode(first :: others.toList)
 
+  def states(aggregate: String): String = name("latest state", aggregate)
+
+  def values(view: String): String = name("view", view)
+
   def history(aggregate: String): String = name("history", aggregate)
 
   // The stream of the ids of the instances of an event-sourced aggregate.

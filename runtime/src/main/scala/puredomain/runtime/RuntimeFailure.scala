@@ -13,7 +13,7 @@ sealed abstract class RuntimeFailure(message: String, cause: Throwable) extends 
 final case class StoreFailure(cause: Throwable) extends RuntimeFailure(s"The store failed: $cause", cause)
 
 /**
-  * A value couldn't be encoded for the store, or a stored one couldn't be decoded.
+  * A value couldn't be encoded for the store or was refused by it, or a stored one couldn't be decoded.
   */
 final case class CodecFailure(cause: Throwable) extends RuntimeFailure(s"A value couldn't be stored or read: $cause", cause)
 

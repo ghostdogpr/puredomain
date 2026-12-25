@@ -2,8 +2,8 @@ package puredomain.runtime
 
 import scala.annotation.publicInBinary
 
-import puredomain.{Decider, Subscriber}
-import puredomain.runtime.internal.FormatsMacro
+import puredomain.{Decider, StateKeeper, Subscriber}
+import puredomain.runtime.internal.{FormatsMacro, Records}
 
 /**
   * The JSON formats of the types of a model, which are derived where the runtime is created, from the [[Json]] of each
@@ -13,7 +13,13 @@ final class Formats[G, W] @publicInBinary private[runtime] (
   private[runtime] val aggregates: List[Formats.Aggregate[?, ?, ?, ?, ?]],
   private[runtime] val views: List[Formats.View[?, ?]],
   private[runtime] val policies: List[Formats.Policy]
-)
+) {
+
+  // The name of the keys that keep the states or the values of `part`, and the formats of both, if the model lists it.
+  private[puredomain] def recordsOf(part: StateKeeper | puredomain.View[?, ?]): Option[(name: String, id: Json[?], value: Json[?])] =
+    views.find(_.view eq part).map(one => (Records.values(one.versionName), one.key, one.value)) orElse
+      aggregates.find(_.aggregate eq part).flatMap(one => one.state.toOption.map((Records.states(one.name), one.id, _)))
+}
 
 object Formats {
 
@@ -44,7 +50,9 @@ object Formats {
     private[runtime] val name: String,
     private[runtime] val key: Json[K],
     private[runtime] val value: Json[A]
-  )
+  ) {
+    private[runtime] def versionName: String = s"$name/${view.version}"
+  }
 
   final class Policy @publicInBinary private[runtime] (private[runtime] val policy: puredomain.Policy[?], private[runtime] val name: String)
 

@@ -12,7 +12,7 @@ No. You can call the [direct runtime](./runtime.md#sending-a-command) from plain
 
 ## Can I use my existing Postgres tables?
 
-You can share a database with the rest of your application and [choose the names](./runtime.md#choosing-table-names) of PureDomain's two tables. `PostgresStore` expects its own table layout. It won't read an existing `orders` table or keep it in sync. A command and a write to your own tables commit separately.
+You can share a database with the rest of your application and [choose the names](./runtime.md#choosing-table-names) of PureDomain's two tables. You can also [keep an aggregate or a view in a table of your own](./runtime.md#using-your-own-tables), so that your SQL can join it with the others. PureDomain must be the only one to write its rows. It ignores those that were there before, so it can't take over an existing `orders` table. A command and a write to your other tables commit separately.
 
 ## Do I need event sourcing to use a view?
 
