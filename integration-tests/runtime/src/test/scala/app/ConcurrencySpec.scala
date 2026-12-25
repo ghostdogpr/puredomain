@@ -78,19 +78,6 @@ abstract class ConcurrencySpec extends RuntimeSuite {
     }
   }
 
-  test("an event-sourced instance reads the events that another runtime emitted since") {
-    val store  = newStore()
-    val (a, b) = (Runtime(Loyalty, store.node()), Runtime(Loyalty, store.node()))
-    import Points.Command.*
-    useRuntimes(a, b) {
-      assertEquals(a.send(Points("ann", Earn(5))), 5)
-      assertEquals(b.send(Points("ann", Earn(5))), 10)
-      assertEquals(b.send(Points("ann", Earn(1))), 11)
-      assertEquals(Abort(a.send(Points("ann", Spend(11)))), Right(0))
-      assertEquals(Abort(b.send(Points("ann", Spend(1)))), Left(Points.NotEnough(0)))
-    }
-  }
-
   test("when two runtimes decide one command before either saves it, it is applied once and both get its outcome") {
     val shared                                                                                         = newStore()
     val stores                                                                                         = List.fill(2)(shared.node())

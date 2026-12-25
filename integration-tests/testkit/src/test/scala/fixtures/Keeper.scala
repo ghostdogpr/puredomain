@@ -44,12 +44,6 @@ object Keeper extends Policy[Later] {
   }
 }
 
-object Journal extends Policy[Mail] {
-  val on = from(Task) {
-    case (task, Task.Event.Added) => Mail.write(task, "added")
-  }
-}
-
 object Tally extends View[String, Int] {
   def initial = 0
 
