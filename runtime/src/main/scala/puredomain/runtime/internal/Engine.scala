@@ -13,17 +13,17 @@ final private[puredomain] class Engine[G <: Decider, W <: Subscriber](
   model: Model[G, W],
   store: Store,
   formats: Formats[G, W],
-  capabilities: Seq[Any],
+  val capabilities: Seq[Any],
   clock: () -> Long = () => System.currentTimeMillis(),
   lease: FiniteDuration = Engine.Lease,
   isTest: Boolean = false
 ) {
   import Engine.*
 
-  private val policies   =
-    Members
-      .bind(model, capabilities)(policy => entryOf(formats.policies)(_.policy, policy).name)
-      .fold(problems => throw new IllegalArgumentException(problems.mkString("\n")), identity)
+  private val problems = Members.problems(model, capabilities)
+  if (problems.nonEmpty) throw new IllegalArgumentException(problems.mkString("\n"))
+
+  private val policies   = model.policies.map(entryOf(formats.policies)(_.policy, _))
   private val background = new Background
   private val leases     = new Leases(store, background, lease)
   private val letters    = new DeadLetters(store, policies.map(_.name))
@@ -36,7 +36,7 @@ final private[puredomain] class Engine[G <: Decider, W <: Subscriber](
   private def openInstances[C, I, S, Ev, Cmd](one: Formats.Aggregate[C, I, S, Ev, Cmd]): Instances[?] = {
     def reads(subscriber: Subscriber) = subscriber.on.all.exists(_.aggregate eq one.aggregate)
     val folds                         = values.filter(value => reads(value.view)).map(value => new value.Reader(one))
-    val jobs                          = policies.filter(bound => reads(bound.policy)).map(new Jobs(_, one, this, letters, background, lease, isTest).task)
+    val jobs                          = policies.filter(format => reads(format.policy)).map(new Jobs(_, one, this, letters, background, lease, isTest).task)
     new Instances[one.aggregate.type](one.aggregate)(store, one, folds, jobs, background, clock, lease, isTest)
   }
 
@@ -131,6 +131,6 @@ private[puredomain] object Engine {
   // By reference, since an object may override equals.
   private def entryOf[A](all: List[A])(member: A => AnyRef, wanted: Decider | Subscriber): A =
     all.find(one => member(one) eq wanted).getOrElse {
-      throw new IllegalArgumentException(s"${Members.name(wanted)} isn't listed by the model.")
+      throw new IllegalArgumentException(s"${Model.nameOf(wanted.getClass)} isn't listed by the model.")
     }
 }

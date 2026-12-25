@@ -91,9 +91,8 @@ object Delivery extends StateMachine[OrderId, User] {
     }
   }
 
-  // Inline, so that the diagram only shows the rejection of each rule.
-  private inline def mustBeWarehouse: Rule[Error]            = ensure(context == Warehouse, WarehouseOnly)
-  private inline def mustBe(customer: Customer): Rule[Error] = ensure(context == customer, NotYourDelivery)
+  private def mustBeWarehouse: Rule[Error]            = ensure(context == Warehouse, WarehouseOnly)
+  private def mustBe(customer: Customer): Rule[Error] = ensure(context == customer, NotYourDelivery)
 
   override val invariants = List(
     onState("a packed delivery has parcels") { case Packed(_, _, parcels) => parcels > 0 },

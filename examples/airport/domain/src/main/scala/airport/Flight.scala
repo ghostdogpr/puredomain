@@ -150,9 +150,8 @@ object Flight extends StateMachine[FlightNumber, User] {
     }
   }
 
-  // Inline, so that the diagram only shows the rejection of each rule.
-  private inline def mustBeTower: Rule[Error]          = ensure(context == Tower, TowerOnly)
-  private inline def passenger: Read[Error, Passenger] = context match {
+  private def mustBeTower: Rule[Error]          = ensure(context == Tower, TowerOnly)
+  private def passenger: Read[Error, Passenger] = context match {
     case passenger: Passenger => passenger
     case Tower                => fail(PassengersOnly)
   }

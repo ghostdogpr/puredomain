@@ -63,7 +63,7 @@ trait Mailer {
 }
 object Mailer extends Capability[Mailer]
 
-object Thanks extends Policy[Mailer] {
+object `Say thanks` extends Policy(Mailer) {
   val on = from(Points) { case (member, Points.Event.Spent(_)) => Mailer.mail(member) }
 }
 
@@ -107,14 +107,18 @@ class CoreSpec extends munit.FunSuite {
       """stateDiagram-v2
         |  direction LR
         |  [*] --> Waiting
-        |  Waiting --> Packed : Pack / ✗ Empty
+        |  Waiting --> Packed : Pack
         |  Packed --> Shipped : Ship
-        |  Shipped --> [*]""".stripMargin
+        |  Shipped --> [*]
+        |  classDef active fill:#cfe2f7,stroke:#4a7fb5,color:#1d1a16
+        |  classDef final fill:#bfe3b4,stroke:#4a8b35,color:#1d1a16
+        |  class Waiting, Packed active
+        |  class Shipped final""".stripMargin
     )
   }
 
   test("a diagram escapes the names that Mermaid can't read") {
-    val graph = Graph("LRU", List("LRU", "Note"), List(Graph.Transition("LRU", "Set[Int](1)", List("Note"), Nil, List("direction  x"))))
+    val graph = Graph("LRU", List("LRU", "Note"), List(Graph.Transition("LRU", "Set[Int](1)", List("Note"), List("direction  x"))))
     assertEquals(
       graph.mermaid,
       """stateDiagram-v2
@@ -123,7 +127,24 @@ class CoreSpec extends munit.FunSuite {
         |  state "Note" as s1
         |  [*] --> s0
         |  s0 --> s1 : Set[Int#93;(1) [direction#32;x]
-        |  s1 --> [*]""".stripMargin
+        |  s1 --> [*]
+        |  classDef active fill:#cfe2f7,stroke:#4a7fb5,color:#1d1a16
+        |  classDef final fill:#bfe3b4,stroke:#4a8b35,color:#1d1a16
+        |  class s0 active
+        |  class s1 final""".stripMargin
+    )
+  }
+
+  test("a model is drawn as a diagram with the names of its objects") {
+    val nodes = Model(Points)(LastEarned, `Say thanks`).mermaid.linesIterator.slice(1, 5).toList
+    assertEquals(
+      nodes,
+      List(
+        "  Points[\"Points<br><small>aggregate</small>\"]:::aggregate",
+        "  LastEarned[\"LastEarned<br><small>view</small>\"]:::view",
+        "  s2{{\"Say thanks<br><small>policy</small>\"}}:::policy",
+        "  Mailer([\"Mailer<br><small>capability</small>\"]):::capability"
+      )
     )
   }
 
@@ -133,16 +154,16 @@ class CoreSpec extends munit.FunSuite {
   }
 
   test("a policy calls the implementation of its capability") {
-    var mailed   = List.empty[String]
-    val mailer   = new Mailer { def mail(member: String)(using key: CallKey): Unit = mailed ::= s"$member ${key.key}" }
-    val job      = new Policy.Job {
+    var mailed = List.empty[String]
+    val mailer = new Mailer { def mail(member: String)(using key: CallKey): Unit = mailed ::= s"$member ${key.key}" }
+    val job    = new Policy.Job[Any] {
       def send[E, A](request: Request[?, E, A], context: request.aggregate.Context, key: CallKey): Either[E, A] = fail("nothing is sent")
       def key: CallKey                                                                                          = CallKey("k-1")
       def isOpen: Boolean                                                                                       = true
+      def implementation[T](capability: Capability[T]): T                                                       =
+        capability.find(List("not a mailer", mailer)).getOrElse(fail("no implementation"))
     }
-    val provided = Thanks.needs.provide(List("not a mailer", mailer)).fold(missing => fail(s"$missing"), identity)
-    assert(handle(Thanks.on, Points.Event.Spent(1))(provided, job))
+    assert(handle(`Say thanks`.on, Points.Event.Spent(1))(job))
     assertEquals(mailed, List("ann k-1"))
-    assertEquals(Thanks.needs.provide(Nil).left.map(_.size), Left(1))
   }
 }

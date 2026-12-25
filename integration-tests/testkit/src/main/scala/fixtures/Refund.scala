@@ -39,7 +39,7 @@ object Refund extends Aggregate[String, Unit] {
 }
 
 // Pays each refund, settles it with the transfer, then tells the customer.
-object Refunds extends Policy[(Transfers, Notices)] {
+object Refunds extends Policy(Transfers, Notices, Refund) {
   override val retries = Retries(attempts = 3, first = 1.second, max = 2.seconds)
 
   val on = from(Refund) {
@@ -51,7 +51,7 @@ object Refunds extends Policy[(Transfers, Notices)] {
 
 val Refunding = Model(Refund)(Refunds)
 
-object Payouts extends Policy[(Transfers, Notices)] {
+object Payouts extends Policy(Transfers, Notices, Refund) {
   override val retries = Retries.none
 
   val on = from(Refund) {
@@ -65,14 +65,14 @@ object Payouts extends Policy[(Transfers, Notices)] {
 
 val PayingOnce = Model(Refund)(Payouts)
 
-object PatientPayouts extends Policy[(Transfers, Notices)] {
+object PatientPayouts extends Policy(Transfers, Notices, Refund) {
   override val retries   = Refunds.retries
   val on                 = Payouts.on
   override val onFailure = Payouts.onFailure
 }
 
 // Its retries are deliberately invalid, in two ways.
-object Hasty extends Policy[Unit] {
+object Hasty extends Policy() {
   override val retries = Retries(attempts = 0, first = 2.seconds, max = 1.second)
 
   val on = from(Refund) { case _ => () }

@@ -1,13 +1,14 @@
 package puredomain
 
-import scala.annotation.implicitNotFound
+import scala.annotation.{implicitNotFound, publicInBinary, unused}
 import scala.language.experimental.safe
-import scala.reflect.ClassTag
+
+import puredomain.internal.Macros
 
 /**
   * What a business does when something happens. It reacts to events by calling capabilities and sending commands:
   * {{{
-  * object Billing extends Policy[Payments] {
+  * object Billing extends Policy(Payments, Order) {
   *   val on = from(Order) {
   *     case (order, Order.Event.Placed(customer, _)) =>
   *       Payments.charge(order, customer) match {
@@ -17,9 +18,7 @@ import scala.reflect.ClassTag
   *   }
   * }
   * }}}
-  * `Payments` is a [[Capability]], which the header must name. A policy that needs several names them in a tuple, such
-  * as `Policy[(Payments, Mailer)]`, and one that needs none is a `Policy[Unit]`. When one capability extends another,
-  * name the more general one last, so that methods that the cases share get the right one.
+  * The header names each [[Capability]] that the policy calls and each aggregate that it sends commands to.
   *
   * `orElse` combines the events of several aggregates. When several cases match an event, only the first one handles
   * it. Don't call a capability or send a command in the guard of a case, since this happens even when the case doesn't
@@ -32,8 +31,11 @@ import scala.reflect.ClassTag
   * send(Account(id, Credit(bonus)))(using key("bonus"))
   * }}}
   */
-trait Policy[Caps](using private[puredomain] val needs: Policy.Needs[Policy.Listed[Caps]]) extends Subscriber {
-  final type Source = Subscriber.Source[(Policy.Implementations[Policy.Listed[Caps]], Policy.Job) -> Boolean]
+trait Policy[N >: Capability[Nothing] & Singleton <: (Capability[?] | Decider) & Singleton](private[puredomain] val header: N*) extends Subscriber {
+
+  // Without its lower bound, `N` would be its upper bound for an empty header, which would then allow everything.
+
+  final type Source = Subscriber.Source[Policy.Job[N] -> Boolean]
 
   /**
     * The result type of a method that the cases share. The method can call capabilities and send commands as the cases
@@ -47,7 +49,7 @@ trait Policy[Caps](using private[puredomain] val needs: Policy.Needs[Policy.List
     *   send(Order(order, Order.Command.Cancel(reason)), customer)
     * }}}
     */
-  final protected type Handling[A] = Policy.Job ?-> Policy.Using[Policy.Listed[Caps], A]
+  final protected type Handling[A] = Policy.Job[N] ?-> A
 
   /**
     * How often and how soon a runtime tries an event again after a failure.
@@ -69,8 +71,8 @@ trait Policy[Caps](using private[puredomain] val needs: Policy.Needs[Policy.List
   ): Subscriber.Sources[Source] = new Subscriber.Sources[Source](
     List(
       new Subscriber.Source(aggregate)(event =>
-        (implementations, job) => {
-          val cases = implementations.give(react(using job))
+        job => {
+          val cases = react(using job)
           if (job.isOpen) cases.lift(event).isDefined else cases.isDefinedAt(event)
         }
       )
@@ -81,25 +83,27 @@ trait Policy[Caps](using private[puredomain] val needs: Policy.Needs[Policy.List
     * The key that the calls and sends share while the policy handles an event. `key("refund")` is another one, for a
     * second call to the same provider or a second command to the same instance.
     */
-  final protected def key(using @implicitNotFound("key can only be used inside a policy.") job: Policy.Job): CallKey = job.key
+  final protected def key(using @implicitNotFound("key can only be used inside a policy.") job: Policy.Job[N]): CallKey = job.key
 
   /**
     * Sends `request` with `context`, and returns its reply or its rejection.
     */
-  final protected def send[E, A, C](request: Request[?, E, A], context: C)(
+  final protected def send[D <: Decider & Singleton, E, A, C](request: Request[D, E, A], context: C)(
     using key: CallKey
   )(
-    using @implicitNotFound("send can only be called inside a policy.") job: Policy.Job,
+    using @implicitNotFound("send can only be called inside a policy.") job: Policy.Job[N],
+    @unused names: Policy.Names[D],
     reads: Model.Reads[request.aggregate.Context, C]
   ): Either[E, A] = job.send(request, reads.context(context), key)
 
   /**
     * Sends `request` to an aggregate that reads no context.
     */
-  final protected def send[E, A](request: Request[?, E, A])(
+  final protected def send[D <: Decider & Singleton, E, A](request: Request[D, E, A])(
     using key: CallKey
   )(
-    using @implicitNotFound("send can only be called inside a policy.") job: Policy.Job,
+    using @implicitNotFound("send can only be called inside a policy.") job: Policy.Job[N],
+    @unused names: Policy.Names[D],
     reads: Model.Reads[request.aggregate.Context, Unit]
   ): Either[E, A] = send(request, ())
 }
@@ -109,62 +113,22 @@ object Policy {
   /**
     * The handling of one event by a policy.
     */
-  @implicitNotFound("This can only be called inside a policy, which gives it a CallKey.")
-  trait Job {
+  @implicitNotFound("This can only be called inside a policy whose header names what it uses. The policy gives it a CallKey.")
+  trait Job[-N] {
     private[puredomain] def send[E, A](request: Request[?, E, A], context: request.aggregate.Context, key: CallKey): Either[E, A]
     private[puredomain] def key: CallKey
+    private[puredomain] def implementation[T](capability: Capability[T]): T
 
     // When false, the policy only says whether a case matches the event, without running it.
     private[puredomain] def isOpen: Boolean
   }
 
-  final private[puredomain] class Bound[Caps](val policy: Policy[Caps], val name: String, val implementations: Implementations[Listed[Caps]])
-
   /**
-    * The capabilities `Caps` of a policy's header, as a tuple.
+    * Evidence that the header of a policy names `C`.
     */
-  type Listed[Caps] <: Tuple = Caps match {
-    case Unit  => EmptyTuple
-    case Tuple => Caps & Tuple
-    case _     => Caps *: EmptyTuple
-  }
-
-  /**
-    * An `A` that can use the capabilities `Caps`.
-    */
-  type Using[Caps <: Tuple, A] = Caps match {
-    case EmptyTuple  => A
-    case cap *: caps => cap ?-> Using[caps, A]
-  }
-
-  /**
-    * The implementations of the capabilities `Caps`.
-    */
-  sealed trait Implementations[Caps <: Tuple] {
-    private[puredomain] def give[A](body: Using[Caps, A]): A
-  }
-
-  /**
-    * The capabilities that a policy needs, for which a runtime finds implementations.
-    */
-  sealed trait Needs[Caps <: Tuple] extends caps.Pure {
-
-    // The first implementation of each capability, or the capabilities that have none.
-    private[puredomain] def provide(implementations: Seq[Any]): Either[List[Class[?]], Implementations[Caps]]
-  }
-
-  object Needs {
-    given none: Needs[EmptyTuple] = new Needs[EmptyTuple] {
-      def provide(implementations: Seq[Any]) = Right(new Implementations[EmptyTuple] { def give[A](body: A): A = body })
-    }
-
-    given more: [C, Cs <: Tuple] => (tag: ClassTag[C], rest: Needs[Cs]) => Needs[C *: Cs] = new Needs[C *: Cs] {
-      def provide(implementations: Seq[Any]) =
-        (implementations.collectFirst { case tag(found) => found }, rest.provide(implementations)) match {
-          case (Some(found), Right(others)) =>
-            Right(new Implementations[C *: Cs] { def give[A](body: C ?-> Using[Cs, A]): A = others.give(body(using found)) })
-          case (found, others)              => Left(found.fold(List[Class[?]](tag.runtimeClass))(_ => Nil) ++ others.left.getOrElse(Nil))
-        }
-    }
+  final class Names[C] @publicInBinary private[puredomain] (private[puredomain] val job: Job[C])
+  object Names {
+    // A macro, so that the error gives the name of `C` as the header needs it.
+    inline given names: [C] => Names[C] = ${ Macros.names[C] }
   }
 }

@@ -15,9 +15,7 @@ object Macros {
   def lists[G: Type, D: Type](using Quotes): Expr[Model.Lists[G, D]] = {
     import quotes.reflect.*
     if (Expr.summon[D <:< G].isEmpty) {
-      val member = TypeRepr.of[D]
-      val name   = if (member.termSymbol.exists) member.termSymbol.name else member.show(using Printer.TypeReprShortCode)
-      report.errorAndAbort(s"$name isn't listed by the model of this runtime. Add it to the model.")
+      report.errorAndAbort(s"${nameOf(TypeRepr.of[D])} isn't listed by the model of this runtime. Add it to the model.")
     }
     '{ new Model.Lists[G, D]() }
   }
@@ -38,28 +36,27 @@ object Macros {
     }
   }
 
-  def capability[T: Type](using Quotes): Expr[T] = {
+  def names[C: Type](using Quotes): Expr[Policy.Names[C]] = {
     import quotes.reflect.*
-    TypeRepr.of[T].dealias match {
-      case applied: AppliedType =>
+    val name = nameOf(TypeRepr.of[C])
+    Type.of[C] match {
+      case '[Capability[t]] if TypeRepr.of[t].dealias.typeArgs.nonEmpty =>
         report.errorAndAbort(
-          s"The capability ${applied.show(using Printer.TypeReprShortCode)} has type arguments, but a runtime finds a capability by its class alone. Declare its trait without type parameters."
+          s"The capability ${TypeRepr.of[t].dealias.show(using Printer.TypeReprShortCode)} has type arguments, but a runtime finds a capability by its class alone. Declare its trait without type parameters."
         )
-      case _                    => ()
+      case _                                                            => ()
     }
-    // One capability can extend another, so one whose type is exactly T comes first. A header such as Policy[Payments &
-    // Mail] gives none, since a runtime would only find an implementation of one of the two.
-    def find(ignored: List[Symbol]): Option[Expr[T]] =
-      Expr.summonIgnoring[T](ignored*).filterNot(one => ignored.contains(one.asTerm.symbol)).flatMap { one =>
-        one.asTerm.tpe.widen.dealias match {
-          case t if t =:= TypeRepr.of[T] => Some(one)
-          case AndType(_, _)             => find(one.asTerm.symbol :: ignored)
-          case _                         => find(one.asTerm.symbol :: ignored).orElse(Some(one))
-        }
-      }
-    find(Nil).getOrElse {
-      val name = TypeRepr.of[T].typeSymbol.name
-      report.errorAndAbort(s"$name can only be used in the cases of a policy that names it in its header, as in Policy[$name].")
+    Expr.summon[Policy.Job[C]] match {
+      case Some(job) => '{ new Policy.Names[C]($job) }
+      case None      =>
+        report.errorAndAbort(
+          if (TypeRepr.of[C] <:< TypeRepr.of[Decider])
+            s"This policy sends a command to $name, so name it in its header, as in Policy($name)."
+          else s"$name can only be used in the cases of a policy that names it in its header, as in Policy($name)."
+        )
     }
   }
+
+  private def nameOf(using q: Quotes)(member: q.reflect.TypeRepr): String =
+    Members.union(member).map(one => if (one.termSymbol.exists) one.termSymbol.name else one.typeSymbol.name).mkString(", ")
 }

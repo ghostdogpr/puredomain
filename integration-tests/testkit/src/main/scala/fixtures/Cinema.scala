@@ -93,7 +93,7 @@ object Booking extends StateMachine[String, Unit] {
 }
 
 // Holds the seat of each booking, then charges it, then writes to the customer.
-object BoxOffice extends Policy[(Payments, Mail)] {
+object BoxOffice extends Policy(Payments, Mail, Seat, Booking) {
   val on = from(Booking) {
     case (booking, Booking.Event.Requested(seat)) =>
       send(Seat(seat, Seat.Command.Hold(booking))) match {

@@ -70,10 +70,9 @@ object Order extends StateMachine[String, Unit] {
     }
   }
 
-  // The graph shows the rejection of an Either as the cases of its left type.
   private def checkPrice(item: Item): Either[InvalidPrice, Item] = if (item.price <= 0) Left(InvalidPrice(item.price)) else Right(item)
 
-  // The graph shows the rejections and the targets of a method as the cases in its result type.
+  // The graph shows the targets of a method as the cases in its result type.
   private def pay(items: List[Item], amount: Int, paid: Int): Read[WrongAmount, Paid] = {
     ensure[WrongAmount](paid == amount, WrongAmount(amount, paid))
     Paid(items, amount, 0)
