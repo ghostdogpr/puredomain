@@ -17,7 +17,7 @@ export default defineConfig({
     ['meta', { property: 'og:image', content: 'https://ghostdogpr.github.io/puredomain/og.png' }],
     ['meta', { property: 'og:image:width', content: '1200' }],
     ['meta', { property: 'og:image:height', content: '630' }],
-    ['meta', { property: 'og:image:alt', content: 'PureDomain logo (a flask with Scala bars in it) above the title PureDomain: Business logic as plain code' }],
+    ['meta', { property: 'og:image:alt', content: 'PureDomain logo (a desk globe made of Scala bars) above the title PureDomain: Business logic as plain code' }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }]
   ],
 
