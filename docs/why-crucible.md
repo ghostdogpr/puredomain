@@ -8,7 +8,7 @@ The library combines two familiar ideas. **Domain-driven design** groups related
 
 An aggregate owns its state. To understand when a particular change is allowed, you can read the rules in that aggregate, even if several parts of the application can request the change.
 
-In the [example shop](https://github.com/ghostdogpr/crucible/tree/main/examples/domain/src/main/scala/shop) that comes with Crucible, an order can be cancelled if an item is out of stock or if the customer hasn't paid after 30 minutes. Both paths use the same `Cancel` command, so you can change the cancellation rules in one place.
+In the [example shop](https://github.com/ghostdogpr/crucible/tree/main/examples/shop/domain/src/main/scala/shop) that comes with Crucible, an order can be cancelled if an item is out of stock or if the customer hasn't paid after 30 minutes. Both paths use the same `Cancel` command, so you can change the cancellation rules in one place.
 
 Even if a payment and a cancellation arrive at the same time on different servers, Crucible guarantees the same result as if the order had handled them one after the other. You can reason about one command at a time without writing any locking code.
 

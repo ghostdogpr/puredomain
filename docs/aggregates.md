@@ -19,7 +19,7 @@ object Order extends Aggregate[OrderId, Customer] {
 }
 ```
 
-In the [example shop](https://github.com/ghostdogpr/crucible/tree/main/examples/domain/src/main/scala/shop), `OrderId` identifies the order and `Customer` identifies the customer making the request. A `Customer` is a `User`, like the warehouse that handles the [deliveries](./state-machines.md#states-and-commands). The same customer can have several orders, each with its own state.
+In the [example shop](https://github.com/ghostdogpr/crucible/tree/main/examples/shop/domain/src/main/scala/shop), `OrderId` identifies the order and `Customer` identifies the customer making the request. A `Customer` is a `User`, like the warehouse that handles the [deliveries](./state-machines.md#states-and-commands). The same customer can have several orders, each with its own state.
 
 Choose the id by asking which requests must see each other's changes. Payment and cancellation compete for the same order, so both go to its `OrderId`. Two different orders can compete for the last item in stock. That decision belongs to `Inventory`, which keeps one instance per product code (`Sku`).
 
@@ -160,7 +160,7 @@ Use `EventSourced` when you need the history. Every state change goes through an
 
 Commands, rules, queries and deadlines work the same way with both kinds of aggregate. In an event-sourced aggregate, `emit` changes state by calling `evolve` immediately. There is no `update` or `set`.
 
-The shop's [inventory](https://github.com/ghostdogpr/crucible/blob/main/examples/domain/src/main/scala/shop/Inventory.scala) extends `EventSourced[Sku, Unit]`. Both commands below return the stock **after** the change.
+The shop's [inventory](https://github.com/ghostdogpr/crucible/blob/main/examples/shop/domain/src/main/scala/shop/Inventory.scala) extends `EventSourced[Sku, Unit]`. Both commands below return the stock **after** the change.
 
 ```scala
 case Command.Restock(quantity)        =>

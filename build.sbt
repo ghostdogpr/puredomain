@@ -12,6 +12,7 @@ val oxVersion             = "1.1.2"
 val postgresqlVersion     = "42.7.15"
 val purelogicVersion      = "0.4.1"
 val slf4jVersion          = "2.0.20"
+val sttpVersion           = "4.2.0"
 val tapirVersion          = "1.14.5"
 val testcontainersVersion = "2.0.5"
 val zioVersion            = "2.1.28"
@@ -103,7 +104,7 @@ lazy val oxTests = project
 
 lazy val testkitTests = userProject(project in file("integration-tests/testkit"))
 
-lazy val examplesDomain = userProject(project in file("examples/domain"))
+lazy val shopDomain = userProject(project in file("examples/shop/domain"))
 
 def userProject(user: Project): Project =
   user
@@ -118,27 +119,28 @@ def userProject(user: Project): Project =
       testSettings
     )
 
-lazy val examplesApp = project
-  .in(file("examples/app"))
-  .dependsOn(examplesDomain, postgres)
+lazy val shopApp = project
+  .in(file("examples/shop/app"))
+  .dependsOn(shopDomain, postgres)
   .settings(
     applicationSettings,
     libraryDependencies ++= Seq(
-      "com.softwaremill.sttp.tapir" %% "tapir-jsoniter-scala" % tapirVersion,
-      "com.zaxxer"                   % "HikariCP"             % hikariVersion,
-      "org.postgresql"               % "postgresql"           % postgresqlVersion,
+      "com.softwaremill.sttp.client4" %% "core"                 % sttpVersion  % Test,
+      "com.softwaremill.sttp.tapir"   %% "tapir-jsoniter-scala" % tapirVersion,
+      "com.zaxxer"                     % "HikariCP"             % hikariVersion,
+      "org.postgresql"                 % "postgresql"           % postgresqlVersion,
       // Tapir and HikariCP log through SLF4J, which prints nothing without a logger.
-      "org.slf4j"                    % "slf4j-simple"         % slf4jVersion,
-      "org.scalameta"               %% "munit"                % munitVersion % Test
+      "org.slf4j"                      % "slf4j-simple"         % slf4jVersion,
+      "org.scalameta"                 %% "munit"                % munitVersion % Test
     ),
-    // ReadmeSpec reads examples/README.md, so an incremental `test` wouldn't run it again when the file changes.
+    // ReadmeSpec reads examples/shop/README.md, so an incremental `test` wouldn't run it again when the file changes.
     Test / test := Def.uncached((Test / testFull).value)
   )
 
-lazy val examplesDirect = server(project in file("examples/app/direct"))
+lazy val shopDirect = server(project in file("examples/shop/app/direct"))
   .settings(libraryDependencies += "com.softwaremill.sttp.tapir" %% "tapir-netty-server-sync" % tapirVersion)
 
-lazy val examplesZio = server(project in file("examples/app/zio"))
+lazy val shopZio = server(project in file("examples/shop/app/zio"))
   .dependsOn(zio)
   .settings(
     libraryDependencies ++= Seq(
@@ -149,8 +151,30 @@ lazy val examplesZio = server(project in file("examples/app/zio"))
 
 def server(app: Project): Project =
   app
-    .dependsOn(examplesApp % "compile->compile;test->test")
+    .dependsOn(shopApp % "compile->compile;test->test")
     .settings(applicationSettings, run / fork := true)
+
+lazy val airportDomain = userProject(project in file("examples/airport/domain"))
+
+lazy val airportApp = project
+  .in(file("examples/airport/app"))
+  .dependsOn(airportDomain, postgres)
+  .settings(
+    applicationSettings,
+    libraryDependencies ++= Seq(
+      "com.softwaremill.sttp.client4" %% "jsoniter"                % sttpVersion,
+      "com.softwaremill.sttp.tapir"   %% "tapir-files"             % tapirVersion,
+      "com.softwaremill.sttp.tapir"   %% "tapir-jsoniter-scala"    % tapirVersion,
+      "com.softwaremill.sttp.tapir"   %% "tapir-netty-server-sync" % tapirVersion,
+      "com.zaxxer"                     % "HikariCP"                % hikariVersion,
+      "org.postgresql"                 % "postgresql"              % postgresqlVersion,
+      "org.slf4j"                      % "slf4j-simple"            % slf4jVersion,
+      "org.scalameta"                 %% "munit"                   % munitVersion % Test
+    ),
+    run / fork  := true,
+    // As in shopApp, for the README of the airport.
+    Test / test := Def.uncached((Test / testFull).value)
+  )
 
 lazy val compileTests = project
   .in(file("integration-tests/compile"))

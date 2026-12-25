@@ -2,7 +2,7 @@
 
 A `StateMachine` is an [aggregate](./aggregates.md) with a fixed set of named states. Each state determines which commands are available. A **transition** describes what happens when the machine accepts a command and which state comes next. As with `Aggregate`, the runtime stores only the current state.
 
-Use a state machine when the rules depend on the stage of a process. The [example shop](https://github.com/ghostdogpr/crucible/blob/main/examples/domain/src/main/scala/shop/Delivery.scala) accepts cancellations from the moment a delivery is ready to pack until it ships.
+Use a state machine when the rules depend on the stage of a process. The [example shop](https://github.com/ghostdogpr/crucible/blob/main/examples/shop/domain/src/main/scala/shop/Delivery.scala) accepts cancellations from the moment a delivery is ready to pack until it ships.
 
 Each arrow below shows the command that moves a delivery between two states. Final states are green. The names after ✗ tell you why a transition might reject the command.
 
@@ -185,7 +185,7 @@ These checks cover the structure of the machine. To test the rules inside the tr
 
 ## Diagrams
 
-To generate the diagram at the top of this page, call `Delivery.mermaid`. It returns Mermaid text. The [shop README](https://github.com/ghostdogpr/crucible/blob/main/examples/README.md#delivery-diagram) shows how GitHub renders it. `Delivery.machine.graph` gives you the states and transitions as Scala values.
+To generate the diagram at the top of this page, call `Delivery.mermaid`. It returns Mermaid text. The [shop README](https://github.com/ghostdogpr/crucible/blob/main/examples/shop/README.md#delivery-diagram) shows how GitHub renders it. `Delivery.machine.graph` gives you the states and transitions as Scala values.
 
 The diagram shows possible transitions. It doesn't guarantee that a guard will ever match or that a command will pass every check.
 

@@ -67,9 +67,10 @@ export default defineConfig({
         ]
       },
       {
-        text: 'Example',
+        text: 'Examples',
         items: [
-          { text: 'The shop', link: '/shop' }
+          { text: 'The shop', link: '/shop' },
+          { text: 'Crucible Air', link: 'https://github.com/ghostdogpr/crucible/tree/main/examples/airport' }
         ]
       },
       {

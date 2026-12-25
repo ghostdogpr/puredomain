@@ -4,7 +4,7 @@ An **event** records something that happened when an aggregate accepted a comman
 
 Use a [query](./aggregates.md#queries) when one instance already has the answer in its current state. Use a view when the answer depends on past events or combines information from several instances.
 
-In the [example shop](https://github.com/ghostdogpr/crucible/tree/main/examples/domain/src/main/scala/shop), the query `Inventory.stock(tea)` tells you how much tea is available. The shop reserves tea at checkout and removes the reservation when the customer pays. `Inventory` keeps no running total of sales. The `Sales` view does.
+In the [example shop](https://github.com/ghostdogpr/crucible/tree/main/examples/shop/domain/src/main/scala/shop), the query `Inventory.stock(tea)` tells you how much tea is available. The shop reserves tea at checkout and removes the reservation when the customer pays. `Inventory` keeps no running total of sales. The `Sales` view does.
 
 ## What belongs in an event?
 

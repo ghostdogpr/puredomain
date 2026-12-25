@@ -10,7 +10,7 @@ Add [`crucible-testkit` to your test dependencies](./getting-started.md#set-up-t
 
 To test just the rules of an order, use `TestRuntime(Model(Order))`. To include the `Fulfillment` policy and the `Sales` view, run the full `Shop` model. The policy needs a `Payments` implementation. You can give it a fake that records charges and lets you take the bank offline.
 
-The snippets below go inside a single MUnit test in the [shop](https://github.com/ghostdogpr/crucible/tree/main/examples/domain/src/main/scala/shop) package.
+The snippets below go inside a single MUnit test in the [shop](https://github.com/ghostdogpr/crucible/tree/main/examples/shop/domain/src/main/scala/shop) package.
 
 ```scala ignore
 import crucible.*

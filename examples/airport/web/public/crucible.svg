@@ -1,0 +1,9 @@
+<svg width="260" height="260" viewBox="0 0 260 260" xmlns="http://www.w3.org/2000/svg">
+  <!-- the flask of an assay, with the Scala bars as its contents -->
+  <path d="M80 24 H180 M94 24 V70 Q94 80 89 90 L31 202 C20 224 32 236 50 236 H210 C228 236 240 224 229 202 L171 90 Q166 80 166 70 V24" fill="none" stroke="#5DB53C" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+  <g fill="#CB4239">
+    <rect x="108" y="92" width="44" height="30" rx="15"/>
+    <rect x="85" y="137" width="90" height="30" rx="15"/>
+    <rect x="62" y="182" width="136" height="30" rx="15"/>
+  </g>
+</svg>

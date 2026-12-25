@@ -1,0 +1,69 @@
+:root {
+  --night: #101112;
+  --hall: #161718;
+  --paper: #efe5cf;
+  --ink: #1d1a16;
+  --light: #f3ead7;
+  --quiet: #a39c8d;
+  --line: rgb(243 234 215 / 0.14);
+  --amber: #ffb02e;
+  --red: #ff5a4a;
+  --green: #5db53c;
+  --sign: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --data: 'B612 Mono', ui-monospace, monospace;
+  color-scheme: dark;
+}
+
+html {
+  font-size: 16px;
+  background: var(--night);
+}
+
+@media (min-width: 1160px) {
+  html {
+    font-size: clamp(13px, min(1.111vw, 1.778vh), 26px);
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  color: var(--light);
+  font: 500 1.125rem/1.35 var(--sign);
+  letter-spacing: 0.01em;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+p,
+ul,
+dl,
+dd {
+  margin: 0;
+  padding: 0;
+}
+
+button {
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 2px solid var(--light);
+  outline-offset: 3px;
+}

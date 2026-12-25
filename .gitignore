@@ -16,5 +16,8 @@ build.sbt.semanticdb
 docs/.vitepress/cache/
 docs/.vitepress/dist/
 
+# examples/airport (Vite)
+examples/airport/web/dist/
+
 # Scala CLI
 .scala-build/
