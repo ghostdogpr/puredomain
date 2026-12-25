@@ -105,7 +105,7 @@ A transition can [emit events](./events-and-views.md) and [schedule commands](./
 
 ## Rejecting a command
 
-Send a command as you would to any aggregate, for example `shop.send(Delivery(order, Pack(2)), Warehouse)`. The rejection type is `Delivery.NotAllowed | Delivery.Error`.
+Send a command as you would to any aggregate, for example `shop.send(Delivery(order, Pack(2)), Warehouse)`. The rejection type is `Delivery.NotAllowed | Delivery.Error`. A state machine that declares no `Error` is only rejected with `NotAllowed`.
 
 - In `Waiting`, packing isn't available yet. The machine rejects `Pack(1)` with `NotAllowed(Waiting, Pack(1))`.
 - In `Ready("pay-42", ann)`, the machine rejects `Pack(0)` with `NoParcels`. A delivery needs at least one parcel.

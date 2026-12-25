@@ -1,6 +1,9 @@
 package puredomain
 
+import scala.annotation.publicInBinary
 import scala.language.experimental.safe
+
+import purelogic.Abort
 
 import puredomain.internal.Macros
 
@@ -90,17 +93,24 @@ trait StateMachine[I, C] extends StateKeeper {
   final val NotAllowed: puredomain.NotAllowed.type = puredomain.NotAllowed
 
   /**
-    * The request that sends `command` to the instance `id`, as in `Delivery(order, Pack(2))`.
+    * The request that sends `command` to the instance `id`, as in `Delivery(order, Pack(2))`. It is rejected with
+    * `NotAllowed`, or with an `Error` if this state machine declares one.
     */
-  final def apply(id: Id, command: Command): Request[this.type, NotAllowed | Error, Unit] =
-    new Request[this.type, NotAllowed | Error, Unit](this)(id, command) {
-      def decide: aggregate.Decide[NotAllowed | Error, Unit] =
-        purelogic.State.set(machine.decide(summon, this.command, summon, summon, summon, summon).getOrElse(fail(NotAllowed(state, this.command))))
+  final def apply(id: Id, command: Command)(
+    using rejections: StateMachine.Rejections[Error, ?]
+  ): Request[this.type, NotAllowed | rejections.Type, Unit] =
+    new Request[this.type, NotAllowed | rejections.Type, Unit](this)(id, command) {
+      def decide: aggregate.Decide[NotAllowed | rejections.Type, Unit] = {
+        def notAllowed = NotAllowed(state, this.command)
+        val errors     = new Abort[Error] { def fail(error: Error): Nothing = purelogic.fail(rejections.of(error, notAllowed)) }
+        purelogic.State.set(machine.decide(summon, this.command, errors, summon, summon, summon).getOrElse(fail(notAllowed)))
+      }
     }
 
   final override private[puredomain] def machineOf: Option[Machine[State, Command, ?, ?, ?, ?]] = Some(machine)
 
-  final private[puredomain] def request(id: Id, command: Command): Request[this.type, Any, Any] = apply(id, command)
+  final private[puredomain] def request(id: Id, command: Command): Request[this.type, Any, Any] =
+    apply(id, command)(using new StateMachine.Rejections[Error, Error]([N] => (error, _) => error))
 
   /**
     * The state machine that starts in `initial` and whose transitions are `cases`.
@@ -108,6 +118,20 @@ trait StateMachine[I, C] extends StateKeeper {
   final protected inline def states(inline initial: State)(
     inline cases: Transitions[State, Command, Error, Event, Context, Id]
   ): Machine[State, Command, Error, Event, Context, Id] = ${ Macros.states[State, Command, Error, Event, Context, Id]('initial, 'cases) }
+}
+
+object StateMachine {
+
+  /**
+    * Evidence that a state machine whose `Error` is `E` is rejected with an `R`, which is `Nothing` if it declares no `Error`.
+    */
+  final class Rejections[E, R] @publicInBinary private[puredomain] (private[puredomain] val of: [N] => (E, N) => N | R) {
+    type Type = R
+  }
+
+  object Rejections {
+    transparent inline given rejections: [E] => Rejections[E, ?] = ${ Macros.rejections[E] }
+  }
 }
 
 /**
