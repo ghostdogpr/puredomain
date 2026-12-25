@@ -196,7 +196,7 @@ class RuntimesSpec extends CompileSuite {
   }
 
   test("a model with two members of the same name, a view or a policy too, is refused where the runtime is created") {
-    for (member <- List("View[Int, Int] { def initial = 0", "Policy[Unit] {")) {
+    for (member <- List("View[Int, Int] { def initial = 0", "Policy() {")) {
       val same = aggregate().replace("Model(Counter)", "Model(Counter)(Other.Counter)") +
         s"object Other { object Counter extends $member; val on = from(snippet.Counter) { case _ => () } } }" +
         application("def memory = Runtime(Counters, Store.inMemory())")

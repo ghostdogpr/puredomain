@@ -38,7 +38,7 @@ object Task extends Aggregate[String, Unit] {
 }
 
 // Deliberately gives its `send` to a capability, with a command that removes too much.
-object Keeper extends Policy[Later] {
+object Keeper extends Policy(Later, Task) {
   val on = from(Task) {
     case (task, Task.Event.Added) => Later.keep(() => send(Task(task, Task.Command.Remove(3))): Unit)
   }

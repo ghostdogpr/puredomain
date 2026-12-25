@@ -32,12 +32,12 @@ Return outcomes the policy can act on as values. A declined card is a `Payment.D
 
 ## Handling events
 
-Name the capabilities in the policy's type. `Policy[Payments]` can call `Payments.charge` and `Payments.refund`. Use `Policy[Unit]` if the policy only sends commands, or a tuple such as `Policy[(Payments, Mail)]` if it needs several services.
+In the header of the policy, name the capabilities that it calls and the aggregates that it sends commands to. `Fulfillment` calls `Payments`, and sends commands to `Inventory`, `Order` and `Delivery`. The compiler refuses a call to any other capability and a command to any other aggregate.
 
 As in a [view](./events-and-views.md#defining-a-view), `from` supplies the instance id and the event. `orElse` lets the same policy react to several aggregates. Here are the delivery cases in `Fulfillment`.
 
 ```scala
-object Fulfillment extends Policy[Payments] {
+object Fulfillment extends Policy(Payments, Inventory, Order, Delivery) {
   import Inventory.Command.{Release, Reserve, Sell}
   import Order.Command.{Cancel, Pay}
 
@@ -122,9 +122,15 @@ Register `Fulfillment` in the [second argument list of `Model`](./events-and-vie
 
 A new policy receives events from commands handled by runtimes that include it. Adding a policy to the model doesn't replay past events, even for an event-sourced aggregate.
 
-Supply the implementation when you create the runtime, as in `Runtime(Shop, store, BankPayments(bank))`. The runtime uses the first implementation it finds for each capability and fails to start if one is missing.
+Supply the implementation when you create the runtime, as in `Runtime(Shop, store, BankPayments(bank))`. The runtime uses the first implementation it finds for each capability. It fails to start if an implementation is missing, or if the model doesn't list an aggregate that the policy uses.
 
 In tests, [replace the bank with a fake](./testing.md#setting-up-a-test) to simulate an outage and check what happens on the next attempt.
+
+## Drawing a model
+
+`Shop.mermaid` returns a [Mermaid](https://mermaid.js.org) diagram of the whole model as text. It shows what each view and policy listens to, and what the header of each policy names. The [shop README](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/README.md#shop-diagram) shows how GitHub renders it.
+
+<img src="./images/shop.svg" width="562" style="margin: 1.5rem auto" alt="Inventory sends its events to the Sales view. Order and Delivery send theirs to the Fulfillment policy, which sends commands to Inventory, Order and Delivery, and calls the Payments capability." />
 
 ## Retries
 
@@ -187,7 +193,7 @@ trait Reviews {
 
 object Reviews extends Capability[Reviews]
 
-object ReturnRefunds extends Policy[(Returns, Reviews)] {
+object ReturnRefunds extends Policy(Returns, Reviews) {
   override val retries = Retries.none
 
   val on = from(Delivery) {

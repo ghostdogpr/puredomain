@@ -31,6 +31,16 @@ You can see who can check out, what the customer gets back and even how long the
 
 If you've done event storming, you'll recognise the aggregates, commands, events and policies from your board in the code.
 
+## Diagrams from the code
+
+PureDomain can [draw a diagram from your code](./policies.md#drawing-a-model) that shows how the parts of your business work together. Here's the shop.
+
+<img src="./images/shop.svg" width="562" style="margin: 1.5rem auto" alt="Inventory sends its events to the Sales view. Order and Delivery send theirs to the Fulfillment policy, which sends commands to Inventory, Order and Delivery, and calls the Payments capability." />
+
+When an order is placed, the `Fulfillment` policy asks `Inventory` to reserve the items. If they're available, it charges the customer and tells `Order` that the customer has paid. You can follow the arrows to see which parts depend on each other.
+
+A [state machine](./state-machines.md) has its own diagram, which shows how a delivery goes from the warehouse to the customer.
+
 ## Compile-time safety
 
 You can read `checkOut` without wondering whether a method it calls charges the customer's card. With [one import](./getting-started.md#no-side-effects), the compiler checks that your rules are pure. A database call, a request to a payment provider or even a `println` in your rules won't compile.

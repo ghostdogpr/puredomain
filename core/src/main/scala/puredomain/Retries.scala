@@ -7,7 +7,7 @@ import scala.language.experimental.safe
   * the first one. It waits `first` before the second one, then twice as long each time, up to `max`. After the last
   * one, the event goes to `onFailure`:
   * {{{
-  * object Billing extends Policy[Payments] {
+  * object Billing extends Policy(Payments, Order) {
   *   override val retries = Retries(attempts = 5, first = 1.second, max = 1.minute)
   *   ...
   * }

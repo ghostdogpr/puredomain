@@ -43,11 +43,11 @@ object Tracking extends View[String, List[String]] {
   val on = from(Parcel) { case (id, event) => at(id)(_ :+ event.toString) }
 }
 
-object Shipping extends Policy[Carrier] {
+object Shipping extends Policy(Carrier) {
   val on = from(Parcel) { case (id, Parcel.Event.Sent) => Carrier.ship(id) }
 }
 
-object Letters extends Policy[Mailbox] {
+object Letters extends Policy(Mailbox) {
   val on = from(Parcel) { case (id, _) => Mailbox.write(id) }
 }
 

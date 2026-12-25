@@ -15,10 +15,6 @@ private[puredomain] object MachineReader {
   private enum Family(val label: String) {
     case States   extends Family("states")
     case Commands extends Family("commands")
-    case Errors   extends Family("errors")
-
-    // States and commands are told apart by their types, so their cases must be disjoint. Errors only label the graph.
-    def isDisjoint: Boolean = this != Errors
   }
 
   final class Reader[S: Type, C: Type, E: Type](using val q: Quotes) {
@@ -65,7 +61,6 @@ private[puredomain] object MachineReader {
             position(c)
           )
         else if (isGrouping(c)) leaves(c)
-        else if (!family.isDisjoint) List(caseOf(c, t.dealias))
         else if (c.isClassDef && c.flags.is(Flags.Sealed))
           report.errorAndAbort(
             s"${c.name} must be abstract or final, so that each of the ${family.label} is one case.",
@@ -86,7 +81,7 @@ private[puredomain] object MachineReader {
         )
       // A case under two sealed groups is reached twice.
       val cases                              = leaves(symbol).distinctBy(_.symbol).filter(isPossible)
-      if (family.isDisjoint) cases.foreach { c =>
+      cases.foreach { c =>
         cases.find(d => d.symbol != c.symbol && c.tpe <:< d.tpe).foreach { d =>
           report.errorAndAbort(
             s"${c.name} extends ${d.name}, another of the ${family.label}, so that a value of it would be both: each of the ${family.label} must be one case.",
@@ -110,13 +105,6 @@ private[puredomain] object MachineReader {
 
     private val states: List[Case]   = distinctCases(casesOf(TypeRepr.of[S], Family.States), Family.States)
     private val commands: List[Case] = distinctCases(casesOf(TypeRepr.of[C], Family.Commands), Family.Commands)
-    private val errors: List[Case]   = distinctCases(errorsOf(TypeRepr.of[E]), Family.Errors)
-
-    private def errorsOf(t: TypeRepr): List[Case] = union(t).flatMap {
-      case d: TermRef                    => List(Case(d.termSymbol, d))
-      case d if isGrouping(d.typeSymbol) => casesOf(d, Family.Errors)
-      case d                             => List(Case(d.typeSymbol, d))
-    }
 
     private def within(all: List[Case], t: TypeRepr): List[Case] =
       union(t).flatMap(d => all.filter(c => c.tpe <:< d || d <:< c.tpe || applies(c, d))).distinct
@@ -126,14 +114,6 @@ private[puredomain] object MachineReader {
       case _: AppliedType => c.tpe.derivesFrom(d.typeSymbol) && d <:< c.tpe.baseType(d.typeSymbol)
       case _              => false
     }
-
-    // A rejection that no case matches keeps its type as a label, so that the graph never hides it.
-    private def labels(t: TypeRepr): List[String] = union(t).flatMap { d =>
-      within(errors, d) match {
-        case Nil if d <:< TypeRepr.of[E] => List(d.show(using Printer.TypeReprShortCode))
-        case cases                       => cases.map(_.name)
-      }
-    }.distinct
 
     // The compiler ascribes a new enum case to the enum. `peel` removes the ascription, which gives the type of the
     // case.
@@ -170,69 +150,24 @@ private[puredomain] object MachineReader {
       case cases => cases
     }
 
-    // Inlining binds arguments to vals, or to defs when they are by-name. These are followed back to the argument.
-    private def rejections(body: Tree): List[String] = {
-      val abort                                                      = TypeRepr.of[Abort[?]].typeSymbol
-      val either                                                     = TypeRepr.of[Either[?, ?]].typeSymbol
-      val nodes                                                      = trees(body)
-      // A call of an inline rule is a function whose body is the rule's, applied to the capabilities of the caller.
-      def parametersOf(function: Term): List[Symbol]                 = peel(function) match {
-        case Inlined(_, _, e) => parametersOf(e)
-        case Lambda(ps, _)    => ps.map(_.symbol)
-        case _                => Nil
+    private def uses(tree: Tree, capabilities: Set[Symbol]): Boolean = {
+      val nodes                         = trees(tree)
+      def isAbortOfNothing(t: TypeRepr) = t.widenByName.dealias match {
+        case AppliedType(abort, List(error)) => abort.typeSymbol == TypeRepr.of[Abort[?]].typeSymbol && error <:< TypeRepr.of[Nothing]
+        case _                               => false
       }
-      val proxies                                                    = nodes.flatMap {
-        case Apply(Select(function, "apply"), args)                           => parametersOf(function).zip(args)
-        case v @ ValDef(_, _, Some(rhs)) if !v.symbol.flags.is(Flags.Mutable) => List(v.symbol -> rhs)
-        case d @ DefDef(_, Nil, _, Some(rhs))                                 => List(d.symbol -> rhs)
-        case _                                                                => Nil
-      }.toMap
-      // What functions inside the body receive, such as an Abort whose rejections are handled there.
-      val received                                                   = nodes.collect { case d: DefDef => d.termParamss.flatMap(_.params.map(_.symbol)) }.flatten.toSet
-      def resolve(t: Term): Term                                     = peel(t) match {
-        case ref: Ident => proxies.get(ref.symbol).fold(ref)(resolve)
-        case other      => other
-      }
-      def isReceived(t: Term): Boolean                               = received(resolve(t).symbol)
-      def isLocal(method: Term): Boolean                             = method match {
-        case Select(receiver, _) => isReceived(receiver)
-        case TypeApply(fn, _)    => isLocal(fn)
-        case _                   => false
-      }
-      def abortsOf(method: TypeRepr, args: List[Term]): List[String] = method.widen match {
-        case MethodType(_, params, result) =>
-          params
-            .map(_.widenByName.dealias)
-            .zip(args)
-            .collect { case (AppliedType(tycon, List(x)), arg) if tycon.typeSymbol == abort && !isReceived(arg) => labels(x) }
-            .flatten ++ abortsOf(result, args.drop(params.size))
-        case _                             => Nil
-      }
-      // A method can call itself, so each is followed once.
-      def errorsIn(t: Term, seen: Set[Symbol]): List[String]         = leaves(t).flatMap { leaf =>
-        caseFor(errors, leaf.term).map(_.name).map(List(_)).getOrElse {
-          val error = peel(leaf.term)
-          proxies.get(error.symbol).filterNot(_ => seen(error.symbol)).fold(labels(error.tpe.widen))(errorsIn(_, seen + error.symbol))
-        }
-      }
-      nodes.flatMap {
-        case Apply(fn, _) if fn.symbol.owner == abort && isLocal(fn)                => Nil
-        case Apply(fn, _ :+ last) if fn.symbol.owner == abort                       =>
-          // The branches of an `if` can be a Left and a Right, whose union has no type arguments.
-          if (fn.symbol.name == "extractEither") union(resolve(last).tpe.widen).map(_.baseType(either)).flatMap {
-            case AppliedType(_, List(left, _)) => labels(left)
-            case _                             => Nil
-          }
-          else errorsIn(last, Set.empty)
-        case Apply(Select(function, "apply"), _) if parametersOf(function).nonEmpty => Nil
-        case Apply(fn, args)                                                        => abortsOf(fn.tpe, args)
-        case Unapply(fn, givens, _)                                                 =>
+      // A method that takes an Abort[Nothing] can't reject.
+      val harmless                      = nodes.collect {
+        case Apply(fn, args) =>
           fn.tpe.widen match {
-            case MethodType(_, _, result) => abortsOf(result, givens)
+            case MethodType(_, params, _) => args.zip(params).collect { case (arg, param) if isAbortOfNothing(param) => peel(arg) }
             case _                        => Nil
           }
-        case _                                                                      => Nil
-      }.distinct
+      }.flatten
+      nodes.exists {
+        case ref: Ident => capabilities.contains(ref.symbol) && !harmless.contains(ref)
+        case _          => false
+      }
     }
 
     private def trees(t: Tree): List[Tree] = new TreeAccumulator[List[Tree]] {
@@ -336,11 +271,11 @@ private[puredomain] object MachineReader {
     ): Expr[Machine[S, C, E, Ev, Ctx, Id]] = {
       val (capabilities, current, outers) = transitions(cases.asTerm)
       // Guards and patterns run before a transition is chosen, so they can't reject.
-      val effects                         = Set(capabilities.writer, capabilities.deadlines)
+      val effects                         = Set(capabilities.abort, capabilities.writer, capabilities.deadlines)
       for {
         cd           <- outers.map(_.state) ++ outers.flatMap(_.commands)
         (part, tree) <- cd.guard.map(("A guard", _)).toList :+ ("A pattern", cd.pattern)
-        if rejections(tree).nonEmpty || trees(tree).exists(t => effects.contains(t.symbol))
+        if uses(tree, effects)
       } report.error(
         s"$part can't reject the command, emit an event, schedule a command or run a transition, since it only decides whether the case applies: do it in the transition.",
         tree.pos
@@ -362,8 +297,7 @@ private[puredomain] object MachineReader {
                 ic.pos,
                 matchesOf(commands, TypeRepr.of[C], commands)(ic.pattern),
                 ic.guard.map(oneLine),
-                go.flatMap(targets).map(c => Some(c.name)) ++ stay.map(_ => None),
-                rejections(ic.rhs)
+                go.flatMap(targets).map(c => Some(c.name)) ++ stay.map(_ => None)
               )
             }
           )
@@ -405,7 +339,7 @@ private[puredomain] object MachineReader {
 
   given ToExpr[Graph.Transition] with {
     def apply(t: Graph.Transition)(using Quotes): Expr[Graph.Transition] =
-      '{ Graph.Transition(${ Expr(t.from) }, ${ Expr(t.command) }, ${ Expr(t.to) }, ${ Expr(t.rejections) }, ${ Expr(t.conditions) }) }
+      '{ Graph.Transition(${ Expr(t.from) }, ${ Expr(t.command) }, ${ Expr(t.to) }, ${ Expr(t.conditions) }) }
   }
 
   given ToExpr[Graph] with {

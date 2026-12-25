@@ -288,11 +288,11 @@ class PoliciesSpec extends munit.FunSuite {
     )
   }
 
-  test("a policy that sends a command to an aggregate that the model doesn't list fails to handle its event") {
-    val runtime = TestRuntime(Model(Referral)(Bonus))
-    runtime.send(Referral("ann", Referral.Command.Refer(List("bob"))))
-    runtime.advance(1.hour)
-    assertEquals(runtime.deadLetters.map(_.error), List("java.lang.IllegalArgumentException: Points isn't listed by the model."))
+  test("a runtime fails when its model doesn't list an aggregate that a policy sends commands to") {
+    assertEquals(
+      intercept[IllegalArgumentException](TestRuntime(Model(Referral)(Bonus))).getMessage,
+      "Bonus sends commands to Points. Add Points to this model."
+    )
   }
 
   test("a policy can't send a command once it has handled the event, or failed to") {
@@ -330,12 +330,12 @@ class PoliciesSpec extends munit.FunSuite {
   }
 }
 
-object `Add mail` extends Policy[Mail] {
+object `Add mail` extends Policy(Mail) {
   val on = from(Task) { case (task, Task.Event.Added) => Mail.write(task, "added") }
 }
 
 // Pays each refund in two transfers, through a method.
-object Halves extends Policy[(Transfers, Notices)] {
+object Halves extends Policy(Transfers, Notices) {
   private def pay(refund: String, half: String, amount: Int): Handling[Unit] = {
     Transfers.transfer(refund, amount)(using key(half)): Unit
     Notices.tell(refund, s"refunded $amount")(using key(half))
@@ -348,7 +348,7 @@ object Halves extends Policy[(Transfers, Notices)] {
   }
 }
 
-object Duplicates extends Policy[Unit] {
+object Duplicates extends Policy(Refund) {
   val on = from(Refund) {
     case (refund, Refund.Event.Asked(amount)) =>
       send(Refund(refund, Refund.Command.Settle("t-1")))
@@ -357,7 +357,7 @@ object Duplicates extends Policy[Unit] {
   }
 }
 
-object `Count mail` extends Policy[Mail] {
+object `Count mail` extends Policy(Mail) {
   val on = from(Task) { case (task, Task.Event.Added) => Mail.write(task, "counted") }
 }
 
@@ -365,7 +365,7 @@ trait FastMail extends Mail
 
 object FastMail extends Capability[FastMail]
 
-object Express extends Policy[(Mail, FastMail)] {
+object Express extends Policy(Mail, FastMail) {
   val on = from(Task) {
     case (task, Task.Event.Added) =>
       Mail.write(task, "added")

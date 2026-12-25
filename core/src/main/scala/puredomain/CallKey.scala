@@ -24,5 +24,5 @@ final class CallKey(val key: String) {
 object CallKey {
 
   // Inline, so that a `send` outside a policy only fails with its own error.
-  inline given handling: CallKey = summonInline[Policy.Job].key
+  inline given handling: CallKey = summonInline[Policy.Job[Nothing]].key
 }

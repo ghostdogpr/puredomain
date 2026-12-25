@@ -53,7 +53,7 @@ object Schedule extends Aggregate[AirportCode, Unit] {
   }
 }
 
-object Dispatch extends Policy[Unit] {
+object Dispatch extends Policy(Flight) {
   val on = from(Schedule) {
     case (_, Schedule.Event.Planned(flight, plan)) =>
       send(Flight(flight, Flight.Command.Announce(plan, Seat.all)), Tower)

@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 586 186" role="img" aria-labelledby="title desc">
+  <title id="title">The parts of the tennis club</title>
+  <desc id="desc">The Lesson aggregate sends its events to the MyLessons view and to the ConfirmBookings policy, which calls the Mail capability.</desc>
+  <style>
+    .background { fill: #ffffff }
+    text { font: 600 17px system-ui, sans-serif; text-anchor: middle; fill: #1d1a16 }
+    .kind { font-weight: 400; font-size: 13px }
+    .aggregate { fill: #ffe08a; stroke: #b8860b }
+    .policy { fill: #d9c2f0; stroke: #7e57b5 }
+    .view { fill: #bfe3b4; stroke: #4a8b35 }
+    .capability { fill: #f7c0cb; stroke: #c0566e }
+    @media (prefers-color-scheme: dark) {
+      .background { fill: #1b1b1f }
+      text { fill: #f2f2f4 }
+      .aggregate { fill: #453812; stroke: #c9992a }
+      .policy { fill: #3a2c52; stroke: #a07bd3 }
+      .view { fill: #213720; stroke: #63ac4a }
+      .capability { fill: #4c2731; stroke: #d5748a }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0 0 8 4 0 8Z" fill="#81868c"/>
+    </marker>
+  </defs>
+
+  <rect class="background" width="100%" height="100%" rx="8"/>
+  <g stroke="#81868c" stroke-width="1.6" fill="none">
+    <path d="M77 66V50Q77 40 87 40H237" marker-end="url(#arrow)"/>
+    <path d="M77 120V136Q77 146 87 146H210" marker-end="url(#arrow)"/>
+    <path d="M403 146H463" marker-end="url(#arrow)"/>
+  </g>
+
+  <rect class="aggregate" x="9" y="66" width="136" height="54"/>
+  <text x="77" y="90">Lesson</text>
+  <text x="77" y="108" class="kind">aggregate</text>
+  <rect class="view" x="240" y="13" width="136" height="54"/>
+  <text x="308" y="37">MyLessons</text>
+  <text x="308" y="55" class="kind">view</text>
+  <path class="policy" d="M213 146 229 119H387L403 146 387 173H229Z"/>
+  <text x="308" y="143">ConfirmBookings</text>
+  <text x="308" y="161" class="kind">policy</text>
+  <rect class="capability" x="466" y="119" width="110" height="54" rx="27"/>
+  <text x="521" y="143">Mail</text>
+  <text x="521" y="161" class="kind">capability</text>
+</svg>

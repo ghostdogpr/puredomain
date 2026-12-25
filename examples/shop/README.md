@@ -144,23 +144,52 @@ $ docker compose down --volumes
 
 To see what happens when two customers want the last item, try [the checkout walkthrough](../../docs/shop.md).
 
+## Shop diagram
+
+The [model of the shop](domain/src/main/scala/shop/Shop.scala) generates this diagram with `Shop.mermaid`. An aggregate sends its events to views and policies. A policy calls capabilities, and sends commands to aggregates.
+
+```mermaid
+flowchart LR
+  Inventory["Inventory<br><small>aggregate</small>"]:::aggregate
+  Order["Order<br><small>aggregate</small>"]:::aggregate
+  Delivery["Delivery<br><small>aggregate</small>"]:::aggregate
+  Sales["Sales<br><small>view</small>"]:::view
+  Fulfillment{{"Fulfillment<br><small>policy</small>"}}:::policy
+  Payments(["Payments<br><small>capability</small>"]):::capability
+  Inventory --> Sales
+  Order --> Fulfillment
+  Delivery --> Fulfillment
+  Fulfillment --> Inventory
+  Fulfillment --> Order
+  Fulfillment --> Delivery
+  Fulfillment --> Payments
+  classDef aggregate fill:#ffe08a,stroke:#b8860b,color:#1d1a16
+  classDef policy fill:#d9c2f0,stroke:#7e57b5,color:#1d1a16
+  classDef view fill:#bfe3b4,stroke:#4a8b35,color:#1d1a16
+  classDef capability fill:#f7c0cb,stroke:#c0566e,color:#1d1a16
+```
+
 ## Delivery diagram
 
-The [delivery state machine](domain/src/main/scala/shop/Delivery.scala) generates this diagram with `Delivery.mermaid`. A cross marks a reason to reject a command. A [test](app/src/test/scala/shop/app/ReadmeSpec.scala) keeps the diagram in sync with the code.
+The [delivery state machine](domain/src/main/scala/shop/Delivery.scala) generates this diagram with `Delivery.mermaid`. It shows the commands that change the state of a delivery, and the final states are green. A [test](app/src/test/scala/shop/app/ReadmeSpec.scala) keeps both diagrams in sync with the code.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   [*] --> Waiting
-  Waiting --> Ready : Prepare / ✗ WarehouseOnly
-  Ready --> Packed : Pack / ✗ WarehouseOnly, NoParcels
-  Ready --> Cancelled : Cancel / ✗ WarehouseOnly
-  Packed --> Shipped : Ship / ✗ WarehouseOnly
-  Packed --> Cancelled : Cancel / ✗ WarehouseOnly
-  Shipped --> Received : Receive / ✗ NotYourDelivery
-  Shipped --> Lost : ReportLost / ✗ WarehouseOnly
-  Received --> Returned : Return / ✗ NotYourDelivery, TooLate
+  Waiting --> Ready : Prepare
+  Ready --> Packed : Pack
+  Ready --> Cancelled : Cancel
+  Packed --> Shipped : Ship
+  Packed --> Cancelled : Cancel
+  Shipped --> Received : Receive
+  Shipped --> Lost : ReportLost
+  Received --> Returned : Return
   Returned --> [*]
   Cancelled --> [*]
   Lost --> [*]
+  classDef active fill:#cfe2f7,stroke:#4a7fb5,color:#1d1a16
+  classDef final fill:#bfe3b4,stroke:#4a8b35,color:#1d1a16
+  class Waiting, Ready, Packed, Shipped, Received active
+  class Returned, Cancelled, Lost final
 ```
