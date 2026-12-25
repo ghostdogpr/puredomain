@@ -1,0 +1,72 @@
+# Crucible Air
+
+Crucible Air is the departures of an airline, from Lisbon. A flight leaves every 30 seconds. You can book a seat, wait on standby when a flight is full, and board when the gate opens. Strong winds at the destination delay a flight, and a storm cancels it, with the real weather of the moment. The other passengers are simulated.
+
+![The departures board, a boarding pass with its stamp, and the cabin of a flight that is boarding](screenshot.png)
+
+## Run it
+
+You need JDK 21 or later, sbt and Node.js 22.12 or later. Run these commands from the **root of the repository**.
+
+```console
+$ npm --prefix examples/airport/web ci
+$ npm --prefix examples/airport/web run build
+$ sbt airportApp/run
+```
+
+Then open http://localhost:8080. The environment variable `PORT` changes the port. To work on the page, keep the server running and start `npm run dev` in [`web`](web).
+
+The server keeps the airport in memory, so it starts empty each time. To keep it in Postgres, give the server the URL of an empty database:
+
+```console
+$ docker run --rm --detach --name crucible-air --publish 127.0.0.1:5433:5432 --env POSTGRES_PASSWORD=air postgres:19-alpine
+$ DATABASE_URL='jdbc:postgresql://localhost:5433/postgres?user=postgres&password=air' sbt airportApp/run
+```
+
+Stop the server while flights are open and start it again: the flights go on from where they were. What was due in the meantime, such as a gate to close, is done at once. `docker stop crucible-air` deletes this database.
+
+## Read the rules
+
+Start with [`Flight`](domain/src/main/scala/airport/Flight.scala), the state machine of a flight, and [`Cabin`](domain/src/main/scala/airport/Cabin.scala), its seats and its standby list. [`Schedule`](domain/src/main/scala/airport/Schedule.scala) plans the flights, [`WeatherWatch`](domain/src/main/scala/airport/Weather.scala) asks for the weather, [`Announcements`](domain/src/main/scala/airport/Announcements.scala) tells the passengers, and [`Departures`](domain/src/main/scala/airport/Departures.scala) is the board. [`CrucibleAir`](domain/src/main/scala/airport/CrucibleAir.scala) puts them together.
+
+The [stories](domain/src/test/scala/airport/AirportStories.scala) run these rules with a clock that the test moves. [`Flight.check()`](domain/src/test/scala/airport/AirportRules.scala) goes through every state of a small flight and checks the [invariants](domain/src/main/scala/airport/Flight.scala#L160-L186), such as "two passengers never have the same seat".
+
+The [server](app/src/main/scala/airport/app) has the HTTP endpoints, the simulated passengers, and the calls to the weather and notification services.
+
+## What the service would need without Crucible
+
+- **Two passengers want the last seat.** One [rule](domain/src/main/scala/airport/Flight.scala#L84) refuses the second one. Without Crucible, this check and the write need a lock, a unique constraint, or a version of the row and a new attempt after a conflict.
+- **A gate closes by itself.** The flight [schedules it](domain/src/main/scala/airport/Flight.scala#L121) when boarding starts. Without Crucible, it needs a table of jobs that is written in the same transaction, and a process that runs them.
+- **A flight is delayed when its boarding is already scheduled.** The flight [schedules the new time](domain/src/main/scala/airport/Flight.scala#L110), and a [rule](domain/src/main/scala/airport/Flight.scala#L118) refuses the old one. Without Crucible, the old job has to be found and cancelled, or checked when it runs.
+- **The weather service is down.** The policy [says how many times to try](domain/src/main/scala/airport/Weather.scala#L33), and passengers can book in the meantime. After the last attempt, the flight leaves on time. Without Crucible, it needs a queue, with a count of the attempts and the time of the next one.
+- **A notification is sent again after a failure.** Each passenger's message has [the same key](domain/src/main/scala/airport/Announcements.scala#L34) each time, so the notification service delivers it once. Without Crucible, this key has to be made once and kept with the message.
+- **The server restarts.** Nothing in the domain is about it: a flight is [saved with what it has scheduled](domain/src/main/scala/airport/Flight.scala#L76-L78) and the messages that it has to send. Without Crucible, it needs a table for these messages, an outbox, and code that finds what was left undone.
+
+## Flight diagram
+
+`Flight.mermaid` returns this diagram. A cross marks a reason to reject a command. A [test](app/src/test/scala/airport/app/ReadmeSpec.scala) keeps it in sync with the code.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> Unannounced
+  Unannounced --> Open : Announce / ✗ TowerOnly
+  Open --> Open : Book / ✗ PassengersOnly, AlreadyBooked, NoSuchSeat, SeatTaken
+  Open --> Open : JoinStandby / ✗ PassengersOnly, AlreadyBooked, AlreadyOnStandby, SeatsLeft
+  Open --> Open : GiveUp / ✗ PassengersOnly, NoBooking
+  Open --> Open : RequestWeather / ✗ TowerOnly
+  Open --> Cancelled : ReportWeather [conditions.isStorm] / ✗ TowerOnly
+  Open --> Open : ReportWeather [conditions.isWindy && !plan.isDelayed] / ✗ TowerOnly
+  Open --> Open : ReportWeather [otherwise] / ✗ TowerOnly
+  Open --> Boarding : StartBoarding / ✗ TowerOnly, TooEarly
+  Boarding --> Boarding : Board / ✗ PassengersOnly, NoSeat, AlreadyAboard
+  Boarding --> Boarding : GiveUp / ✗ PassengersOnly, NoBooking, AlreadyAboard
+  Boarding --> GateClosed : CloseGate / ✗ TowerOnly
+  GateClosed --> Departed : Depart / ✗ TowerOnly
+  Departed --> [*]
+  Cancelled --> [*]
+```
+
+## Credits
+
+The weather comes from [Open-Meteo](https://open-meteo.com), under the [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) license. The land of the globe is from [Natural Earth](https://www.naturalearthdata.com).

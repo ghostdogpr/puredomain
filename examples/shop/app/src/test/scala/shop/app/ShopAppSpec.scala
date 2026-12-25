@@ -1,10 +1,11 @@
 package shop.app
 
-import java.net.URI
-import java.net.http.{HttpClient, HttpRequest, HttpResponse}
-import java.time.Duration
-
 import scala.annotation.tailrec
+import scala.concurrent.duration.*
+
+import sttp.client4.*
+import sttp.model.{Method, Uri}
+import sttp.model.Method.{GET, PATCH, POST}
 
 // Each server runs it.
 trait ShopAppSpec extends munit.FunSuite {
@@ -12,23 +13,23 @@ trait ShopAppSpec extends munit.FunSuite {
   // Tests a new shop, whose server keeps it in memory.
   protected def testShop(name: String)(check: Client => Unit): Unit
 
-  private val http = HttpClient.newHttpClient()
+  private val http = DefaultSyncBackend()
 
   // Each call returns the status and the body of the response.
   final class Client(port: Int) {
-    def get(path: String, customer: String = "ann"): (Int, String)                                      = call("GET", path, customer, "")
-    def post(path: String, body: String, customer: String = "ann", key: String = "none"): (Int, String) = call("POST", path, customer, body, key)
-    def patch(path: String, body: String, customer: String = "ann"): (Int, String)                      = call("PATCH", path, customer, body)
+    def get(path: String, customer: String = "ann"): (Int, String)                                      = call(GET, path, customer, "")
+    def post(path: String, body: String, customer: String = "ann", key: String = "none"): (Int, String) = call(POST, path, customer, body, key)
+    def patch(path: String, body: String, customer: String = "ann"): (Int, String)                      = call(PATCH, path, customer, body)
 
-    private def call(method: String, path: String, customer: String, body: String, key: String = "none"): (Int, String) = {
-      val request  = HttpRequest
-        .newBuilder(URI.create(s"http://localhost:$port$path"))
-        .method(method, HttpRequest.BodyPublishers.ofString(body))
-        .timeout(Duration.ofSeconds(10))
-        .header("Customer", customer)
-        .header("Idempotency-Key", key)
-      val response = http.send(request.build(), HttpResponse.BodyHandlers.ofString())
-      (response.statusCode, response.body)
+    private def call(method: Method, path: String, customer: String, body: String, key: String = "none"): (Int, String) = {
+      val response = basicRequest
+        .method(method, Uri.unsafeParse(s"http://localhost:$port$path"))
+        .headers(Map("Customer" -> customer, "Idempotency-Key" -> key))
+        .body(body)
+        .response(asStringAlways)
+        .readTimeout(10.seconds)
+        .send(http)
+      (response.code.code, response.body)
     }
   }
 

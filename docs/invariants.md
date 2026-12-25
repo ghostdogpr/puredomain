@@ -8,7 +8,7 @@ Declare invariants on the aggregate. Crucible checks them **only in tests**. In 
 
 Use `onState` when you can tell whether a state is valid just by looking at it. Use `onCommand` when you need to compare what changed. Use `onEvent` when you care about the facts the aggregate reported.
 
-Here's how you could use all three in the shop's [`Inventory`](https://github.com/ghostdogpr/crucible/blob/main/examples/domain/src/main/scala/shop/Inventory.scala). Each instance tracks one product. Its `total` counts both available stock and boxes set aside for orders.
+Here's how you could use all three in the shop's [`Inventory`](https://github.com/ghostdogpr/crucible/blob/main/examples/shop/domain/src/main/scala/shop/Inventory.scala). Each instance tracks one product. Its `total` counts both available stock and boxes set aside for orders.
 
 ```scala ignore
 override val invariants = List(
@@ -38,7 +38,7 @@ Both `onCommand` and `onEvent` can read `id`, `context`, `now` and all the `even
 
 ## Searching for a violation
 
-[`TestRuntime`](./testing.md#checking-invariants) checks the commands you send in a test. To have the testkit choose the commands and their order, call `check` on an aggregate or a model. Here's how the [shop's test](https://github.com/ghostdogpr/crucible/blob/main/examples/domain/src/test/scala/shop/ShopRules.scala) checks the whole model.
+[`TestRuntime`](./testing.md#checking-invariants) checks the commands you send in a test. To have the testkit choose the commands and their order, call `check` on an aggregate or a model. Here's how the [shop's test](https://github.com/ghostdogpr/crucible/blob/main/examples/shop/domain/src/test/scala/shop/ShopRules.scala) checks the whole model.
 
 ```scala ignore
 import crucible.testkit.*

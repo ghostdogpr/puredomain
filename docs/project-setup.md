@@ -30,7 +30,7 @@ lazy val app = project.in(file("app")).dependsOn(domain).settings(
 )
 ```
 
-The [example shop](https://github.com/ghostdogpr/crucible/tree/main/examples) illustrates what belongs in each source directory.
+The [example shop](https://github.com/ghostdogpr/crucible/tree/main/examples/shop) illustrates what belongs in each source directory.
 
 | Directory | What to put there |
 | --- | --- |

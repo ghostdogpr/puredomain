@@ -4,7 +4,7 @@
 
 You can use it to record when something happened or check whether a time limit has passed. With `schedule`, you can also arrange for a command to run later.
 
-The [example shop](https://github.com/ghostdogpr/crucible/tree/main/examples/domain/src/main/scala/shop) checks whether a return falls within 14 days of delivery. It also schedules the cancellation of unpaid orders to release reserved stock.
+The [example shop](https://github.com/ghostdogpr/crucible/tree/main/examples/shop/domain/src/main/scala/shop) checks whether a return falls within 14 days of delivery. It also schedules the cancellation of unpaid orders to release reserved stock.
 
 ## Reading the clock
 

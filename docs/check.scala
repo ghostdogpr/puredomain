@@ -11,10 +11,10 @@ import com.kubuszok.scalaclimdspec.testSnippets
 
 // Checks the Scala code of the pages. The blocks with a file name, such as `[Account.scala]`, are the complete example of
 // their page, which scala-cli-md-spec compiles and tests with Scala CLI. The other blocks must be excerpts of the example
-// of a page or of the shop in `examples/domain`, unless they are marked with `ignore`.
+// of a page or of the shop in `examples/shop/domain`, unless they are marked with `ignore`.
 @main def check(version: String): Unit = {
   val pages  = (Path.of("README.md") :: list("docs", ".md")).map(Page.read)
-  val shop   = list("examples/domain/src/main/scala/shop", ".scala").map(path => Page.lines(Files.readString(path)))
+  val shop   = list("examples/shop/domain/src/main/scala/shop", ".scala").map(path => Page.lines(Files.readString(path)))
   val files  = shop ++ pages.flatMap(_.files)
   val errors = pages.flatMap(_.errors(files))
   errors.foreach(println)

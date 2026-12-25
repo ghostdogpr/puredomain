@@ -45,7 +45,7 @@ Each command commits independently. If a second command in the block fails, the 
 
 ## Retrying a request
 
-The order id (`"42"`) identifies the order. The command id (`"req-7"`) identifies one attempt by the customer to check out. Generate it once per request and keep it across network retries. The [shop server](https://github.com/ghostdogpr/crucible/blob/main/examples/app/src/main/scala/shop/app/Endpoints.scala) takes it from the `Idempotency-Key` header.
+The order id (`"42"`) identifies the order. The command id (`"req-7"`) identifies one attempt by the customer to check out. Generate it once per request and keep it across network retries. The [shop server](https://github.com/ghostdogpr/crucible/blob/main/examples/shop/app/src/main/scala/shop/app/Endpoints.scala) takes it from the `Idempotency-Key` header.
 
 Suppose Ann tried to check out an empty order, then added tea. What happens if the client sends checkout again?
 
@@ -117,7 +117,7 @@ def runPostgres(config: HikariConfig, payments: Payments)(
   }
 ```
 
-The [shop's settings](https://github.com/ghostdogpr/crucible/blob/main/examples/app/src/main/scala/shop/app/Settings.scala) show how to configure the pool from environment variables.
+The [shop's settings](https://github.com/ghostdogpr/crucible/blob/main/examples/shop/app/src/main/scala/shop/app/Settings.scala) show how to configure the pool from environment variables.
 
 ### Choosing table names
 
@@ -135,7 +135,7 @@ Changing these arguments doesn't move any data. The store creates empty tables f
 
 ## Ox
 
-With Ox, register the runtime with `useCloseableInScope` in the application's `Ox` scope. The [direct shop server](https://github.com/ghostdogpr/crucible/blob/main/examples/app/direct/src/main/scala/shop/app/ShopApp.scala) acquires the pool, runtime and server in that order so they close in reverse order.
+With Ox, register the runtime with `useCloseableInScope` in the application's `Ox` scope. The [direct shop server](https://github.com/ghostdogpr/crucible/blob/main/examples/shop/app/direct/src/main/scala/shop/app/ShopApp.scala) acquires the pool, runtime and server in that order so they close in reverse order.
 
 Policies run on the runtime's own threads. If a capability needs to fork work, open a scope with `supervised` inside the capability.
 
@@ -154,6 +154,6 @@ val checkout = ZIO.serviceWithZIO[ZioRuntime[Shop]] { shop =>
 }
 ```
 
-The effect's error channel includes `Order.CheckoutError`, `IdReuse` and `RuntimeFailure`. The [ZIO shop server](https://github.com/ghostdogpr/crucible/blob/main/examples/app/zio/src/main/scala/shop/app/ShopApp.scala) provides the layer for the lifetime of the server.
+The effect's error channel includes `Order.CheckoutError`, `IdReuse` and `RuntimeFailure`. The [ZIO shop server](https://github.com/ghostdogpr/crucible/blob/main/examples/shop/app/zio/src/main/scala/shop/app/ShopApp.scala) provides the layer for the lifetime of the server.
 
-Inside a capability called by a ZIO policy, import `crucible.runtime.await` and use `.await` to run a `Task`. The [shop's payment adapter](https://github.com/ghostdogpr/crucible/blob/main/examples/app/zio/src/main/scala/shop/app/Bank.scala) uses it to wait for the bank's answer.
+Inside a capability called by a ZIO policy, import `crucible.runtime.await` and use `.await` to run a `Task`. The [shop's payment adapter](https://github.com/ghostdogpr/crucible/blob/main/examples/shop/app/zio/src/main/scala/shop/app/Bank.scala) uses it to wait for the bank's answer.
