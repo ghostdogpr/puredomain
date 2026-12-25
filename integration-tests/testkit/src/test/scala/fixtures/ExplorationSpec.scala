@@ -225,6 +225,14 @@ class ExplorationSpec extends munit.FunSuite {
     )
   }
 
+  test("exploring a state machine reports once a transition that several of its cases make") {
+    given Sample[Review.Command] = Sample(Review.Command.Publish)
+    assertEquals(
+      Review.explore().summary,
+      "Review 0: reached 1 state with the supplied samples. No new states after 0 commands. Never reached: state In review, state On hold: legal, state Published, Draft --Submit--> In review, In review --Hold--> On hold: legal, In review --Publish--> Published, On hold: legal --Publish--> Published."
+    )
+  }
+
   test("exploring ends when no command leads to a new state") {
     assertEquals(Review.explore().summary, "Review 0: reached 5 states with the supplied samples. No new states after 2 commands.")
   }

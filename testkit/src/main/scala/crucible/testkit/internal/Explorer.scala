@@ -41,7 +41,7 @@ object Explorer {
     // The invariants about a state hold in the known ones, so only the others are checked there.
     val invariants = aggregate.invariants
     val onSteps    = invariants.filterNot(_.isOnState)
-    val moves      = machine.toList.flatMap(_.graph.transitions.flatMap(t => t.to.map((t.from, t.command, _))))
+    val moves      = machine.toList.flatMap(_.graph.transitions.flatMap(t => t.to.map((t.from, t.command, _)))).distinct
     val kinds      = if (machine.isEmpty) commands.values.map(nameOf).distinct else Nil
     // The transitions of a machine not taken yet, or else the commands not accepted yet. Several threads remove them.
     val missed     = ConcurrentHashMap.newKeySet[(String, String, String) | String]()

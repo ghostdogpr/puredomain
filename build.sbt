@@ -225,7 +225,7 @@ lazy val testSettings = Def.settings(
   // Hides the failures that the tests cause.
   Test / javaOptions ++= Seq(
     "-Djava.util.logging.config.file=/dev/null",
-    "--sun-misc-unsafe-memory-access=allow",
     "--enable-native-access=ALL-UNNAMED"
-  )
+  ),
+  Test / javaOptions ++= Def.uncached(Option.when(scala.util.Properties.isJavaAtLeast(23))("--sun-misc-unsafe-memory-access=allow"))
 )
