@@ -231,6 +231,10 @@ Finish `Club.scala` with a **model** that lists the parts that run together. The
 val Club = Model(Lesson)(MyLessons, ConfirmBookings)
 ```
 
+You can now see the whole club at once. `Club.mermaid` returns this diagram as [Mermaid](https://mermaid.js.org) text, which GitHub can render.
+
+<img src="./images/club.svg" width="586" style="margin: 1.5rem auto" alt="Lesson sends its events to the MyLessons view and to the ConfirmBookings policy, which calls the Mail capability." />
+
 `Lesson.check()` explored the rules of a single lesson. Let's now test what Ann and Ben see. `TestRuntime` runs the model in memory. Add `import puredomain.CallKey` at the top of `ClubSpec.test.scala`. Inside `ClubSpec`, add an implementation of `Mail` that records each confirmation.
 
 ```scala
