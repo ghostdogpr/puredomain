@@ -42,6 +42,27 @@ jobs:
           # The runner is thrown away, so the containers need no cleaner, whose image is one more to pull from Docker Hub.
           TESTCONTAINERS_RYUK_DISABLED: "true"
 
+  airport-page:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: examples/airport/web
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: examples/airport/web/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Check the page
+        run: npm run check
+      - name: Build the page
+        run: npm run build
+
   docs:
     runs-on: ubuntu-24.04
     steps:
