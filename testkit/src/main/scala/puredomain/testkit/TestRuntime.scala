@@ -5,6 +5,7 @@ import java.time.Instant
 import scala.annotation.{tailrec, unused}
 
 import puredomain.{Decider, Duration, Model, Query, Request, Subscriber, View}
+import puredomain.internal.Handler
 import puredomain.runtime.{DeadLetter, Formats, IdReuse, InMemoryStore, Store}
 import puredomain.runtime.internal.Engine
 
@@ -96,17 +97,17 @@ object TestRuntime {
     * `capabilities` that implements it. The codecs of the model are derived as for a [[puredomain.runtime.Runtime]]. It
     * throws an exception that names each problem when the model can't run, such as when a capability is missing.
     */
-  def apply[G <: Decider, W <: Subscriber](model: Model[G, W], capabilities: Any*)(
+  def apply[G <: Handler, W <: Subscriber](model: Model[G, W], capabilities: Any*)(
     using formats: Formats[G, W]
   ): TestRuntime[model.type] =
     new TestRuntime[model.type]((store, clock) => new Engine(model, store, formats, capabilities, clock, isTest = true))
 
-  extension [G <: Decider, W <: Subscriber](runtime: TestRuntime[? <: Model[G, W]]) {
+  extension [G <: Handler, W <: Subscriber](runtime: TestRuntime[? <: Model[G, W]]) {
 
     /**
       * Sends `request` with `context`, and returns its reply or its rejection.
       */
-    def send[D <: Decider, E, A, C](request: Request[D, E, A], context: C)(
+    def send[D <: Handler, E, A, C](request: Request[D, E, A], context: C)(
       using @unused listed: Model.Lists[G, D],
       reads: Model.Reads[request.aggregate.Context, C]
     ): Either[E, A] =
@@ -117,7 +118,7 @@ object TestRuntime {
       * applied again and has the same outcome. If the `id` was used for another command or with another context, it is
       * rejected with an [[puredomain.runtime.IdReuse]].
       */
-    def send[D <: Decider, E, A, C](request: Request[D, E, A], context: C, id: String)(
+    def send[D <: Handler, E, A, C](request: Request[D, E, A], context: C, id: String)(
       using @unused listed: Model.Lists[G, D],
       reads: Model.Reads[request.aggregate.Context, C]
     ): Either[E | IdReuse, A] =
@@ -126,7 +127,7 @@ object TestRuntime {
     /**
       * Sends `request` to an aggregate that reads no context.
       */
-    def send[D <: Decider, E, A](request: Request[D, E, A])(
+    def send[D <: Handler, E, A](request: Request[D, E, A])(
       using @unused listed: Model.Lists[G, D],
       reads: Model.Reads[request.aggregate.Context, Unit]
     ): Either[E, A] =
@@ -135,7 +136,7 @@ object TestRuntime {
     /**
       * Sends `request` once, to an aggregate that reads no context.
       */
-    def send[D <: Decider { type Context = Unit }, E, A](request: Request[D, E, A], id: String)(
+    def send[D <: Handler { type Context = Unit }, E, A](request: Request[D, E, A], id: String)(
       using @unused listed: Model.Lists[G, D]
     ): Either[E | IdReuse, A] =
       runtime.send(request, (), id)
@@ -172,7 +173,7 @@ object TestRuntime {
     ): Inspection[request.aggregate.State, E, A, request.aggregate.Event] = {
       val target   = runtime.engine.instancesOf(request.aggregate)
       val before   = target.state(request.id)
-      val decision = request.aggregate.run(before, target.callOf(reads.context(context), request.id))(request.decide)
+      val decision = request.aggregate.run(before, target.callOf(reads.context(context), request.id))(request.decision.decide)
       Inspection(before, decision.outcome, decision.after, decision.events)
     }
 

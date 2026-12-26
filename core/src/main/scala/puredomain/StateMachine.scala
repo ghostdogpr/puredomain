@@ -1,6 +1,6 @@
 package puredomain
 
-import scala.annotation.publicInBinary
+import scala.annotation.{implicitNotFound, publicInBinary, unused}
 import scala.language.experimental.safe
 
 import purelogic.{Abort, Reader, StateReader, Writer}
@@ -111,13 +111,39 @@ trait StateMachine[I, C] extends StateKeeper {
   final def apply(id: Id, command: Command)(
     using rejections: StateMachine.Rejections[Error, ?]
   ): Request[this.type, NotAllowed | rejections.Type, Unit] =
-    new Request[this.type, NotAllowed | rejections.Type, Unit](this)(id, command) {
-      def decide: aggregate.Stored[NotAllowed | rejections.Type, Unit] = {
-        def notAllowed = NotAllowed(state, this.command)
-        val errors     = new Abort[Error] { def fail(error: Error): Nothing = purelogic.fail(rejections.of(error, notAllowed)) }
-        purelogic.State.set(machine.decide(summon, this.command, errors, summon, summon, summon).getOrElse(fail(notAllowed)))
+    new Request(this)(
+      id,
+      command,
+      new RequestDecision[NotAllowed | rejections.Type, Unit] {
+        def decide: Stored[NotAllowed | rejections.Type, Unit] = {
+          def notAllowed = NotAllowed(state, command)
+          val errors     = new Abort[Error] { def fail(error: Error): Nothing = purelogic.fail(rejections.of(error, notAllowed)) }
+          purelogic.State.set(machine.decide(summon, command, errors, summon, summon, summon).getOrElse(fail(notAllowed)))
+        }
       }
-    }
+    )
+
+  /**
+    * The instance `id`, inside a [[Transaction]] whose header names this state machine.
+    */
+  final def apply(id: Id)(using @implicitNotFound(Transaction.unnamed) scope: Transaction.Scope[this.type]): OpenInstance =
+    new OpenInstance(scope.open(this)(id))
+
+  /**
+    * An instance of this state machine inside a [[Transaction]].
+    */
+  final class OpenInstance private[StateMachine] (instance: RuntimeInstance) extends InstanceOperations(instance) {
+
+    /**
+      * Handles `command` with the `context` that the state machine reads. A rejection rejects the whole transaction.
+      */
+    def handle[C](command: Command, context: C = ())(
+      using @unused scope: Transaction.Scope[Nothing],
+      reads: Model.Reads[Context, C],
+      rejections: StateMachine.Rejections[Error, ?]
+    )(using abort: Abort[NotAllowed | rejections.Type]): Unit =
+      abort.extractEither(instance.send(StateMachine.this.apply(instance.id, command), reads.context(context)))
+  }
 
   final override private[puredomain] def machineOf: Option[Machine[State, Command, ?, ?, ?, ?]] = Some(machine)
 

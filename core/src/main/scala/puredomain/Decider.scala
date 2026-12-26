@@ -2,22 +2,20 @@ package puredomain
 
 import java.time.Instant
 
-import scala.annotation.implicitNotFound
+import scala.annotation.{implicitNotFound, unused}
 import scala.language.experimental.safe
 import scala.util.{Failure, Success, Try}
 
 import purelogic.{Abort, Reader, StateReader, Writer}
 
-import puredomain.internal.{Call, Deadline, Machine}
+import puredomain.internal.{Call, Deadline, Handler, Machine}
 
 /**
   * The common parent of [[Aggregate]], [[EventSourced]] and [[StateMachine]], which a model lists and a runtime runs.
   * This documentation calls all three aggregates.
   */
-trait Decider extends caps.Pure {
-  type Id
+trait Decider extends Handler {
   type State
-  type Context
 
   /**
     * The events that the commands emit, usually an enum. Leave it out if there are none.
@@ -131,6 +129,8 @@ trait Decider extends caps.Pure {
   private[puredomain] type Stored[+E, +A] =
     (purelogic.State[State], Abort[E], Reader[Call[Context, Id]], Writer[Event], Writer[Deadline[AnyCommand]]) ?-> A
 
+  private[puredomain] trait RequestDecision[+E, +A] extends caps.Pure { def decide: Stored[E, A] }
+
   // After a rejection, `after` is `state`, and there are no events and no deadlines.
   final private[puredomain] def run[E, A](state: State, call: Call[Context, Id])(
     body: Stored[E, A]
@@ -143,6 +143,37 @@ trait Decider extends caps.Pure {
       case Right((deadlines, (events, (after, reply)))) => (Right(reply), after, events, deadlines)
       case Left(rejection)                              => (Left(rejection), state, Vector.empty, Vector.empty)
     }
+
+  // What a runtime keeps for an instance while it decides commands on it.
+  private[puredomain] trait RuntimeInstance {
+    def id: Id
+    def state: State
+    def send[E, A](request: Request[?, E, A] { val aggregate: Decider.this.type }, context: Context): Either[E, A]
+  }
+
+  /**
+    * What the instances of all aggregates can do inside a [[Transaction]].
+    */
+  abstract class InstanceOperations private[puredomain] (instance: RuntimeInstance) {
+
+    /**
+      * The state, with the changes that the transaction has already made.
+      */
+    final def state(using @unused scope: Transaction.Scope[Nothing]): State = instance.state
+
+    /**
+      * Rejects the transaction if `rule` rejects this instance, with the `context` that its aggregate reads:
+      * {{{
+      * payer.ensure(Account.canWithdraw(amount))
+      * order.ensure(Order.mustBeCustomer, customer)
+      * }}}
+      */
+    final def ensure[E, C](rule: Rule[E], context: C = ())(
+      using scope: Transaction.Scope[Nothing],
+      reads: Model.Reads[Context, C],
+      abort: Abort[E]
+    ): Unit = abort.extractEither(answer(instance.state, new Call(reads.context(context), instance.id, scope.now))(rule))
+  }
 
   private[puredomain] def machineOf: Option[Machine[State, AnyCommand, ?, ?, ?, ?]] = None
 

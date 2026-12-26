@@ -101,6 +101,4 @@ The more rules you have, and the more often they change, the more valuable it be
 
 You can start with a single [aggregate](./aggregates.md). As your application grows, PureDomain can also take care of concurrency, deadlines, persistence and coordination with external services.
 
-There are two trade-offs to consider. A command changes one aggregate instance at a time, and you read data by id or through predefined views. If your application mostly reads and writes records, there's less to gain.
-
 [Get started](./getting-started.md) with a bank account or see how to [model a booking system](./modelling.md).

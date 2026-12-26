@@ -26,9 +26,11 @@ object Document extends Aggregate[String, Editor] {
       update(_.edit(context.name))
       state.editors
     case Command.Lock =>
-      ensure(context.admin, NotAdmin(context.name))
+      mustBeAdmin
       update(_.lock)
   }
+
+  def mustBeAdmin: Rule[NotAdmin] = ensure(context.admin, NotAdmin(context.name))
 
   def hasEdited(document: Id): Query[Nothing, Boolean] = query(document) {
     state.editors.contains(context.name)

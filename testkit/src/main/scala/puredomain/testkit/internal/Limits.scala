@@ -46,7 +46,7 @@ object Limits {
 
     // Returns nothing if the command is rejected, and no state if it breaks a rule or throws.
     def run(from: Visit, send: Send): Option[Option[State]] =
-      Decider.attempt(aggregate.run(from.state, send.call)(aggregate.request(id, send.command).decide)) match {
+      Decider.attempt(aggregate.run(from.state, send.call)(aggregate.request(id, send.command).decision.decide)) match {
         case Failure(error)  =>
           report(from, s"fails with $error", Some(error), show(send))
           Some(None)

@@ -21,13 +21,15 @@ object Snippets {
   // Warnings don't fail the compilation, so that each test sees only the errors it is about.
   private val options = List("-color:never", "-Xcheck-macros")
 
-  def compile(code: String, safe: Boolean = true): List[Error] = {
+  def compile(code: String, safe: Boolean = true): List[Error] = compile(code, if (safe) domainCompiler else applicationCompiler)
+
+  private def compile(code: String, compiler: Compiler): List[Error] = {
     val dir = Files.createTempDirectory("puredomain-snippet")
     try {
       val source   = dir.resolve("Snippet.scala")
       Files.writeString(source, code)
       val reporter = new StoreReporter()
-      (if (safe) domainCompiler else applicationCompiler).compile(source, Files.createDirectory(dir.resolve("out")), reporter)
+      compiler.compile(source, Files.createDirectory(dir.resolve("out")), reporter)
 
       // The reporter keeps the latest error first. As in sbt, an error in inlined code is at the user's inline call.
       def line(pos: SourcePosition): Int =
@@ -36,7 +38,12 @@ object Snippets {
     } finally delete(dir)
   }
 
-  private lazy val domainCompiler      = new Compiler(safeMode :: options)
+  private lazy val domainCompiler      = {
+    val compiler = new Compiler(safeMode :: options)
+    // Scala misses the capabilities of the methods of an instance that the first run of a compiler didn't call.
+    compile(bank(transfer, others = payment), compiler): Unit
+    compiler
+  }
   private lazy val applicationCompiler = new Compiler(options)
 
   // Reused, since loading the libraries is slow.
@@ -110,6 +117,105 @@ object Snippets {
     s"""def value(at: Id): Query[$error, Int] = query(at) {
        |    $answer
        |  }""".stripMargin
+
+  // A model with a transaction, whose `handle` runs `body`.
+  def bank(
+    body: String,
+    header: String = "Account",
+    command: String = "case class Command(from: AccountId, to: AccountId, amount: Int)",
+    others: String = ""
+  ): String =
+    s"""package snippet
+       |
+       |import puredomain.*
+       |
+       |case class AccountId(value: String)
+       |case class SameAccount(account: AccountId)
+       |case class InvalidAmount(amount: Int)
+       |case class Insufficient(balance: BigInt)
+       |case class Closed()
+       |case class Customer(id: String)
+       |
+       |object Account extends Aggregate[AccountId, Unit] {
+       |  case class State(balance: BigInt) {
+       |    def deposit(amount: Int): State  = State(balance + amount)
+       |    def withdraw(amount: Int): State = State(balance - amount)
+       |  }
+       |  enum Command[+E, +A] {
+       |    case Deposit(amount: Int)  extends Command[InvalidAmount, BigInt]
+       |    case Withdraw(amount: Int) extends Command[InvalidAmount | Insufficient, BigInt]
+       |    case Close                 extends Command[Closed, Unit]
+       |  }
+       |  def initial = State(0)
+       |  def isOpen: Rule[Closed] = ensure(state.balance >= 0, Closed())
+       |  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
+       |    case Command.Deposit(amount)  =>
+       |      ensure(amount > 0, InvalidAmount(amount))
+       |      update(_.deposit(amount))
+       |      state.balance
+       |    case Command.Withdraw(amount) =>
+       |      ensure(amount > 0, InvalidAmount(amount))
+       |      ensure(state.balance >= amount, Insufficient(state.balance))
+       |      update(_.withdraw(amount))
+       |      state.balance
+       |    case Command.Close            => isOpen
+       |  }
+       |}
+       |
+       |object Order extends EventSourced[String, Customer] {
+       |  case class State()
+       |  enum Command[+E, +A] { case Pay extends Command[Nothing, Unit] }
+       |  def initial = State()
+       |  def evolve(state: State, event: Event) = state
+       |  def isCustomer: Rule[Closed] = ensure(context.id == id, Closed())
+       |  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match { case Command.Pay => () }
+       |}
+       |
+       |object Door extends StateMachine[String, Unit] {
+       |  case object Stuck
+       |  enum State { case Shut, Open }
+       |  enum Command { case Push }
+       |  val machine = states(State.Shut) { case State.Shut => { case Command.Push => State.Open } }
+       |}
+       |
+       |object Transfer extends Transaction($header) {
+       |  import Account.Command.{Close, Deposit, Withdraw}
+       |  $command
+       |  type Error = SameAccount | InvalidAmount | Insufficient
+       |  type Reply = BigInt
+       |
+       |  def handle(command: Command) = command match {
+       |    case Command(from, to, amount) =>
+       |      $body
+       |  }
+       |}
+       |
+       |val Bank = Model(Account, Order, Door, Transfer)
+       |$others
+       |""".stripMargin
+
+  val transfer: String =
+    """ensure(from != to, SameAccount(from))
+      |      val (payer, payee) = (Account(from), Account(to))
+      |      val left = payer.handle(Withdraw(amount))
+      |      payee.handle(Deposit(amount))
+      |      left""".stripMargin
+
+  // A transaction of an event-sourced aggregate and a state machine.
+  val payment: String =
+    """object Pay extends Transaction(Order, Door) {
+      |  case class Command(order: String)
+      |  type Error = Closed | Door.NotAllowed
+      |  type Reply = Order.State
+      |  private def push(door: Door.OpenInstance): Decide[Door.NotAllowed, Unit] = door.handle(Door.Command.Push)
+      |  def handle(command: Command) = {
+      |    val order = Order(command.order)
+      |    order.ensure(Order.isCustomer, Customer("ann"))
+      |    order.handle(Order.Command.Pay, Customer("ann"))
+      |    push(Door(command.order))
+      |    order.state
+      |  }
+      |}""".stripMargin
 
   // A media player in a model.
   def machine(

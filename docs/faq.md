@@ -18,11 +18,11 @@ You can share a database with the rest of your application and [choose the names
 
 No. A regular `Aggregate` can emit events for views and policies. Choose `EventSourced` if you need to [build or rebuild a view](./events-and-views.md#adding-or-changing-a-view) from past events. For example, a sales report you add in June can include May's sales only if you kept the events from May.
 
-## Can one command change two aggregates?
+## Can I change two aggregates together?
 
-No. A command changes at most one instance. Even two orders require separate commands. Putting two calls to `send` inside [`Abort`](./runtime.md#sending-a-command) won't make them a transaction.
+Yes, in a [transaction](./runtime.md#sending-a-transaction). It can change instances of different aggregates or several instances of the same aggregate, such as two accounts in a transfer.
 
-If two changes must always happen together, keep the data they need in [one instance](./aggregates.md#identity-and-context). If they can happen in steps, use a [policy](./policies.md#sending-commands) and decide what to do when a later step fails.
+Use a [policy](./policies.md#sending-commands) when a later step can wait or needs to call another system, such as a payment provider.
 
 ## Does `send` wait for policies and views?
 

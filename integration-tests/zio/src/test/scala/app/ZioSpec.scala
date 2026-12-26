@@ -40,6 +40,20 @@ class ZioSpec extends munit.ZSuite with InMemory {
     } yield ()
   }
 
+  testZ("a transaction succeeds with its reply, and fails with its rejection") {
+    val bob                                                                                                             = AccountId("bob")
+    def pay(amount: Int): ZIO[ZioRuntime[Banking.type], SameAccount | Insufficient | Closed.type | RuntimeFailure, Int] =
+      ZIO.serviceWithZIO[ZioRuntime[Banking.type]](_.send(Transfer(alice, bob, amount)))
+    for {
+      store <- ZIO.attemptBlocking(newStore())
+      _     <- (for {
+                 _       <- ZIO.serviceWithZIO[ZioRuntime[Banking.type]](_.send(Account(alice, Command.Deposit(10))))
+                 left    <- pay(4)
+                 refused <- pay(100).either
+               } yield assertEquals((left, refused), (6, Left(Insufficient(alice, 6))))).provide(ZioRuntime.layer(Banking, store))
+    } yield ()
+  }
+
   testZ("a bug in the model is a defect") {
     ZIO
       .serviceWithZIO[ZioRuntime[Faulty.type]](_.send(Fault("a", Fault.Command.Divide(0)), ()))

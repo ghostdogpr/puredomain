@@ -5,6 +5,7 @@ import scala.annotation.unused
 import zio.{IO, Tag, ZIO, ZLayer}
 
 import puredomain.{Decider, Model, Query, Request, Subscriber, View}
+import puredomain.internal.Handler
 import puredomain.runtime.internal.Engine
 
 /**
@@ -45,7 +46,7 @@ object ZioRuntime {
     * The methods of a capability run their `Task`s with `await`. The rest works as in [[Runtime.apply]], except that
     * the layer dies with the exception that names each problem when the model can't run.
     */
-  def layer[G <: Decider, W <: Subscriber](model: Model[G, W], store: Store, capabilities: Any*)(
+  def layer[G <: Handler, W <: Subscriber](model: Model[G, W], store: Store, capabilities: Any*)(
     using formats: Formats[G, W],
     tag: Tag[ZioRuntime[model.type]]
   ): ZLayer[Any, RuntimeFailure, ZioRuntime[model.type]] =
@@ -61,13 +62,13 @@ object ZioRuntime {
 
   private def attempt[A](run: => A): IO[RuntimeFailure, A] = ZIO.attemptBlockingInterrupt(run).refineToOrDie[RuntimeFailure]
 
-  extension [G <: Decider, W <: Subscriber](runtime: ZioRuntime[? <: Model[G, W]]) {
+  extension [G <: Handler, W <: Subscriber](runtime: ZioRuntime[? <: Model[G, W]]) {
 
     /**
       * Sends `request` with `context`, and returns its reply or fails with its rejection. Commands that are sent to one
       * instance at the same time, by any runtime, have the same effect as if they were sent one after the other.
       */
-    def send[D <: Decider, E, A, C](request: Request[D, E, A], context: C)(
+    def send[D <: Handler, E, A, C](request: Request[D, E, A], context: C)(
       using @unused listed: Model.Lists[G, D],
       reads: Model.Reads[request.aggregate.Context, C]
     ): IO[E | RuntimeFailure, A] =
@@ -78,7 +79,7 @@ object ZioRuntime {
       * applied again and has the same outcome. If the `id` was used for another command or with another context, it
       * fails with an [[IdReuse]].
       */
-    def send[D <: Decider, E, A, C](request: Request[D, E, A], context: C, id: String)(
+    def send[D <: Handler, E, A, C](request: Request[D, E, A], context: C, id: String)(
       using @unused listed: Model.Lists[G, D],
       reads: Model.Reads[request.aggregate.Context, C]
     ): IO[E | IdReuse | RuntimeFailure, A] =
@@ -87,7 +88,7 @@ object ZioRuntime {
     /**
       * Sends `request` to an aggregate that reads no context.
       */
-    def send[D <: Decider, E, A](request: Request[D, E, A])(
+    def send[D <: Handler, E, A](request: Request[D, E, A])(
       using @unused listed: Model.Lists[G, D],
       reads: Model.Reads[request.aggregate.Context, Unit]
     ): IO[E | RuntimeFailure, A] =
@@ -96,7 +97,7 @@ object ZioRuntime {
     /**
       * Sends `request` once, to an aggregate that reads no context.
       */
-    def send[D <: Decider { type Context = Unit }, E, A](request: Request[D, E, A], id: String)(
+    def send[D <: Handler { type Context = Unit }, E, A](request: Request[D, E, A], id: String)(
       using @unused listed: Model.Lists[G, D]
     ): IO[E | IdReuse | RuntimeFailure, A] =
       runtime.send(request, (), id)

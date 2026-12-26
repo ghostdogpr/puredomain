@@ -226,6 +226,40 @@ abstract class PoliciesSpec extends RuntimeSuite {
     }
   }
 
+  // Runs `Payback` until its transaction is saved, then gives the bank more money.
+  private def payThenCrash(shared: WatchedStore, notices: Notices, amount: Int): Unit = {
+    val (first, other) = (shared.node(), Runtime(Banking, shared.node()))
+    def deposit()      = Abort(other.send(Account(Payback.bank, Account.Command.Deposit(10)))): Unit
+    useRuntimes(other) {
+      deposit()
+      crash(first, Runtime(Paying, first, notices))(_.send(Refund("ann", Ask(amount))))
+      deposit()
+    }
+  }
+
+  for ((amount, told, balance) <- List((4, "the bank has 6 left", 16), (11, "the bank only has 10", 20)))
+    test(s"a transaction of a policy is applied once and has the same outcome after a crash: $told") {
+      val (shared, notices) = (newStore(), FakeNotices())
+      payThenCrash(shared, notices, amount)
+      val (second, bank)    = (shared.node(), Runtime(Banking, shared.node()))
+      useRuntimes(Runtime(Paying, second, notices), bank) {
+        eventually((notices.told.size, second.isHolding), (2, false))
+        assertEquals(notices.told.asScala.map(_.text).toList, List(told, told))
+        assertEquals(bank.send(Total(List(Payback.bank))), balance)
+      }
+    }
+
+  test("a newer version of a policy that sends another transaction with the same key gives up at once") {
+    val (shared, notices) = (newStore(), FakeNotices())
+    payThenCrash(shared, notices, amount = 4)
+    val (after, bank)     = (Runtime(Generous.Paying, shared.node(), notices), Runtime(Banking, shared.node()))
+    useRuntimes(after, bank) {
+      eventually(after.deadLetters.map(_.attempts), List(1))
+      assert(after.deadLetters.forall(_.error.contains("was already sent to Transfer with the key Payback/")), after.deadLetters)
+      assertEquals(bank.send(Total(List(Payback.bank))), 16)
+    }
+  }
+
   test("the onFailure of a policy whose send is refused handles the event, and only onFailure runs again after a crash") {
     val (shared, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
     val (first, second)              = (shared.node(), shared.node())
@@ -552,6 +586,16 @@ object Doubled {
     }
   }
   val Refunding = puredomain.Model(Refund)(Refunds)
+}
+
+// A newer version of `Payback`, which pays twice as much.
+object Generous {
+  object Payback extends puredomain.Policy(Transfer) {
+    val on = from(Refund) {
+      case (refund, Refund.Event.Asked(amount)) => send(Transfer(fixtures.Payback.bank, AccountId(refund), amount * 2))
+    }
+  }
+  val Paying = puredomain.Model(Refund, Account, Transfer)(Payback)
 }
 
 object Rewarding {

@@ -50,11 +50,19 @@ object Macros {
       case Some(job) => '{ new Policy.Names[C]($job) }
       case None      =>
         report.errorAndAbort(
-          if (TypeRepr.of[C] <:< TypeRepr.of[Decider])
+          if (TypeRepr.of[C] <:< TypeRepr.of[Handler])
             s"This policy sends a command to $name, so name it in its header, as in Policy($name)."
           else s"$name can only be used in the cases of a policy that names it in its header, as in Policy($name)."
         )
     }
+  }
+
+  def unlisted[E: Type](using Quotes): Expr[Nothing] = {
+    import quotes.reflect.*
+    val rejections = Members.union(TypeRepr.of[E]).map(Members.nameOfRejection)
+    report.errorAndAbort(
+      s"This rejects with ${rejections.mkString(" | ")}, so add it to the Error of this transaction, or to the type of the method that calls this."
+    )
   }
 
   // Only an object can't declare the type later, so any other state machine keeps its abstract `Error`.

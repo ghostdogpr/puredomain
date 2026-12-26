@@ -1,6 +1,6 @@
 package app
 
-import java.util.concurrent.{CyclicBarrier, ExecutionException, FutureTask}
+import java.util.concurrent.{ExecutionException, FutureTask}
 import java.util.concurrent.TimeUnit.SECONDS
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong}
 
@@ -16,15 +16,6 @@ abstract class ConcurrencySpec extends RuntimeSuite {
 
   private def deposit(bank: Runtime[Bank.type], amount: Int): Int =
     Abort(bank.send(Account(alice, Command.Deposit(amount)))).fold(r => fail(s"rejected: $r"), identity)
-
-  // Makes each node wait for the others before its next write, so that they decide on the same state.
-  private def meetBeforeNextWrite(stores: List[WatchedStore]): Unit = {
-    val barrier = new CyclicBarrier(stores.size)
-    stores.foreach { store =>
-      val isFirst = new AtomicBoolean(true)
-      store.before = { case Call.Write if isFirst.getAndSet(false) => barrier.await(10, SECONDS): Unit }
-    }
-  }
 
   // Runs `body` while the first deposit waits for the store.
   private def testQueue(name: String)(body: (WatchedStore, Runtime[Bank.type], Gate) => Unit): Unit = test(name) {

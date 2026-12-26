@@ -3,7 +3,7 @@ package puredomain
 import scala.annotation.{implicitNotFound, publicInBinary, unused}
 import scala.language.experimental.safe
 
-import puredomain.internal.Macros
+import puredomain.internal.{Handler, Macros}
 
 /**
   * What a business does when something happens. It reacts to events by calling capabilities and sending commands:
@@ -18,7 +18,8 @@ import puredomain.internal.Macros
   *   }
   * }
   * }}}
-  * The header names each [[Capability]] that the policy calls and each aggregate that it sends commands to.
+  * The header names each [[Capability]] that the policy calls and each aggregate or [[Transaction]] that it
+  * sends commands to.
   *
   * `orElse` combines the events of several aggregates. When several cases match an event, only the first one handles
   * it. Don't call a capability or send a command in the guard of a case, since this happens even when the case doesn't
@@ -31,7 +32,7 @@ import puredomain.internal.Macros
   * send(Account(id, Credit(bonus)))(using key("bonus"))
   * }}}
   */
-trait Policy[N >: Capability[Nothing] & Singleton <: (Capability[?] | Decider) & Singleton](private[puredomain] val header: N*) extends Subscriber {
+trait Policy[N >: Capability[Nothing] & Singleton <: (Capability[?] | Handler) & Singleton](private[puredomain] val header: N*) extends Subscriber {
 
   // Without its lower bound, `N` would be its upper bound for an empty header, which would then allow everything.
 
@@ -88,7 +89,7 @@ trait Policy[N >: Capability[Nothing] & Singleton <: (Capability[?] | Decider) &
   /**
     * Sends `request` with `context`, and returns its reply or its rejection.
     */
-  final protected def send[D <: Decider & Singleton, E, A, C](request: Request[D, E, A], context: C)(
+  final protected def send[D <: Handler & Singleton, E, A, C](request: Request[D, E, A], context: C)(
     using key: CallKey
   )(
     using @implicitNotFound("send can only be called inside a policy.") job: Policy.Job[N],
@@ -99,7 +100,7 @@ trait Policy[N >: Capability[Nothing] & Singleton <: (Capability[?] | Decider) &
   /**
     * Sends `request` to an aggregate that reads no context.
     */
-  final protected def send[D <: Decider & Singleton, E, A](request: Request[D, E, A])(
+  final protected def send[D <: Handler & Singleton, E, A](request: Request[D, E, A])(
     using key: CallKey
   )(
     using @implicitNotFound("send can only be called inside a policy.") job: Policy.Job[N],

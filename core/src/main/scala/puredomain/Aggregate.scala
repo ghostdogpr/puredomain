@@ -1,6 +1,6 @@
 package puredomain
 
-import scala.annotation.implicitNotFound
+import scala.annotation.{implicitNotFound, unused}
 import scala.language.experimental.safe
 
 import purelogic.{Abort, Reader, Writer}
@@ -95,9 +95,29 @@ private[puredomain] trait Commands[I, C] extends Decider {
   /**
     * The request that sends `command` to the instance `id`, as in `Account(alice, Withdraw(20))`.
     */
-  final def apply[E, A](id: Id, command: Command[E, A]): Request[this.type, E, A] = {
-    val sent = command
-    new Request[this.type, E, A](this)(id, sent) { def decide: aggregate.Stored[E, A] = stored(handle(sent)) }
+  final def apply[E, A](id: Id, command: Command[E, A]): Request[this.type, E, A] =
+    new Request(this)(id, command, new RequestDecision { def decide: Stored[E, A] = stored(handle(command)) })
+
+  /**
+    * The instance `id`, inside a [[Transaction]] whose header names this aggregate.
+    */
+  final def apply(id: Id)(using @implicitNotFound(Transaction.unnamed) scope: Transaction.Scope[this.type]): OpenInstance =
+    new OpenInstance(scope.open(this)(id))
+
+  /**
+    * An instance of this aggregate inside a [[Transaction]].
+    */
+  final class OpenInstance private[Commands] (instance: RuntimeInstance) extends InstanceOperations(instance) {
+
+    /**
+      * Handles `command` with the `context` that the aggregate reads, and returns its reply. A rejection rejects the whole
+      * transaction.
+      */
+    def handle[E, A, C](command: Command[E, A], context: C = ())(
+      using @unused scope: Transaction.Scope[Nothing],
+      reads: Model.Reads[Context, C],
+      abort: Abort[E]
+    ): A = abort.extractEither(instance.send(Commands.this.apply(instance.id, command), reads.context(context)))
   }
 
   final private[puredomain] def request(id: Id, command: AnyCommand): Request[this.type, Any, Any] = apply(id, command)

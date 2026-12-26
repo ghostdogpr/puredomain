@@ -3,7 +3,8 @@ package puredomain.runtime
 import scala.annotation.publicInBinary
 
 import puredomain.{Decider, StateKeeper, Subscriber}
-import puredomain.runtime.internal.{FormatsMacro, Records}
+import puredomain.internal.Handler
+import puredomain.runtime.internal.{Codecs, FormatsMacro, Records}
 
 /**
   * The JSON formats of the types of a model, which are derived where the runtime is created, from the [[Json]] of each
@@ -11,6 +12,7 @@ import puredomain.runtime.internal.{FormatsMacro, Records}
   */
 final class Formats[G, W] @publicInBinary private[runtime] (
   private[runtime] val aggregates: List[Formats.Aggregate[?, ?, ?, ?, ?]],
+  private[runtime] val transactions: List[Formats.Transaction[?]],
   private[runtime] val views: List[Formats.View[?, ?]],
   private[runtime] val policies: List[Formats.Policy]
 ) {
@@ -23,7 +25,16 @@ final class Formats[G, W] @publicInBinary private[runtime] (
 
 object Formats {
 
-  inline given derived: [G <: Decider, W <: Subscriber] => Formats[G, W] = ${ FormatsMacro.derive[G, W] }
+  inline given derived: [G <: Handler, W <: Subscriber] => Formats[G, W] = ${ FormatsMacro.derive[G, W] }
+
+  // What a runtime needs to send a request and to keep its outcome.
+  sealed trait Recipient[C, I, Cmd] {
+    private[runtime] val name: String
+    private[runtime] val context: Json[C]
+    private[runtime] val id: Json[I]
+    private[runtime] val command: Json[Cmd]
+    private[runtime] val outcomes: Cmd -> Outcomes
+  }
 
   // `state` is how to compute the state from the events for an event-sourced aggregate, and the format of the state for
   // any other one.
@@ -38,11 +49,21 @@ object Formats {
     private[runtime] val event: Json[Ev],
     private[runtime] val command: Json[Cmd],
     private[runtime] val outcomes: Cmd -> Outcomes
-  ) {
+  ) extends Recipient[C, I, Cmd] {
 
     // The events are those of this aggregate, but the compiler can't tell.
     private[runtime] def handlers[R](on: Subscriber.Sources[Subscriber.Source[R]]): List[((I, Ev)) -> R] =
       on.all.filter(_.aggregate eq aggregate).map(_.handle.asInstanceOf[((I, Ev)) -> R])
+  }
+
+  final class Transaction[C] @publicInBinary private[runtime] (
+    private[runtime] val transaction: puredomain.Transaction[?] { type Command = C },
+    private[runtime] val name: String,
+    private[runtime] val command: Json[C],
+    private[runtime] val outcomes: C -> Outcomes
+  ) extends Recipient[Unit, Unit, C] {
+    private[runtime] val context: Json[Unit] = new Json(Codecs.unit)
+    private[runtime] val id: Json[Unit]      = context
   }
 
   final class View[K, A] @publicInBinary private[runtime] (

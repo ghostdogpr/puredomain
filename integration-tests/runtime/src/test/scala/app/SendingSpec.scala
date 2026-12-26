@@ -69,11 +69,14 @@ abstract class SendingSpec extends RuntimeSuite {
 
   test("a command sent again with its id has its first outcome, even when deciding it again would fail") {
     val store                                                        = newStore()
-    val (a, b)                                                       = (Runtime(Faulty, store.node()), Runtime(Faulty, store.node()))
+    val (a, b)                                                       = (Runtime(Faulty, store), Runtime(Faulty, store.node()))
     def sendFirst(by: Int, id: String)(faulty: Runtime[Faulty.type]) = Abort(faulty.send(Fault("a", Fault.Command.First(by)), id = id))
     useRuntimes(a, b) {
       assertEquals(List(a, b, a).map(sendFirst(2, "1")), List.fill(3)(Right(50)))
       assertEquals(sendFirst(4, "1")(b), Left(IdReuse("Fault", "a", "1")))
+      // The runtime still has the state, but can't check that it is the latest one.
+      store.before = { case Call.Get => store.before = PartialFunction.empty; throw new IOException("no state") }
+      assertEquals(sendFirst(2, "1")(a), Right(50))
       // This error isn't an exception, and `intercept` doesn't catch it.
       val error =
         try sendFirst(2, "2")(a)
