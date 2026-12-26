@@ -4,7 +4,7 @@ import Snippets.{aggregate, lineOf, machine, query, Error}
 
 class DeadlinesSpec extends CompileSuite {
 
-  private val message = "schedule can only be called inside a command or a transition."
+  private val message = "schedule can only be called inside a command, a transition or a method returning Decide."
 
   private val again = "schedule(30.minutes)(Command.Add(1))"
 

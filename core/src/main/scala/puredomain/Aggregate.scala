@@ -42,13 +42,6 @@ import puredomain.internal.{Call, Deadline, Request}
   */
 trait Aggregate[I, C] extends Commands[I, C] with StateKeeper {
 
-  // Exported so that user code doesn't import PureLogic.
-  export purelogic.State.{set, update}
-}
-
-// What an Aggregate and a StateMachine share: a runtime stores their state.
-private[puredomain] trait StateKeeper extends Decider {
-
   /**
     * The result type of a method that decides a command. The method replies an `A` or rejects with an `E`. It can read
     * and set the state, emit events and schedule commands.
@@ -56,6 +49,13 @@ private[puredomain] trait StateKeeper extends Decider {
   type Decide[+E, +A] = (purelogic.State[State], Abort[E], Reader[Call[Context, Id]], Writer[Event], Writer[Deadline[AnyCommand]]) ?-> A
 
   final private[puredomain] def stored[E, A](body: Decide[E, A]): Stored[E, A] = body
+
+  // Exported so that user code doesn't import PureLogic.
+  export purelogic.State.{set, update}
+}
+
+// What an Aggregate and a StateMachine share: a runtime stores their state.
+private[puredomain] trait StateKeeper extends Decider {
 
   /**
     * Emits `event`, in a command or a transition.
@@ -81,16 +81,23 @@ private[puredomain] trait Commands[I, C] extends Decider {
   final type AnyCommand = Command[Any, Any]
 
   /**
+    * The result type of a method that decides a command, which replies an `A` or rejects with an `E`.
+    */
+  type Decide[+E, +A]
+
+  /**
     * Decides `command`, usually with a case for each command.
     */
   def handle[E, A](command: Command[E, A]): Decide[E, A]
+
+  private[puredomain] def stored[E, A](body: Decide[E, A]): Stored[E, A]
 
   /**
     * The request that sends `command` to the instance `id`, as in `Account(alice, Withdraw(20))`.
     */
   final def apply[E, A](id: Id, command: Command[E, A]): Request[this.type, E, A] = {
     val sent = command
-    new Request[this.type, E, A](this)(id, sent) { def decide: aggregate.Decide[E, A] = handle(sent) }
+    new Request[this.type, E, A](this)(id, sent) { def decide: aggregate.Stored[E, A] = stored(handle(sent)) }
   }
 
   final private[puredomain] def request(id: Id, command: AnyCommand): Request[this.type, Any, Any] = apply(id, command)

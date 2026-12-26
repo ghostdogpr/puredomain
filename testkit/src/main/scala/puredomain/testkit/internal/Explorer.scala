@@ -100,7 +100,7 @@ object Explorer {
           current = from.state
           events.clear
           deadlines.clear
-          Decider.attempt(aggregate.stored(request.decide)(using state, abort, call, events, deadlines)) match {
+          Decider.attempt(request.decide(using state, abort, call, events, deadlines)) match {
             case Failure(error) if error eq rejection => ()
             case Failure(error)                       => boundary.break(Left(problem(s"fails with $error", Some(error), from, show(send))))
             case Success(_)                           =>

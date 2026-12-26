@@ -25,11 +25,6 @@ trait Decider extends caps.Pure {
   type Event
 
   /**
-    * The result type of a method that decides a command, which replies an `A` or rejects with an `E`.
-    */
-  type Decide[+E, +A]
-
-  /**
     * The result type of a method that answers a query, which replies an `A` or rejects with an `E`. The method can't
     * change the state.
     */
@@ -136,15 +131,13 @@ trait Decider extends caps.Pure {
   private[puredomain] type Stored[+E, +A] =
     (purelogic.State[State], Abort[E], Reader[Call[Context, Id]], Writer[Event], Writer[Deadline[AnyCommand]]) ?-> A
 
-  private[puredomain] def stored[E, A](body: Decide[E, A]): Stored[E, A]
-
   // After a rejection, `after` is `state`, and there are no events and no deadlines.
   final private[puredomain] def run[E, A](state: State, call: Call[Context, Id])(
-    body: Decide[E, A]
+    body: Stored[E, A]
   ): (outcome: Either[E, A], after: State, events: Vector[Event], deadlines: Vector[Deadline[AnyCommand]]) =
     Abort[E, (Vector[Deadline[AnyCommand]], (Vector[Event], (State, A)))](
       Writer[Deadline[AnyCommand], (Vector[Event], (State, A))](
-        Writer[Event, (State, A)](purelogic.State[State, A](state)(Reader[Call[Context, Id], A](call)(stored(body))))
+        Writer[Event, (State, A)](purelogic.State[State, A](state)(Reader[Call[Context, Id], A](call)(body)))
       )
     ) match {
       case Right((deadlines, (events, (after, reply)))) => (Right(reply), after, events, deadlines)
@@ -179,7 +172,7 @@ trait Decider extends caps.Pure {
     * }}}
     */
   final protected def schedule(after: Duration)(command: AnyCommand)(
-    using @implicitNotFound("schedule can only be called inside a command or a transition.") deadlines: Writer[Deadline[AnyCommand]]
+    using @implicitNotFound(Decider.outsideSchedule) deadlines: Writer[Deadline[AnyCommand]]
   ): Unit = deadlines.write(new Deadline(after, command))
 
   /**
@@ -190,7 +183,7 @@ trait Decider extends caps.Pure {
     * The command never runs before `at`, but it can run after it, so another command may come in between.
     */
   final protected def schedule(at: Instant)(command: AnyCommand)(
-    using @implicitNotFound("schedule can only be called inside a command or a transition.") deadlines: Writer[Deadline[AnyCommand]],
+    using @implicitNotFound(Decider.outsideSchedule) deadlines: Writer[Deadline[AnyCommand]],
     call: Reader[Call[Context, Id]]
   ): Unit = {
     // `now` is in whole milliseconds, so a time between two of them is rounded up.
@@ -241,5 +234,8 @@ object Decider {
 
   final private[puredomain] val outsideStep = "before, after and events can only be read inside onCommand or onEvent."
 
-  final private[puredomain] val outsideDecision = "emit can only be called inside a command or a transition."
+  final private[puredomain] val outsideDecision = "emit can only be called inside a command, a transition or a method returning Decide."
+
+  final private[puredomain] val outsideSchedule =
+    "schedule can only be called inside a command, a transition or a method returning Decide."
 }

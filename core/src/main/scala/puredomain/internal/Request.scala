@@ -18,5 +18,5 @@ abstract class Request[+G <: Decider, +E, +A] private[puredomain] (
   private[puredomain] val command: aggregate.AnyCommand
 ) {
 
-  private[puredomain] def decide: aggregate.Decide[E, A]
+  private[puredomain] def decide: aggregate.Stored[E, A]
 }

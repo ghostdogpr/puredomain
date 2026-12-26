@@ -87,17 +87,14 @@ val machine = states(Waiting) {
       mustBeWarehouse
       ensure(parcels > 0, NoParcels)
       Packed(payment, customer, parcels)
-    case Cancel(reason) =>
-      mustBeWarehouse
-      emit(Event.Cancelled(payment))
-      Cancelled(reason)
+    case Cancel(reason) => cancel(payment, reason)
   }
 
   // The remaining states follow.
 }
 ```
 
-`states(Waiting)` sets the initial state. When the order is paid, the shop sends `Prepare` with the payment id and the customer. The delivery becomes `Ready`. A successful `Pack` carries both forward and adds the parcel count. `mustBeWarehouse` is a rule that [checks who sends the command](#time-and-context).
+`states(Waiting)` sets the initial state. When the order is paid, the shop sends `Prepare` with the payment id and the customer. The delivery becomes `Ready`. A successful `Pack` carries both forward and adds the parcel count. `mustBeWarehouse` is a rule that [checks who sends the command](#time-and-context), and `cancel` is a [helper](#shared-cases) that `Packed` uses too.
 
 Return `state` to accept a command and stay in the current state. PureDomain sets the state from the value you return, so there's no `set` or `update` inside a transition.
 
@@ -124,9 +121,19 @@ For example, if the shop used `case Pack(parcels) if parcels > 0 =>` with no fal
 
 ## Shared cases
 
-An outer pattern can name several states. For example, `case Ready(_, _) | Packed(_, _, _) =>` can share a transition that needs no payment id. In the shop, each case binds `payment` because the refund needs it.
+An outer pattern can name several states. For example, `case Ready(_, _) | Packed(_, _, _) =>` can share a transition that needs no payment id. A wildcard `case _ =>` applies only to states that another outer case names.
 
-A wildcard `case _ =>` applies only to states that another outer case names.
+When the states don't hold the same values, move the shared transition into a helper. In the shop, `Ready` and `Packed` both call `cancel` with their payment id.
+
+```scala
+private def cancel(payment: String, reason: String): Decide[Error, Cancelled] = {
+  mustBeWarehouse
+  emit(Event.Cancelled(payment))
+  Cancelled(reason)
+}
+```
+
+`Decide[Error, Cancelled]` means that the helper can reject the command with an `Error`, and otherwise returns the state `Cancelled`. It can emit events and schedule commands, as a transition can. Name the case that it returns rather than `State`, so that the [compile-time checks](#compile-time-checks) and the [diagram](#diagrams) know where the transition leads. If it can return several cases, use a union of their types.
 
 ## Final states
 
@@ -174,10 +181,6 @@ The graph of Delivery has problems:
   - Lost can't be reached from the initial state.
     (Delivery.scala:21)
 ```
-
-If you move the packing logic into a helper, give it the return type [`Read[Error, Packed]`](./aggregates.md#reusable-rules). This tells the compiler that a successful transition leads to `Packed`. If several destinations are possible, use a union of their types.
-
-Keep `emit` and `schedule` in the transition. You can't call a `Decide` helper here because it requires write access to the state.
 
 These checks cover the structure of the machine. To test the rules inside the transitions, [declare invariants and run `check`](./invariants.md).
 

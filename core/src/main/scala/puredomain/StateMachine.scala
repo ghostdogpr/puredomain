@@ -3,9 +3,9 @@ package puredomain
 import scala.annotation.publicInBinary
 import scala.language.experimental.safe
 
-import purelogic.Abort
+import purelogic.{Abort, Reader, StateReader, Writer}
 
-import puredomain.internal.{Machine, Macros, Request, Transitions}
+import puredomain.internal.{Call, Deadline, Machine, Macros, Request, Transitions}
 
 /**
   * An aggregate that is always in one of a few named states. `State` and `Command` are enums or sealed types. `machine`
@@ -71,6 +71,18 @@ trait StateMachine[I, C] extends StateKeeper {
   final type AnyCommand = Command
 
   /**
+    * The result type of a method that transitions share, which returns an `A` or rejects with an `E`. It can read the
+    * state, emit events and schedule commands. When it returns the next state, `A` is the type of its case:
+    * {{{
+    * private def cancel(reason: String): Decide[Error, Cancelled] = {
+    *   emit(Event.Cancelled(reason))
+    *   Cancelled(reason)
+    * }
+    * }}}
+    */
+  type Decide[+E, +A] = (StateReader[State], Abort[E], Reader[Call[Context, Id]], Writer[Event], Writer[Deadline[Command]]) ?-> A
+
+  /**
     * The transitions, which `states` declares, as in `val machine = states(Waiting) { ... }`.
     */
   def machine: Machine[State, Command, Error, Event, Context, Id]
@@ -100,7 +112,7 @@ trait StateMachine[I, C] extends StateKeeper {
     using rejections: StateMachine.Rejections[Error, ?]
   ): Request[this.type, NotAllowed | rejections.Type, Unit] =
     new Request[this.type, NotAllowed | rejections.Type, Unit](this)(id, command) {
-      def decide: aggregate.Decide[NotAllowed | rejections.Type, Unit] = {
+      def decide: aggregate.Stored[NotAllowed | rejections.Type, Unit] = {
         def notAllowed = NotAllowed(state, this.command)
         val errors     = new Abort[Error] { def fail(error: Error): Nothing = purelogic.fail(rejections.of(error, notAllowed)) }
         purelogic.State.set(machine.decide(summon, this.command, errors, summon, summon, summon).getOrElse(fail(notAllowed)))

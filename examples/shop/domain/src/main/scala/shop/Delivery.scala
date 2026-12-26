@@ -59,19 +59,13 @@ object Delivery extends StateMachine[OrderId, User] {
         mustBeWarehouse
         ensure(parcels > 0, NoParcels)
         Packed(payment, customer, parcels)
-      case Cancel(reason) =>
-        mustBeWarehouse
-        emit(Event.Cancelled(payment))
-        Cancelled(reason)
+      case Cancel(reason) => cancel(payment, reason)
     }
     case Packed(payment, customer, parcels)      => {
       case Ship(tracking) =>
         mustBeWarehouse
         Shipped(payment, customer, parcels, tracking)
-      case Cancel(reason) =>
-        mustBeWarehouse
-        emit(Event.Cancelled(payment))
-        Cancelled(reason)
+      case Cancel(reason) => cancel(payment, reason)
     }
     case Shipped(payment, customer, _, tracking) => {
       case Receive    =>
@@ -93,6 +87,12 @@ object Delivery extends StateMachine[OrderId, User] {
 
   private def mustBeWarehouse: Rule[Error]            = ensure(context == Warehouse, WarehouseOnly)
   private def mustBe(customer: Customer): Rule[Error] = ensure(context == customer, NotYourDelivery)
+
+  private def cancel(payment: String, reason: String): Decide[Error, Cancelled] = {
+    mustBeWarehouse
+    emit(Event.Cancelled(payment))
+    Cancelled(reason)
+  }
 
   override val invariants = List(
     onState("a packed delivery has parcels") { case Packed(_, _, parcels) => parcels > 0 },

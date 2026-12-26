@@ -352,6 +352,24 @@ class StateMachinesSpec extends CompileSuite {
     )
   }
 
+  test("transitions share a helper that emits, schedules and rejects, and the graph has the cases that its type names") {
+    def sharing(next: String, body: String = "ensure(id.nonEmpty, Jammed); emit(Event.Stopped); schedule(1.minute)(Start); Done") = machine(
+      transitions = "case Idle => { case Start => Playing(0); case Stop => stop }\n    case Playing(_) => { case Stop => stop }",
+      members = s"enum Event { case Stopped }\n  private def stop: Decide[Error, $next] = { $body }"
+    )
+    assertCompiles(sharing("Done.type"))
+    val unnamed                                                                                                                   = sharing("State")
+    assertFails(unnamed, "Can't tell which state this is from its type, State")
+    val idle                                                                                                                      = sharing("Idle.type", "Idle")
+    assertErrors(idle, graphError(idle, "case Done" -> "Done can't be reached from the initial state."))
+    assertFails(
+      sharing("Done.type", "purelogic.State.set[State](Idle); Done"),
+      "No given instance of type purelogic.StateWriter[snippet.Player.State]"
+    )
+    val guard                                                                                                                     = sharing("Done.type").replace("case Idle =>", "case Idle if stop == Done =>")
+    assertErrors(guard, Error(lineOf(guard, "case Idle if"), guardError))
+  }
+
   test("a transition can't write the state") {
     assertFails(
       machine(transitions = "case Idle => { case Start => set(Done); Playing(0) }\n    case Playing(at) => { case Stop => Done }"),
