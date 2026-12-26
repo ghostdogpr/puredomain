@@ -17,6 +17,18 @@ class PostgresStoreSpec extends StoreSpec with Postgres {
     assertEquals(first.get(Set(key)), Map.empty)
   }
 
+  test("each write that is done waits for the disk, even after one that conflicts on the same connection") {
+    val key = Key("1", "1")
+    assertEquals(
+      syncs { store =>
+        assert(store.write(Map(key -> Change(put = Some("2")))))
+        assert(!store.write(Map(key -> Change(expect = Some(0L), put = Some("3")))))
+        assert(store.write(Map(key -> Change(expect = Some(1L), put = Some("3")))))
+      },
+      List("on", "on")
+    )
+  }
+
   test("a store with another name for one of its tables creates it, with its index") {
     val names   = relations { dataSource =>
       PostgresStore(dataSource): Unit

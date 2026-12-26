@@ -1,5 +1,6 @@
 package app
 
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit.NANOSECONDS
 
 import scala.annotation.tailrec
@@ -28,6 +29,20 @@ abstract class RuntimeSuite extends munit.FunSuite with Stores {
       }
     }
     check()
+  }
+
+  protected def start[A](run: => A): (thread: Thread, result: FutureTask[A]) = {
+    val result = new FutureTask(() => run)
+    (Thread.startVirtualThread(result), result)
+  }
+
+  // Waits until `thread` waits without a time limit, as a command does for its turn.
+  protected def waitUntilParked(thread: Thread)(using munit.Location): Unit = {
+    val end = System.nanoTime() + 10.seconds.toNanos
+    while (thread.getState != Thread.State.WAITING) {
+      if (System.nanoTime() > end) fail(s"the thread is ${thread.getState}")
+      Thread.onSpinWait()
+    }
   }
 
   protected def runTogether[A](tasks: Seq[() => A]): Seq[A] = {

@@ -23,7 +23,7 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
     valueIn(store.get(Set(at)).get(at))
   }
 
-  def passes: List[Task] = rebuilds.flatMap(_.passes)
+  def passes: List[(String, Work)] = rebuilds.flatMap(_.passes)
 
   // Folds the events of one aggregate into the view. The task has the name of both, so a runtime whose version of the
   // view doesn't read this aggregate leaves its events to the others.

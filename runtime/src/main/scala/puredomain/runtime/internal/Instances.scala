@@ -29,19 +29,22 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
   private type Current    = Snapshot[aggregate.State]
   private type Sent[E, A] = Request[?, E, A] { val aggregate: Instances.this.aggregate.type }
 
-  private val cache = new Cache[String, aggregate.State]
+  private val cache  = new Cache[String, aggregate.State]
+  private val queues = new Queues[String]
 
   // The key of the state, or of the history of an event-sourced instance. A store that writes keys in order writes it
-  // before the directory and the receipts, so it finds early that the instance has changed, with nothing to undo.
+  // before the receipts, so it finds early that the instance has changed, with nothing to undo.
   private val content: String = if (formats.state.isLeft) Records.history(formats.name) else Records.states(formats.name)
 
   def name: String = formats.name
 
-  private val directory = Records.directory(name)
-
-  // Sends the commands that the instances schedule.
+  // Sends the commands that the instances schedule. It takes its turn before it reads them, since the command that runs
+  // can schedule others. It doesn't wait in line, which would hold back the steps of the runtime.
   private val firing: Task =
-    new Task(List("scheduled", name), runsApart = false)(id => s"A command scheduled by $name $id")(fire)
+    new Task(List("scheduled", name), runsApart = false)(id => s"A command scheduled by $name $id")(fire) {
+      override def run(store: Store, claim: Claim, background: Background): Unit =
+        queues.runNext(claim.key.id)(super.run(store, claim, background))
+    }
 
   // What to write for the commands that the instance `id` schedules, if there are any.
   private def deliver(id: String)(deadlines: Vector[Deadline]): Option[Map[Key, Change]] =
@@ -55,7 +58,7 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
 
   def send[E, A](request: Sent[E, A], context: aggregate.Context, as: Option[CommandId[E]]): Either[E, A] = {
     val instance = formats.id.encode(request.id)
-    new Sending(instance, request, context, as, deliver(instance)).settle(cache.get(instance))
+    queues.run(instance)(new Sending(instance, request, context, as, deliver(instance)).settle(cache.get(instance)))
   }
 
   // Sends the first scheduled command that is due. If another write changes the instance or its deadlines meanwhile,
@@ -122,13 +125,13 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
   ) {
     import request.{command, id}
 
-    // Decides the command on the cached state if there is one, and again as long as the instance changes before the
-    // outcome is saved. It then uses a newer cached state if there is one, and the stored state otherwise.
+    // Decides the command on the cached state if there is one, and again on the stored one as long as another runtime
+    // changes the instance before the outcome is saved.
     @tailrec def settle(cached: Option[Current]): Either[E, A] = attempt(cached) match {
       case Some(outcome) => outcome
       case None          =>
         checkSender()
-        settle(cached.flatMap(old => cache.get(instance).filter(_.version > old.version)))
+        settle(None)
     }
 
     // Returns None if the command must be decided again, after a conflict or a failure on a cached state.
@@ -172,10 +175,6 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
           case Left(_)       => Change(append = if (events.isEmpty) Vector.empty else batch)
           case Right(format) => Change(put = Option.when(changed)(format.encode(after)))
         }
-        // Lists a new instance, so that a rebuild finds its history.
-        val listing      =
-          if (current.version > 0 || kept.append.isEmpty) Map.empty
-          else Map(directory -> Change(append = Vector(instance)))
         val version      = current.version + kept.put.size + kept.append.size
         // Decoded again, since a codec can read an event back as a different one, and a view gets the decoded one. If
         // this fails, the view gets the events all the same, so that the failure is logged in the background.
@@ -190,7 +189,7 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
               jobs.map(_.delivery(instance, eventTexts.map(event => Records.job.encode(Job(UUID.randomUUID().toString, event)))))
         // Tests run the tasks in this order.
         val changes      =
-          VectorMap(Key(content, instance) -> kept.copy(expect = Some(current.version))) ++ listing ++ receipts ++ (schedule ++ deliveries).flatten
+          VectorMap(Key(content, instance) -> kept.copy(expect = Some(current.version))) ++ receipts ++ (schedule ++ deliveries).flatten
         (Snapshot(version, after), whileClaimed(changes))
       }
       (outcome, write)

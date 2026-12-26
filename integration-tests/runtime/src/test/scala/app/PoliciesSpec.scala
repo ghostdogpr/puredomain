@@ -4,7 +4,7 @@ import java.io.IOException
 import java.time.Duration
 import java.util.concurrent.{CopyOnWriteArrayList, CountDownLatch}
 import java.util.concurrent.TimeUnit.SECONDS
-import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicReference}
 
 import scala.concurrent.duration.DurationInt
 import scala.jdk.CollectionConverters.*
@@ -169,6 +169,30 @@ abstract class PoliciesSpec extends RuntimeSuite {
       eventually(failed.get, true)
       store.endLeases()
       eventually(refunding.query(Refund.transfers("ann")), List("t-ann-10"))
+      assertEquals(notices.told.size, 0)
+    }
+  }
+
+  test("a policy whose send is interrupted while it waits for its turn runs again from the start, even if it catches the interruption") {
+    val (store, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
+    val (gate, handling)            = (new Gate, new AtomicReference[Thread])
+    val refunding                   = Runtime(Careful.Refunding, store, transfers, notices)
+    transfers.before = (_, _) =>
+      if (transfers.calls.size == 1) {
+        store.before = { case Call.Write if !gate.isReached => gate.pass() }
+        start(refunding.send(Refund("ann", Ask(20)))): Unit
+        gate.waitUntilReached()
+        handling.set(Thread.currentThread())
+      }
+    useRuntimes(refunding) {
+      refunding.send(Refund("ann", Ask(10)))
+      eventually(Option(handling.get).nonEmpty, true)
+      waitUntilParked(handling.get)
+      handling.get.interrupt()
+      assert(handling.get.join(Duration.ofSeconds(10)))
+      gate.open()
+      store.endLeases()
+      eventually(refunding.query(Refund.transfers("ann")), List("t-ann-10", "t-ann-20"))
       assertEquals(notices.told.size, 0)
     }
   }

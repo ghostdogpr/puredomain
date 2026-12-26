@@ -61,10 +61,10 @@ On a retry, PureDomain compares the command and context with the saved ones. Eac
 
 ## Concurrent commands
 
-Commands to the same instance give the same results as if they ran one after the other. If Ann and Bob both try to reserve the last box of tea, only one succeeds. PureDomain uses **optimistic concurrency**: when the instance changes before the runtime can save a decision, it decides the command again against the new state. Under heavy contention this can happen several times. It's safe to retry because [safe mode](./getting-started.md#no-side-effects) rules out external side effects during the decision.
+Commands to the same instance give the same results as if they ran one after the other. If Ann and Bob both try to reserve the last box of tea, only one succeeds. Inside a runtime, the commands of an instance take turns. Between runtimes, PureDomain uses **optimistic concurrency**: when another runtime changes the instance before this one can save a decision, it decides the command again against the new state. Under heavy contention this can happen several times. It's safe to retry because [safe mode](./getting-started.md#no-side-effects) rules out external side effects during the decision.
 
 ::: tip Reducing contention on a busy instance
-If many commands target the same instance, you can reduce contention by processing them one at a time. Different instances can still proceed in parallel.
+If many commands target the same instance from several servers, you can reduce contention by processing them all on one server. Different instances can still proceed in parallel.
 
 For example, you could send commands through [Kafka](https://kafka.apache.org/41/getting-started/introduction/) using the aggregate instance id as the message key, and process each partition sequentially. Another option is [Shard](https://ghostdogpr.github.io/shard/entities), with one entity per instance.
 
@@ -98,6 +98,8 @@ The direct runtime throws a `RuntimeFailure` when it can't complete an operation
 ::: warning Retrying after a store failure
 The store may have saved the command before the connection failed. If you supplied an id, retry with the same command, context and id. Without an id, retrying `AddItem` can add the same boxes twice.
 :::
+
+A `send` whose thread is interrupted while it waits for [its turn](#concurrent-commands) throws an `InterruptedException`, and the command isn't applied.
 
 Exceptions thrown by your command or query reach the caller unchanged. For failures in background work, check the JDK `System.Logger` named `puredomain.runtime` and the model's [dead letters](./policies.md#dead-letters).
 

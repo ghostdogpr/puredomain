@@ -39,6 +39,13 @@ trait Store {
   def read(stream: Key, after: Long, limit: Int): Vector[Entry]
 
   /**
+    * The ids of the first `limit` keys called `name` after the one whose id is `after`, or from the start if there is
+    * none. It leaves out the keys whose version is 0. The order is up to the store, as long as it never changes, so that
+    * reading page after page finds every key that existed at the start.
+    */
+  def list(name: String, after: Option[String], limit: Int): Vector[String]
+
+  /**
     * Makes all of `changes` and returns `true`. If a key doesn't have the version that its change expects, it makes
     * none of them and returns `false`.
     *

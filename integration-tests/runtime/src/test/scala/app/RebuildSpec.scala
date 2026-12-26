@@ -41,18 +41,18 @@ abstract class RebuildSpec extends RuntimeSuite {
     }
   }
 
-  test("a rebuild that a runtime leaves in the middle goes on in another one, and folds each event once") {
+  test("a rebuild that a runtime leaves in the middle goes on from there in another one, and folds each event once") {
     val store   = newStore()
     val before  = Runtime(NoView, store)
     before.close()
-    val members = (1 to 5).map(n => s"member $n")
-    members.foreach(earn(before, _, 1 to 5))
+    // A rebuild goes through 100 instances at a time.
+    val members = (1 to 150).map(n => s"member $n")
+    members.foreach(earn(before, _, 1 to 2))
     val (a, b)  = (store.node(), store.node())
     val stuck   = new CountDownLatch(1)
-    // The first instances are folded, and the write that completes the last of them fails.
     def folds   = a.calls { case Call.Finish(_) => }
     a.before = {
-      case Call.Directory if folds >= 4 =>
+      case Call.Finish(_) if folds > 120 =>
         stuck.countDown()
         throw new IOException("crash")
     }
@@ -60,7 +60,9 @@ abstract class RebuildSpec extends RuntimeSuite {
     a.endLeases()
     val after   = Runtime(Newer.Model, b)
     useRuntimes(after) {
-      eventually(members.map(member => filled(after.read(Newer.Earnings(member)))).distinct, List(Some(earned(1 to 5))))
+      eventually(members.map(member => filled(after.read(Newer.Earnings(member)))).distinct, List(Some(earned(1 to 2))))
+      assertEquals(b.calls { case Call.Read => }, 50)
+      assertEquals(b.calls { case Call.Finish(_) => }, 30)
     }
   }
 

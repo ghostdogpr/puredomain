@@ -1,6 +1,6 @@
 package app
 
-import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.{CyclicBarrier, ExecutionException, FutureTask}
 import java.util.concurrent.TimeUnit.SECONDS
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong}
 
@@ -23,6 +23,58 @@ abstract class ConcurrencySpec extends RuntimeSuite {
     stores.foreach { store =>
       val isFirst = new AtomicBoolean(true)
       store.before = { case Call.Write if isFirst.getAndSet(false) => barrier.await(10, SECONDS): Unit }
+    }
+  }
+
+  // Runs `body` while the first deposit waits for the store.
+  private def testQueue(name: String)(body: (WatchedStore, Runtime[Bank.type], Gate) => Unit): Unit = test(name) {
+    val (store, gate) = (newStore(), new Gate)
+    val bank          = Runtime(Bank, store)
+    store.before = { case Call.Write if !gate.isReached => gate.pass() }
+    useRuntimes(bank) {
+      val first = start(deposit(bank, 1)).result
+      gate.waitUntilReached()
+      body(store, bank, gate)
+      assertEquals(first.get(10, SECONDS), 1)
+    }
+  }
+
+  private def queue(bank: Runtime[Bank.type], amount: Int): (thread: Thread, balance: FutureTask[Int]) = {
+    val (thread, balance) = start(deposit(bank, amount))
+    waitUntilParked(thread)
+    (thread, balance)
+  }
+
+  testQueue("a command waits for those that came before it to its instance, and not for those of others") { (store, bank, gate) =>
+    val balances = List(10, 20, 40).map(queue(bank, _).balance)
+    assertEquals(Abort(bank.send(Account(AccountId("bob"), Command.Deposit(5)))), Right(5))
+    assertEquals(bank.query(Account.balance(alice)), 0)
+    gate.open()
+    assertEquals(balances.map(_.get(10, SECONDS)), List(11, 31, 71))
+    // None of them was decided again.
+    assertEquals(store.calls { case Call.Write => }, 5)
+  }
+
+  testQueue("a command that is interrupted while it waits isn't applied, and the next one still waits for its turn") { (store, bank, gate) =>
+    val (second, third) = (queue(bank, 10), queue(bank, 100))
+    second.thread.interrupt()
+    assert(intercept[ExecutionException](second.balance.get(10, SECONDS)).getCause.isInstanceOf[InterruptedException])
+    waitUntilParked(third.thread)
+    gate.open()
+    assertEquals(third.balance.get(10, SECONDS), 101)
+    // Neither was decided again, as would happen if the third one hadn't waited for the first.
+    assertEquals(store.calls { case Call.Write => }, 2)
+  }
+
+  test("the first commands of two instances have no key in common in what they write") {
+    val store   = newStore()
+    val loyalty = Runtime(Loyalty, store)
+    loyalty.close()
+    val before  = store.keysOfWrites.size
+    List("ann", "bob").foreach(member => Abort(loyalty.send(Points(member, Points.Command.Earn(1)), id = "1")): Unit)
+    store.keysOfWrites.drop(before) match {
+      case List(ann, bob) => assertEquals(ann & bob, Set.empty)
+      case writes         => fail(s"the two commands made ${writes.size} writes")
     }
   }
 

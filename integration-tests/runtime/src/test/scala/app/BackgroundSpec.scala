@@ -1,9 +1,9 @@
 package app
 
 import java.io.IOException
-import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.{CyclicBarrier, FutureTask}
 import java.util.concurrent.TimeUnit.SECONDS
-import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong}
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong, AtomicReference}
 
 import scala.concurrent.duration.DurationInt
 
@@ -131,6 +131,44 @@ abstract class BackgroundSpec extends RuntimeSuite {
       assertEquals(nodes.head.read(Reminded("ann")).sorted, forAnn.sorted)
       assertEquals(nodes.head.read(Reminded("bob")).sorted, forBob.sorted)
     }
+  }
+
+  // Runs `body` once a scheduled command of ann waits for a command of bob to the same instance, and one of cy after it.
+  private def testTurns(name: String)(body: (WatchedStore, Gate, Runtime[Alarms.type], List[FutureTask[Unit]]) => Unit): Unit = test(name) {
+    val (store, gate)    = (newStore(), new Gate)
+    val sender           = Runtime(Alarms, store.node())
+    sender.close()
+    val steps            = new AtomicReference[Thread]
+    store.before = {
+      case Call.Write if !gate.isReached => gate.pass()
+      case Call.Take                     => steps.set(Thread.currentThread())
+    }
+    val alarms           = Runtime(Alarms, store)
+    def ring(by: String) = start(alarms.send(Alarm("a", Alarm.Command.Ring), by))
+    useRuntimes(alarms) {
+      val bob = ring("bob")
+      gate.waitUntilReached()
+      val cy  = ring("cy")
+      waitUntilParked(cy.thread)
+      sender.send(Alarm("a", Alarm.Command.Set(early = false)), "ann")
+      eventually(store.isHolding, true)
+      waitUntilParked(steps.get)
+      body(store, gate, alarms, List(bob.result, cy.result))
+    }
+  }
+
+  testTurns("a scheduled command runs after the command that its instance runs, and before those that wait for it") { (_, gate, alarms, rings) =>
+    gate.open()
+    rings.foreach(_.get(10, SECONDS))
+    eventually(alarms.read(Rings("a")), List("bob", "ann", "cy"))
+  }
+
+  testTurns("closing a runtime stops a scheduled command that waits for its turn, and another runtime sends it") { (store, gate, alarms, rings) =>
+    alarms.close()
+    store.endLeases()
+    gate.open()
+    rings.foreach(_.get(10, SECONDS))
+    useRuntimes(Runtime(Alarms, store.node()))(eventually(alarms.read(Rings("a")), List("bob", "cy", "ann")))
   }
 
   test("a scheduled command that is rejected doesn't hold back those after it") {

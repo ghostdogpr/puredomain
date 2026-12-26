@@ -30,7 +30,7 @@ trait Postgres extends munit.FunSuite with Stores {
   protected def openAsWriter(): PostgresStore = {
     val schema = Postgres.schema()
     connect(Postgres.pool(schema, isolation)): Unit
-    connect(Postgres.pool(schema, isolation, role = Some(Postgres.writer(schema))))
+    connect(Postgres.pool(schema, isolation, options = Some(s"-c role=${Postgres.writer(schema)}")))
   }
 
   // Two stores. The connections of the second one search its own schema, then that of the first one.
@@ -43,6 +43,23 @@ trait Postgres extends munit.FunSuite with Stores {
     pools.add(pool): Unit
     newStore(pool)
   }
+
+  // The value of `synchronous_commit` when each write of `run` that changes a key commits. They share a connection, on
+  // which it is `on` at first.
+  protected def syncs(run: PostgresStore => Unit): List[String] =
+    Using.resource(Postgres.pool(Postgres.schema(), isolation, options = Some("-c synchronous_commit=on"))) { pool =>
+      pool.setMaximumPoolSize(1)
+      val store = PostgresStore(pool)
+      Using.resource(pool.getConnection()) { connection =>
+        connection.createStatement().execute(Postgres.syncTrigger): Unit
+        connection.commit()
+      }
+      run(store)
+      Using.resource(pool.getConnection()) { connection =>
+        val rows = connection.createStatement().executeQuery("SELECT sync FROM syncs ORDER BY n")
+        Iterator.continually(rows).takeWhile(_.next()).map(_.getString(1)).toList
+      }
+    }
 
   // The names of the tables and of the indexes that `create` makes in a new schema.
   protected def relations(create: DataSource => Unit): Set[String] =
@@ -92,7 +109,15 @@ object Postgres {
 
   private def execute(statements: String): Unit = Using.resource(container.createConnection(""))(_.createStatement().execute(statements): Unit)
 
-  private def pool(schema: String, isolation: Option[String], role: Option[String] = None): HikariDataSource = {
+  // A deferred trigger runs at the commit.
+  private val syncTrigger =
+    """CREATE TABLE syncs (n serial, sync text);
+      |CREATE FUNCTION record_sync() RETURNS trigger LANGUAGE plpgsql AS
+      |  $$ BEGIN INSERT INTO syncs (sync) VALUES (current_setting('synchronous_commit')); RETURN NULL; END $$;
+      |CREATE CONSTRAINT TRIGGER record_sync AFTER INSERT OR UPDATE ON puredomain_keys
+      |  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION record_sync()""".stripMargin
+
+  private def pool(schema: String, isolation: Option[String], options: Option[String] = None): HikariDataSource = {
     val config = new HikariConfig
     config.setJdbcUrl(container.getJdbcUrl)
     config.setUsername(container.getUsername)
@@ -103,7 +128,7 @@ object Postgres {
     config.setMaximumPoolSize(8)
     config.setMinimumIdle(0)
     isolation.foreach(config.setTransactionIsolation)
-    role.foreach(name => config.addDataSourceProperty("options", s"-c role=$name"))
+    options.foreach(config.addDataSourceProperty("options", _))
     new HikariDataSource(config)
   }
 }
