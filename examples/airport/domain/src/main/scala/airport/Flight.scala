@@ -170,7 +170,7 @@ object Flight extends StateMachine[FlightNumber, User] {
     onCommand("a flight never boards before the time that its passengers know") {
       case StartBoarding =>
         before match {
-          case Open(plan, _) => !now.isBefore(plan.boarding)
+          case Open(plan, _) => now >= plan.boarding
           case _             => false
         }
     },

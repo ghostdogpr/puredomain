@@ -447,12 +447,12 @@ object Reservation extends Aggregate[String, Unit] {
   // It deliberately accepts any time after the current one, even a minute later.
   def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
     case Command.Reserve(at) =>
-      ensure(at.isAfter(now), ())
+      ensure(at > now, ())
       update(_ => Some(at))
   }
 
   override val invariants = List(
-    onCommand("a reservation is at least an hour ahead") { case Command.Reserve(at) => !at.isBefore(now + 1.hour) }
+    onCommand("a reservation is at least an hour ahead") { case Command.Reserve(at) => at >= now + 1.hour }
   )
 }
 

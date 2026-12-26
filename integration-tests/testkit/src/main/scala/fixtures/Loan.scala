@@ -36,7 +36,7 @@ object Loan extends Aggregate[String, Unit] {
   }
 
   def isLate(book: Id): Query[Nothing, Boolean] = query(book) {
-    state.dueAt.exists(now.isAfter)
+    state.dueAt.exists(now > _)
   }
 
   override val invariants = List(
@@ -44,7 +44,7 @@ object Loan extends Aggregate[String, Unit] {
     onEvent("an event carries the time of its command") { case Event.Lent(at) => at == now }
   )
 
-  private def mustBeOnTime: Rule[TooLate] = state.dueAt.foreach(dueAt => ensureNot(now.isAfter(dueAt), TooLate(dueAt)))
+  private def mustBeOnTime: Rule[TooLate] = state.dueAt.foreach(dueAt => ensureNot(now > dueAt, TooLate(dueAt)))
 }
 
 // A free trial of 14 days. A payment after its end only closes it.
@@ -67,8 +67,8 @@ object Trial extends StateMachine[String, Unit] {
   val machine = states(New) {
     case New            => { case Start => Running(now + 14.days) }
     case Running(until) => {
-      case Pay if now.isBefore(until) => Paid(now)
-      case Pay                        => Closed
+      case Pay if now < until => Paid(now)
+      case Pay                => Closed
     }
   }
 }

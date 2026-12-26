@@ -149,8 +149,8 @@ object Timeline extends View[String, List[(String, Instant)]] {
   def initial = Nil
 
   val on = from(Points) {
-    case (member, Points.Event.Earned(_)) if time.isBefore(Instant.EPOCH + 1.day) => at(member)(_ :+ ("early points", time))
-    case (member, Points.Event.Earned(_))                                         => at(member)(_ :+ ("points", time))
+    case (member, Points.Event.Earned(_)) if time < Instant.EPOCH + 1.day => at(member)(_ :+ ("early points", time))
+    case (member, Points.Event.Earned(_))                                 => at(member)(_ :+ ("points", time))
   } orElse from(Referral) {
     case (member, Referral.Event.Referred(_)) => at(member)(_ :+ ("referral", time))
   }
