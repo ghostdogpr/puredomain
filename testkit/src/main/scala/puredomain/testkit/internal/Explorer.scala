@@ -100,7 +100,7 @@ object Explorer {
           current = from.state
           events.clear
           deadlines.clear
-          Decider.attempt(request.decide(using state, abort, call, events, deadlines)) match {
+          Decider.attempt(request.decision.decide(using state, abort, call, events, deadlines)) match {
             case Failure(error) if error eq rejection => ()
             case Failure(error)                       => boundary.break(Left(problem(s"fails with $error", Some(error), from, show(send))))
             case Success(_)                           =>
@@ -279,7 +279,7 @@ object Explorer {
 
   def model[G: Type](maxStates: Expr[Int])(using Quotes): Expr[List[Exploration]] = {
     import quotes.reflect.*
-    val aggregates                                  = Members.objects(TypeRepr.of[G]) { other =>
+    val members                                     = Members.objects(TypeRepr.of[G]) { other =>
       report.errorAndAbort(
         s"The aggregates of the model are unknown here, since its type lists $other, which isn't an object: explore or check a model whose type lists the objects of its aggregates."
       )
@@ -287,6 +287,7 @@ object Explorer {
     def explore(aggregate: Term): Expr[Exploration] = aggregate.tpe.asType match {
       case '[d] => '{ ${ aggregate.asExprOf[d & Decider] }.explore($maxStates) }
     }
-    Expr.ofList(aggregates.map(a => explore(Ref(a))))
+    // Transactions are only sent.
+    Expr.ofList(members.filter(_.termRef <:< TypeRepr.of[Decider]).map(a => explore(Ref(a))))
   }
 }

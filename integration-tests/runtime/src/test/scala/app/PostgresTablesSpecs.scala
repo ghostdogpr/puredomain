@@ -55,8 +55,9 @@ trait PostgresTables extends Postgres {
   }
 }
 
-class PostgresTablesConcurrencySpec extends ConcurrencySpec with PostgresTables
-class PostgresTablesRebuildSpec     extends RebuildSpec with PostgresTables
+class PostgresTablesConcurrencySpec  extends ConcurrencySpec with PostgresTables
+class PostgresTablesTransactionsSpec extends TransactionsSpec with PostgresTables
+class PostgresTablesRebuildSpec      extends RebuildSpec with PostgresTables
 
 class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
   import Account.Command.{Close, Deposit}
@@ -181,6 +182,17 @@ class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
     useRuntimes(nodes*) {
       runTogether(List.tabulate(20)(i => () => deposit(nodes(i % 4), 1))): Unit
       assertEquals(rows, Vector(("alice", 120, true)))
+    }
+  }
+
+  test("a transaction starts from the rows that the application had before, and one whose row is refused saves nothing") {
+    val bank = Runtime(Banking, newStore())
+    val bob  = AccountId("bob")
+    execute(sql"INSERT INTO accounts (id, balance, open) VALUES ('alice', 100, true)")
+    useRuntimes(bank) {
+      assertEquals(Abort(bank.send(Share(1, List(alice, bob)))), Right(List(101, 1)))
+      intercept[CodecFailure](Abort(bank.send(Share(1000, List(bob, alice))))): Unit
+      assertEquals(rows.sorted, Vector(("alice", 101, true), ("bob", 1, true)))
     }
   }
 

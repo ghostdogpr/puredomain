@@ -78,7 +78,7 @@ class CoreSpec extends munit.FunSuite {
   private val Compared = List((true, true, false, false), (false, true, false, true), (false, false, true, true))
 
   private def decide[D <: Decider { type Id = String; type Context = Unit }, E, A](request: Request[D, E, A])(state: request.aggregate.State) =
-    request.aggregate.run(state, call)(request.decide)
+    request.aggregate.run(state, call)(request.decision.decide)
 
   private def handle[R](on: Subscriber.Sources[? <: Subscriber.Source[R]], event: Points.Event): R =
     on.all.head.handle.asInstanceOf[((String, Points.Event)) => R](("ann", event))

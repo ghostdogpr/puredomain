@@ -3,48 +3,44 @@ package puredomain.runtime.internal
 import java.time.Instant
 import java.util.UUID
 
-import scala.annotation.tailrec
-import scala.collection.immutable.VectorMap
 import scala.concurrent.duration.*
-import scala.util.{Failure, Success, Try}
+import scala.util.{Failure, Success}
 
 import puredomain.{Decider, Request, Step}
 import puredomain.internal.Call
-import puredomain.runtime.{Formats, IdReuse, Json, Store, StoreFailure}
+import puredomain.runtime.{Formats, Store, StoreFailure}
 import puredomain.runtime.Store.*
 import puredomain.runtime.internal.Cache.Snapshot
-import puredomain.runtime.internal.Records.{Batch, Deadline, Job, Receipt}
+import puredomain.runtime.internal.Recipient.Attempt
+import puredomain.runtime.internal.Records.{Batch, Deadline, Job}
 
 // Decides the commands and answers the queries of one aggregate, on states that it caches or loads. `folds` and `jobs`
 // are the tasks of the views and of the policies that read its events.
 final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
   store: Store,
-  formats: Formats.Aggregate[aggregate.Context, aggregate.Id, aggregate.State, aggregate.Event, aggregate.AnyCommand],
+  protected val formats: Formats.Aggregate[aggregate.Context, aggregate.Id, aggregate.State, aggregate.Event, aggregate.AnyCommand],
   folds: List[ViewValues[?, ?]#Reader[aggregate.Id, aggregate.Event]],
   jobs: List[Task],
   background: Background,
+  queues: Queues,
   clock: () -> Long,
   lease: FiniteDuration,
   isTest: Boolean
-) {
-  private type Current    = Snapshot[aggregate.State]
-  private type Sent[E, A] = Request[?, E, A] { val aggregate: Instances.this.aggregate.type }
+) extends Recipient(store, queues) {
+  private type Current = Snapshot[aggregate.State]
 
-  private val cache  = new Cache[String, aggregate.State]
-  private val queues = new Queues[String]
+  private val cache = new Cache[String, aggregate.State]
 
   // The key of the state, or of the history of an event-sourced instance. A store that writes keys in order writes it
   // before the receipts, so it finds early that the instance has changed, with nothing to undo.
   private val content: String = if (formats.state.isLeft) Records.history(formats.name) else Records.states(formats.name)
-
-  def name: String = formats.name
 
   // Sends the commands that the instances schedule. It takes its turn before it reads them, since the command that runs
   // can schedule others. It doesn't wait in line, which would hold back the steps of the runtime.
   private val firing: Task =
     new Task(List("scheduled", name), runsApart = false)(id => s"A command scheduled by $name $id")(fire) {
       override def run(store: Store, claim: Claim, background: Background): Unit =
-        queues.runNext(claim.key.id)(super.run(store, claim, background))
+        queues.runNext(Key(content, claim.key.id))(super.run(store, claim, background))
     }
 
   // What to write for the commands that the instance `id` schedules, if there are any.
@@ -53,14 +49,17 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
 
   def tasks: List[Task] = firing :: folds.map(_.task) ++ jobs
 
-  def receiptOf(id: aggregate.Id, as: String): Key = receipt(formats.id.encode(id), as)
+  def keyOf(id: aggregate.Id): Key = Key(content, formats.id.encode(id))
 
-  private def receipt(instance: String, as: String): Key = Key(Records.name("receipt", name, as), instance)
+  def show(id: aggregate.Id): String = id.toString
 
-  def send[E, A](request: Sent[E, A], context: aggregate.Context, as: Option[CommandId[E]]): Either[E, A] = {
-    val instance = formats.id.encode(request.id)
-    queues.run(instance)(new Sending(instance, request, context, as, deliver(instance)).settle(cache.get(instance)))
-  }
+  protected def keysOf[E, A](id: String, request: Sent[E, A], context: aggregate.Context): Set[Key] = Set(Key(content, id))
+
+  protected def decide[E, A](id: String, request: Sent[E, A], context: aggregate.Context, isLatest: Boolean): Attempt[E, A] =
+    Decider.attempt(member(request.id, Key(content, id), isLatest, Instant.ofEpochMilli(clock()))) match {
+      case Success(member) => new Attempt(List(member), Decider.attempt(member.send(request, context)))
+      case Failure(error)  => new Attempt(Nil, Failure(error))
+    }
 
   // Sends the first scheduled command that is due. If another write changes the instance or its deadlines meanwhile,
   // the task is released and runs again. A command that throws, or that can't be decoded, is due again after a lease,
@@ -73,8 +72,10 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
           val id      = formats.id.decode(turn.id)
           val command = formats.command.decode(first.command)
           val context = formats.context.decode(first.context)
-          val sending = new Sending(turn.id, aggregate.request(id, command), context, None, added => Some(waitFor(turn, others ++ added)))
-          if (sending.attempt(None).isEmpty) turn.release(): Unit
+          val request = aggregate.request(id, command)
+          val attempt = decide(turn.id, request, context, isLatest = true)
+          val waiting = others ++ attempt.members.flatMap(_.deadlines)
+          if (new Sending(turn.id, request, context, None).save(attempt, turn.completion(waiting, delayTo(waiting))).isEmpty) turn.release(): Unit
         } catch {
           case error: StoreFailure         => throw error
           case error: Throwable if !isTest =>
@@ -87,20 +88,17 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
 
   private def finish(turn: Task.Turn, deadlines: Vector[Deadline]): Unit = turn.finish(deadlines, delayTo(deadlines)): Unit
 
-  private def waitFor(turn: Task.Turn, deadlines: Vector[Deadline]): Map[Key, Change] = turn.completion(deadlines, delayTo(deadlines))
-
   private def delayTo(deadlines: Vector[Deadline]): Option[FiniteDuration] =
     deadlines.minByOption(_.due).map(first => Task.delay(first.due - clock()))
 
   def callOf(context: aggregate.Context, id: aggregate.Id): Call[aggregate.Context, aggregate.Id] =
     new Call(context, id, Instant.ofEpochMilli(clock()))
 
-  def state(id: aggregate.Id): aggregate.State = readLatest(formats.id.encode(id)).state
+  def state(id: aggregate.Id): aggregate.State = readLatest(keyOf(id)).state
 
   // Only decodes the stored state if it isn't the cached one.
-  private def readLatest(instance: String): Current = {
-    val key     = Key(content, instance)
-    val cached  = cache.get(instance)
+  private def readLatest(key: Key): Current = {
+    val cached  = cache.get(key.id)
     val base    = cached.getOrElse(Snapshot(0L, aggregate.initial))
     val current = formats.state match {
       case Left(evolve)  =>
@@ -112,134 +110,74 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
           Snapshot(state.version, state.text.fold(aggregate.initial)(format.decode))
         }
     }
-    cache.put(instance, current)
+    cache.put(key.id, current)
   }
 
-  // Sends one command to `instance`, and keeps a receipt if the command has an id. `keep` gives what to write for the
-  // commands that it schedules, if anything.
-  final private class Sending[E, A](
-    instance: String,
-    request: Sent[E, A],
-    context: aggregate.Context,
-    as: Option[CommandId[E]],
-    keep: Vector[Deadline] -> Option[Map[Key, Change]]
-  ) {
-    import request.{command, id}
-
-    // Decides the command on the cached state if there is one, and again on the stored one as long as another runtime
-    // changes the instance before the outcome is saved.
-    @tailrec def settle(cached: Option[Current]): Either[E, A] = attempt(cached) match {
-      case Some(outcome) => outcome
-      case None          =>
-        checkSender()
-        settle(None)
+  def member(id: aggregate.Id, key: Key, isLatest: Boolean, now: => Instant): Member =
+    cache.get(key.id) match {
+      case Some(cached) if !isLatest => new Member(id, key, cached, now, isRead = false)
+      case _                         => new Member(id, key, readLatest(key), now, isRead = true)
     }
 
-    // Returns None if the command must be decided again, after a conflict or a failure on a cached state.
-    def attempt(cached: Option[Current], latest: => Current = readLatest(instance)): Option[Either[E, A]] =
-      Decider.attempt(decideOn(cached.getOrElse(latest))) match {
-        case Success((outcome, Some((after, changes)))) =>
-          Try(store.write(changes)) match {
-            case Success(true)  =>
-              cache.put(instance, after): Unit
-              Some(outcome)
-            case Success(false) => readReceipt().map(firstOutcome(_, _))
-            // The write may have been done all the same, or an earlier send may have saved an outcome.
-            case Failure(error) => Some(firstOutcomeOrFail(error))
-          }
-        // There is nothing to write, so no conflict tells that the cached state is old.
-        case Success((outcome, None))                   =>
-          cached.fold(Some(outcome)) { cached =>
-            val stored = readLatest(instance)
-            if (stored.version == cached.version) Some(outcome) else attempt(None, stored)
-          }
-        case Failure(error: InterruptedException)       => throw error
-        // A failure on a cached state may not happen on the stored one.
-        case Failure(error)                             => Option.when(cached.isEmpty)(firstOutcomeOrFail(error))
+  // An instance while commands are decided on it, all at the time `now`. `isRead` tells whether its first state was read
+  // for them, or is one that the runtime kept.
+  final class Member(val id: aggregate.Id, val key: Key, first: Current, now: Instant, val isRead: Boolean) extends aggregate.RuntimeInstance {
+    var state: aggregate.State      = first.state
+    private var events              = Vector.empty[aggregate.Event]
+    var deadlines: Vector[Deadline] = Vector.empty
+
+    def send[E, A](request: Request[?, E, A] { val aggregate: Instances.this.aggregate.type }, context: aggregate.Context): Either[E, A] = {
+      val call                           = new Call(context, id, now)
+      val (outcome, after, added, plans) = aggregate.run(state, call)(request.decision.decide)
+      if (isTest && outcome.isRight) checkInvariants(new Step(state, request.command, added, after, call))
+      lazy val from                      = formats.context.encode(context)
+      deadlines ++= plans.map(d => Deadline(now.toEpochMilli + d.after.millis.max(0L), formats.command.encode(d.command), from))
+      state = after
+      events ++= added
+      outcome
+    }
+
+    def version: Long        = first.version
+    def check: (Key, Change) = key -> Change(expect = Some(version))
+
+    // By reference, since two equal states can still differ, such as maps in another order.
+    private def isChanged: Boolean = events.nonEmpty || (state.asInstanceOf[AnyRef] ne first.state.asInstanceOf[AnyRef])
+
+    // Once its changes are saved, which adds one value or one entry to its key.
+    def keep(): Unit = cache.put(key.id, Snapshot(if (isChanged) version + 1 else version, state)): Unit
+
+    def changesNothing: Boolean = !isChanged && deadlines.isEmpty
+
+    def changes: List[(Key, Change)] = {
+      val eventTexts   = events.map(formats.event.encode)
+      // Lazy, since it is only needed for a history or a view, and then shared by all of them.
+      lazy val batch   = Vector(Records.batch.encode(Batch(now.toEpochMilli, eventTexts)))
+      // Decoded again, since a codec can read an event back as a different one, and a view gets the decoded one. If
+      // this fails, the view gets the events all the same, so that the failure is logged in the background.
+      lazy val decoded = {
+        val id = formats.id.decode(key.id)
+        eventTexts.map(text => (id, formats.event.decode(text)))
       }
-
-    // Returns the outcome with the new state and what to write, if anything.
-    private def decideOn(current: Current): (Either[E, A], Option[(Current, Map[Key, Change])]) = {
-      val call                            = callOf(context, id)
-      val (outcome, after, events, plans) = aggregate.run(current.state, call)(request.decide)
-      if (isTest && outcome.isRight) checkInvariants(new Step(current.state, command, events, after, call))
-      lazy val from                       = formats.context.encode(context)
-      val schedule                        = keep(plans.map(d => Deadline(call.now.toEpochMilli + d.after.millis.max(0L), formats.command.encode(d.command), from)))
-      // By reference, since two equal states can still differ, such as maps in another order.
-      val changed                         = events.nonEmpty || (after.asInstanceOf[AnyRef] ne current.state.asInstanceOf[AnyRef])
-      val write                           = Option.when(changed || schedule.nonEmpty || as.nonEmpty) {
-        val eventTexts   = events.map(formats.event.encode)
-        // Lazy, since it is only needed for a history or a view, and then shared by all of them.
-        lazy val batch   = Vector(Records.batch.encode(Batch(call.now.toEpochMilli, eventTexts)))
-        val receipts     = as.map(as => receipt(instance, as.text) -> Change(expect = Some(0L), put = Some(encodeReceipt(outcome, from))))
-        val kept         = formats.state match {
-          case Left(_)       => Change(append = if (events.isEmpty) Vector.empty else batch)
-          case Right(format) => Change(put = Option.when(changed)(format.encode(after)))
-        }
-        val version      = current.version + kept.put.size + kept.append.size
-        // Decoded again, since a codec can read an event back as a different one, and a view gets the decoded one. If
-        // this fails, the view gets the events all the same, so that the failure is logged in the background.
-        lazy val decoded = {
-          val id = formats.id.decode(instance)
-          eventTexts.map(text => (id, formats.event.decode(text)))
-        }
-        val deliveries   =
-          if (events.isEmpty) Nil
-          else
-            folds.filter(view => Decider.attempt(decoded.exists(view.matches(_, call.now))).getOrElse(true)).map(_.task.delivery(instance, batch)) ++
-              jobs.map(_.delivery(instance, eventTexts.map(event => Records.job.encode(Job(UUID.randomUUID().toString, event)))))
-        // Tests run the tasks in this order.
-        val changes      =
-          VectorMap(Key(content, instance) -> kept.copy(expect = Some(current.version))) ++ receipts ++ (schedule ++ deliveries).flatten
-        (Snapshot(version, after), whileClaimed(changes))
+      val deliveries   =
+        if (events.isEmpty) Nil
+        else
+          folds.filter(view => Decider.attempt(decoded.exists(view.matches(_, now))).getOrElse(true)).map(_.task.delivery(key.id, batch)) ++
+            jobs.map(_.delivery(key.id, eventTexts.map(event => Records.job.encode(Job(UUID.randomUUID().toString, event)))))
+      val change       = formats.state match {
+        case Left(_)       => Change(expect = Some(version), append = if (events.isEmpty) Vector.empty else batch)
+        case Right(format) => Change(expect = Some(version), put = Option.when(isChanged)(format.encode(state)))
       }
-      (outcome, write)
-    }
-
-    private def sender: Option[Claim] = as.flatMap(_.sender)
-
-    // The command can also wake the task that sends it.
-    private def whileClaimed(changes: Map[Key, Change]): Map[Key, Change] = sender.fold(changes) { claim =>
-      changes.updatedWith(claim.key)(change => Some(change.getOrElse(Change()).copy(expect = Some(claim.value.version))))
-    }
-
-    private def checkSender(): Unit = sender.foreach { claim =>
-      if (!store.get(Set(claim.key)).get(claim.key).exists(_.version == claim.value.version))
-        throw StoreFailure(new IllegalStateException("Another runtime has taken the task that sends this command."))
+      // Tests run the tasks in this order.
+      (key -> change) :: (deliver(key.id)(deadlines).toList ::: deliveries).flatten
     }
 
     private def checkInvariants(step: aggregate.AnyStep): Unit =
       aggregate.brokenInvariants(Right(step)).foreach { (rules, cause) =>
-        val caller = Some(context).filterNot(_ == ()).fold("")(c => s" from $c")
-        throw new AssertionError(s"$name $id broke $rules with $command$caller:\n  before: ${step.before}\n  after:  ${step.after}", cause.orNull)
+        val caller = Some(step.context).filterNot(_ == ()).fold("")(c => s" from $c")
+        throw new AssertionError(
+          s"$name ${step.id} broke $rules with ${step.command}$caller:\n  before: ${step.before}\n  after:  ${step.after}",
+          cause.orNull
+        )
       }
-
-    private def encodeReceipt(outcome: Either[E, A], from: String): String = {
-      val (rejection, value) = formats.outcomes(command).encode(outcome)
-      Records.receipt.encode(Receipt(formats.command.encode(command), from, rejection, value))
-    }
-
-    private def readReceipt(): Option[(CommandId[E], String)] = as.flatMap { as =>
-      val key = receipt(instance, as.text)
-      store.get(Set(key)).get(key).flatMap(_.text).map((as, _))
-    }
-
-    // Sending a command again can fail because the state has changed since. The outcome of the first send is then in
-    // the receipt. Otherwise it throws `error`, even if reading the receipt fails too.
-    private def firstOutcomeOrFail(error: Throwable): Either[E, A] =
-      Try(readReceipt()).toOption.flatten.fold(throw error)(firstOutcome(_, _))
-
-    // The outcome in the receipt, or a rejection if the receipt is the one of another command.
-    private def firstOutcome(as: CommandId[E], first: String): Either[E, A] = {
-      val kept   = Records.receipt.decode(first)
-      val isSame = isText(kept.command, formats.command, command) && isText(kept.context, formats.context, context)
-      // The receipt is that of the same command, so its outcome has the types of this one.
-      if (isSame) formats.outcomes(command).decode(kept.rejection, kept.outcome).asInstanceOf[Either[E, A]]
-      else Left(as.reject(IdReuse(name, id.toString, as.text)))
-    }
-
-    // Compares the texts too, since a codec can read a value back as a different one.
-    private def isText[B](text: String, format: Json[B], value: B): Boolean =
-      Try(format.encode(value)).toOption.contains(text) || format.decode(text) == value
   }
 }

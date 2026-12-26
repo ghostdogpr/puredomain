@@ -3,19 +3,26 @@ package puredomain
 import scala.annotation.publicInBinary
 import scala.language.experimental.safe
 
-import puredomain.internal.Macros
+import puredomain.internal.{Handler, Macros}
 
 /**
-  * A domain. It lists its aggregates, then its views and policies if it has any:
+  * A domain. It lists its aggregates and transactions, then its views and policies if it has any:
   * {{{
   * val Shop = Model(Inventory, Order, Delivery)(Sales, Billing)
   * }}}
   * A runtime only reaches what its model lists.
   */
-final class Model[G <: Decider, W <: Subscriber] private (
-  val aggregates: List[Decider],
+final class Model[G <: Handler, W <: Subscriber] private (
+  private[puredomain] val handlers: List[Handler],
   private[puredomain] val subscribers: List[W]
 ) extends caps.Pure {
+
+  /**
+    * The aggregates of this model.
+    */
+  val aggregates: List[Decider] = handlers.collect { case aggregate: Decider => aggregate }
+
+  private[puredomain] def transactions: List[Transaction[?]] = handlers.collect { case transaction: Transaction[?] => transaction }
 
   private[puredomain] def policies: List[Policy[?]] = subscribers.collect { case policy: Policy[?] => policy }
 
@@ -25,27 +32,29 @@ final class Model[G <: Decider, W <: Subscriber] private (
     * Adds views and policies to this model.
     */
   def apply[V <: Subscriber & Singleton](subscribers: V*): Model[G, W | V] =
-    new Model(aggregates, Model.distinctMembers(this.subscribers ++ subscribers))
+    new Model(handlers, Model.distinctMembers(this.subscribers ++ subscribers))
 
   /**
     * The model as a Mermaid flowchart. Its arrows go from an aggregate to the views and the policies that receive its
-    * events, and from a policy to what its header names.
+    * events, and from a policy or a transaction to what its header names.
     */
   def mermaid: String = {
-    val parts                                       = Model.distinctMembers(aggregates ++ subscribers ++ policies.flatMap(_.header))
+    val parts                                       = Model.distinctMembers(aggregates ++ transactions ++ subscribers ++ policies.flatMap(_.header) ++ transactions.flatMap(_.header))
     def nameOf(part: AnyRef): String                = Model.nameOf(part.getClass)
     val ids                                         = parts.zip(Graph.ids(parts.map(nameOf)))
     def isLinked(from: AnyRef, to: AnyRef): Boolean = (from, to) match {
       case (aggregate: Decider, subscriber: Subscriber) => subscriber.on.all.exists(_.aggregate eq aggregate)
       case (policy: Policy[?], _)                       => policy.header.exists(_ eq to)
+      case (transaction: Transaction[?], _)             => transaction.header.exists(_ eq to)
       case _                                            => false
     }
     def node(part: AnyRef, id: String): String      = {
       val (kind, open, close) = part match {
-        case _: Decider       => ("aggregate", "[", "]")
-        case _: Policy[?]     => ("policy", "{{", "}}")
-        case _: Capability[?] => ("capability", "([", "])")
-        case _                => ("view", "[", "]")
+        case _: Decider        => ("aggregate", "[", "]")
+        case _: Transaction[?] => ("transaction", "[[", "]]")
+        case _: Policy[?]      => ("policy", "{{", "}}")
+        case _: Capability[?]  => ("capability", "([", "])")
+        case _                 => ("view", "[", "]")
       }
       s"""  $id$open"${Graph.escape(nameOf(part))}<br><small>$kind</small>"$close:::$kind"""
     }
@@ -54,16 +63,18 @@ final class Model[G <: Decider, W <: Subscriber] private (
       (to, toId)     <- ids
       if isLinked(from, to)
     } yield s"  $fromId --> $toId"
-    (List("flowchart LR") ++ ids.map(node(_, _)) ++ arrows ++ Model.Styles).mkString("\n")
+    // Only added when it is used, so that the diagram of any other model stays the same.
+    val styles                                      = parts.collectFirst { case _: Transaction[?] => Model.TransactionStyle }.toList ++ Model.Styles
+    (List("flowchart LR") ++ ids.map(node(_, _)) ++ arrows ++ styles).mkString("\n")
   }
 }
 
 object Model {
 
   /**
-    * A model with these aggregates.
+    * A model with these aggregates and transactions.
     */
-  def apply[G <: Decider & Singleton](aggregates: G*): Model[G, Nothing] = new Model(distinctMembers(aggregates.toList), Nil)
+  def apply[G <: Handler & Singleton](handlers: G*): Model[G, Nothing] = new Model(distinctMembers(handlers.toList), Nil)
 
   // By reference, since an object may override equals.
   private[puredomain] def distinctMembers[M <: AnyRef](members: List[M]): List[M] =
@@ -73,7 +84,8 @@ object Model {
   private[puredomain] def nameOf(part: Class[?]): String =
     part.getName.replace("$u0020", " ").replace("$minus", "-").split("[.$]").filterNot(_.forall(_.isDigit)).lastOption.getOrElse("?")
 
-  private val Styles = List(
+  private val TransactionStyle = Graph.style("transaction", "#f9c89b", "#c77b30")
+  private val Styles           = List(
     Graph.style("aggregate", "#ffe08a", "#b8860b"),
     Graph.style("policy", "#d9c2f0", "#7e57b5"),
     Graph.style("view", "#bfe3b4", "#4a8b35"),

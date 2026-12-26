@@ -5,6 +5,7 @@ import scala.annotation.unused
 export purelogic.Abort
 
 import puredomain.{Decider, Model, Query, Request, Subscriber, View}
+import puredomain.internal.Handler
 import puredomain.runtime.internal.Engine
 
 /**
@@ -66,18 +67,18 @@ object Runtime {
     * an hour later. It doesn't look for them after that, so stop the older nodes within an hour. It never gets the
     * events that they emit from the other aggregates.
     */
-  def apply[G <: Decider, W <: Subscriber](model: Model[G, W], store: Store, capabilities: Any*)(
+  def apply[G <: Handler, W <: Subscriber](model: Model[G, W], store: Store, capabilities: Any*)(
     using formats: Formats[G, W]
   ): Runtime[model.type] = new Runtime[model.type](new Engine(model, store, formats, capabilities).start())
 
-  extension [G <: Decider, W <: Subscriber](runtime: Runtime[? <: Model[G, W]]) {
+  extension [G <: Handler, W <: Subscriber](runtime: Runtime[? <: Model[G, W]]) {
 
     /**
       * Sends `request` with `context`, and returns its reply or rejects through the `Abort` in scope. Commands that are
       * sent to one instance at the same time, by any runtime, have the same effect as if they were sent one after the
       * other.
       */
-    def send[D <: Decider, E, A, C](request: Request[D, E, A], context: C)(
+    def send[D <: Handler, E, A, C](request: Request[D, E, A], context: C)(
       using @unused listed: Model.Lists[G, D],
       reads: Model.Reads[request.aggregate.Context, C],
       covers: Covers[E]
@@ -89,7 +90,7 @@ object Runtime {
       * applied again and has the same outcome. If the `id` was used for another command or with another context, it is
       * rejected with an [[IdReuse]].
       */
-    def send[D <: Decider, E, A, C](request: Request[D, E, A], context: C, id: String)(
+    def send[D <: Handler, E, A, C](request: Request[D, E, A], context: C, id: String)(
       using @unused listed: Model.Lists[G, D],
       reads: Model.Reads[request.aggregate.Context, C],
       covers: Covers[E | IdReuse]
@@ -99,7 +100,7 @@ object Runtime {
     /**
       * Sends `request` to an aggregate that reads no context.
       */
-    def send[D <: Decider, E, A](request: Request[D, E, A])(
+    def send[D <: Handler, E, A](request: Request[D, E, A])(
       using @unused listed: Model.Lists[G, D],
       reads: Model.Reads[request.aggregate.Context, Unit],
       covers: Covers[E]
@@ -109,7 +110,7 @@ object Runtime {
     /**
       * Sends `request` once, to an aggregate that reads no context.
       */
-    def send[D <: Decider { type Context = Unit }, E, A](request: Request[D, E, A], id: String)(
+    def send[D <: Handler { type Context = Unit }, E, A](request: Request[D, E, A], id: String)(
       using @unused listed: Model.Lists[G, D],
       covers: Covers[E | IdReuse]
     ): A =

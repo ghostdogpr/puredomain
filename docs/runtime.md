@@ -43,6 +43,43 @@ Inside `Abort`, `send` returns the reply directly. A rejection ends the block wi
 
 Each command commits independently. If a second command in the block fails, the first one still stands. A successful checkout gives Ann a receipt as soon as the order and the work it triggered are saved. The [payment policy](./policies.md) may still be waiting for the bank.
 
+### Sending a transaction
+
+Prefer one command when a single instance can decide. Use a **transaction** when several instances must change together. To add transfers to the [bank example](./getting-started.md#the-complete-example), replace `val Bank = Model(Account)` in `Account.scala` with the following.
+
+```scala ignore
+case class SameAccount(account: AccountId)
+
+object Transfer extends Transaction(Account) {
+  import Account.Command.*
+
+  case class Command(from: AccountId, to: AccountId, amount: Int)
+  type Error = SameAccount | Account.InvalidAmount | Account.Insufficient
+  type Reply = BigInt
+
+  def handle(command: Command) = command match {
+    case Command(from, to, amount) =>
+      ensure(from != to, SameAccount(from))
+      val (payer, payee) = (Account(from), Account(to))
+      val left = payer.handle(Withdraw(amount))
+      payee.handle(Deposit(amount))
+      left
+  }
+}
+
+val Bank = Model(Account, Transfer)
+```
+
+Pass the fields of `Command` to `Transfer`. If Alice has 10, `Abort { bank.send(Transfer(alice, AccountId("bob"), 4), id = "req-7") }` returns `Right(6)`, her remaining balance. You can [retry](#retrying-a-request) with the same id without paying Bob twice.
+
+Only the account's own commands can change it. You can read the updated balance with `payer.state.balance` and check an [aggregate rule](./aggregates.md#reusable-rules) with `payer.ensure(rule)`. Pass the [context](./aggregates.md#identity-and-context) to `handle` or `ensure` as a second argument if needed.
+
+The compiler checks that the transaction's header names every aggregate it uses and that `Error` covers every rejection, including `NotAllowed` for a state machine.
+
+If either account rejects its command, the transfer returns that rejection and neither balance changes. PureDomain saves all changes together, including events and scheduled commands. Even transfers in opposite directions can't deadlock.
+
+`Bank.check()` skips transactions. To test a transfer, use [`TestRuntime.send`](./testing.md#sending-commands), which checks the account's invariants after each accepted command.
+
 ## Retrying a request
 
 The order id (`"42"`) identifies the order. The command id (`"req-7"`) identifies one attempt by the customer to check out. Generate it once per request and keep it across network retries. The [shop server](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/app/src/main/scala/shop/app/Endpoints.scala) takes it from the `Idempotency-Key` header.

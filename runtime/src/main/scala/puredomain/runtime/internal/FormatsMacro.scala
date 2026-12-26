@@ -3,7 +3,7 @@ package puredomain.runtime.internal
 import scala.deriving.Mirror
 import scala.quoted.*
 
-import puredomain.{Decider, EventSourced, Policy, StateMachine, View}
+import puredomain.{Decider, EventSourced, NotAllowed, Policy, StateMachine, Transaction, View}
 import puredomain.internal.Members
 import puredomain.runtime.{Formats, Json}
 
@@ -42,16 +42,29 @@ object FormatsMacro {
       case _               => t.typeSymbol.name.stripSuffix("$")
     }
     def instanceOf(t: TypeRepr): Expr[Any -> Boolean]                                  = t.asType match { case '[a] => '{ (x: Any) => x.isInstanceOf[a] } }
+    def isNotAllowed(t: TypeRepr): Boolean                                             = t <:< TypeRepr.of[NotAllowed[?, ?]]
+    // Whether the values of `one` pass the test of `isA` for `t`.
+    def passes(one: TypeRepr, t: TypeRepr): Boolean                                    =
+      one.derivesFrom(t.typeSymbol) && (!isNotAllowed(t) || one.typeArgs.zip(t.typeArgs).forall((a, b) => passes(a.dealias, b.dealias)))
     def isA(t: TypeRepr, command: String): Expr[Any -> Boolean]                        = t match {
       // Objects and constants.
-      case _ if t.isSingleton           => instanceOf(t)
+      case _ if t.isSingleton                                   => instanceOf(t)
+      // A transaction can have those of several state machines.
+      case AppliedType(_, List(state, sent)) if isNotAllowed(t) =>
+        val (isState, isSent) = (isA(state.dealias, command), isA(sent.dealias, command))
+        '{ { case NotAllowed(state, sent) => $isState(state) && $isSent(sent); case _ => false } }
       // Type arguments are erased, and two rejections whose types have the same name are refused below.
-      case _ if t.typeSymbol.isClassDef => instanceOf(t.typeSymbol.typeRef.appliedTo(t.typeArgs.map(_ => TypeBounds.empty)))
-      case _                            =>
+      case _ if t.typeSymbol.isClassDef                         => instanceOf(t.typeSymbol.typeRef.appliedTo(t.typeArgs.map(_ => TypeBounds.empty)))
+      case _                                                    =>
         problems ::= s"a rejection of $command, ${show(t)}: it can't be told apart from the other ones when it is stored."
         '{ (_: Any) => false }
     }
-    def outcomes(command: String, rejection: TypeRepr, reply: TypeRepr)                = {
+    def outcomes(
+      command: String,
+      rejection: TypeRepr,
+      reply: TypeRepr,
+      nameOf: TypeRepr => String = nameOf
+    )                                                                                  = {
       // Two groups of rejections can share one.
       val distinct   =
         Members.union(rejection).filter(isDeclared).foldLeft(List.empty[TypeRepr])((all, t) => if (all.exists(_ =:= t)) all else all :+ t)
@@ -62,9 +75,12 @@ object FormatsMacro {
           problems ::= s"a rejection of $command, $name: it is the name of ${same.size} of its rejections, which are stored by name. Rename one."
       }
       rejections.filterNot(_.isSingleton).foreach { t =>
-        rejections.find(one => nameOf(one) != nameOf(t) && one.typeArgs.nonEmpty && one.derivesFrom(t.typeSymbol) && !(one <:< t)).foreach { one =>
-          problems ::= s"a rejection of $command, ${show(t)}: it can't be told apart from ${show(one)} when it is stored."
-        }
+        rejections
+          .find(one => nameOf(one) != nameOf(t) && one.typeArgs.nonEmpty && passes(one, t) && !(one <:< t))
+          .foreach { one =>
+            val (name, other) = (Members.nameOfRejection(t), Members.nameOfRejection(one))
+            problems ::= s"a rejection of $command, $name: it can't be told apart from $other when it is stored."
+          }
       }
       val stored     = rejections.map { t =>
         val is = if (rejections.sizeIs == 1) '{ (_: Any) => true } else isA(t, command)
@@ -135,6 +151,20 @@ object FormatsMacro {
           }
       }
     }
+    def transaction(one: Symbol): Expr[Formats.Transaction[?]]                         =
+      member(one, "Command").asType match {
+        case '[command] =>
+          val each = outcomes(one.name, member(one, "Error"), member(one, "Reply"), Members.nameOfRejection)
+          '{
+            val outcome = $each
+            new Formats.Transaction[command](
+              ${ Ref(one).asExprOf[Transaction[?] { type Command = command }] },
+              ${ Expr(one.name) },
+              ${ format[command](s"${one.name}'s Command") },
+              _ => outcome
+            )
+          }
+      }
     def view(one: Symbol): Expr[Formats.View[?, ?]]                                    =
       (member(one, "Key").asType, member(one, "Value").asType).runtimeChecked match {
         case ('[key], '[value]) =>
@@ -148,20 +178,22 @@ object FormatsMacro {
           }
       }
 
-    val aggregates        = Members.objects(TypeRepr.of[G])(abortUnknown)
-    val (policies, views) = Members.objects(TypeRepr.of[W])(abortUnknown).partition(_.termRef <:< TypeRepr.of[Policy[?]])
-    (aggregates ++ views ++ policies).groupBy(_.name).foreach { (name, same) =>
+    val (transactions, aggregates) = Members.objects(TypeRepr.of[G])(abortUnknown).partition(_.termRef <:< TypeRepr.of[Transaction[?]])
+    val (policies, views)          = Members.objects(TypeRepr.of[W])(abortUnknown).partition(_.termRef <:< TypeRepr.of[Policy[?]])
+    val members                    = aggregates ++ transactions ++ views ++ policies
+    members.groupBy(_.name).foreach { (name, same) =>
       if (same.sizeIs > 1)
         report.errorAndAbort(
           s"The model lists ${same.map(_.fullName.replace("$", "")).mkString(" and ")}, which would both be stored as $name. Rename one."
         )
     }
-    (aggregates ++ views ++ policies).filterNot(isStatic).foreach { one =>
+    members.filterNot(isStatic).foreach { one =>
       problems ::= s"${one.name}: it is declared inside a class or a method. Declare it at the top level or in an object."
     }
-    val formats           = '{
+    val formats                    = '{
       new Formats[G, W](
         ${ Expr.ofList(aggregates.filter(isStatic).map(aggregate)) },
+        ${ Expr.ofList(transactions.filter(isStatic).map(transaction)) },
         ${ Expr.ofList(views.filter(isStatic).map(view)) },
         ${ Expr.ofList(policies.filter(isStatic).map(one => '{ new Formats.Policy(${ Ref(one).asExprOf[Policy[?]] }, ${ Expr(one.name) }) })) }
       )

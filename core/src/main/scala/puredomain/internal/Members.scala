@@ -2,7 +2,7 @@ package puredomain.internal
 
 import scala.quoted.*
 
-import puredomain.{Capability, Decider, EventSourced, Model, Subscriber, View}
+import puredomain.{Capability, EventSourced, Model, NotAllowed, Subscriber, View}
 
 private[puredomain] object Members {
 
@@ -10,18 +10,23 @@ private[puredomain] object Members {
 
   // One message for each problem that keeps a runtime from running `model` with these capabilities.
   def problems(model: Model[?, ?], capabilities: Seq[Any]): List[String] = {
-    def isListed(aggregate: Decider): Boolean      = model.aggregates.exists(_ eq aggregate)
-    def name(member: Decider | Subscriber): String = Model.nameOf(member.getClass)
+    def isListed(handler: Handler): Boolean        = model.handlers.exists(_ eq handler)
+    def name(member: Handler | Subscriber): String = Model.nameOf(member.getClass)
 
     val unlisted = for {
       subscriber <- model.subscribers
       from       <- subscriber.on.all
       if !isListed(from.aggregate)
     } yield s"${name(subscriber)} reads events from ${name(from.aggregate)}. Add ${name(from.aggregate)} to this model."
+    val apart    = for {
+      transaction <- model.transactions
+      aggregate   <- transaction.header
+      if !isListed(aggregate)
+    } yield s"${name(transaction)} changes ${name(aggregate)}. Add ${name(aggregate)} to this model."
     val missing  = model.policies.flatMap { policy =>
       policy.header.collect {
-        case aggregate: Decider if !isListed(aggregate)                         =>
-          s"${name(policy)} sends commands to ${name(aggregate)}. Add ${name(aggregate)} to this model."
+        case handler: Handler if !isListed(handler)                             =>
+          s"${name(policy)} sends commands to ${name(handler)}. Add ${name(handler)} to this model."
         case capability: Capability[?] if capability.find(capabilities).isEmpty =>
           s"${name(policy)} needs ${article(Model.nameOf(capability.implementationClass))}. Give the runtime one."
       }
@@ -44,7 +49,7 @@ private[puredomain] object Members {
             s"$prefix it reads ${name(aggregate)}, which keeps no history. Only views of EventSourced aggregates can be rebuilt."
         }
     }
-    (unlisted ++ missing ++ invalid ++ versions).distinct
+    (unlisted ++ apart ++ missing ++ invalid ++ versions).distinct
   }
 
   def union(using q: Quotes)(t: q.reflect.TypeRepr): List[q.reflect.TypeRepr] = {
@@ -53,6 +58,19 @@ private[puredomain] object Members {
       case OrType(a, b)                    => union(a) ++ union(b)
       case d if d =:= TypeRepr.of[Nothing] => Nil
       case d                               => List(d)
+    }
+  }
+
+  // With the object that declares it, as the user writes it, since many objects can have an `Error`.
+  def nameOfRejection(using q: Quotes)(rejection: q.reflect.TypeRepr): String = {
+    import q.reflect.*
+    def nameIn(t: TypeRepr, name: String): String = {
+      val owner = (if (t.termSymbol.exists) t.termSymbol else t.typeSymbol).owner
+      if (owner.flags.is(Flags.Module) && !owner.isPackageDef) s"${owner.name.stripSuffix("$")}.$name" else name
+    }
+    rejection match {
+      case AppliedType(_, List(state, _)) if rejection <:< TypeRepr.of[NotAllowed[?, ?]] => nameIn(state, "NotAllowed")
+      case _                                                                             => nameIn(rejection, rejection.show(using Printer.TypeReprShortCode))
     }
   }
 

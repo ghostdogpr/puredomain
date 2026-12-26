@@ -1,7 +1,8 @@
 package app
 
-import java.util.concurrent.FutureTask
-import java.util.concurrent.TimeUnit.NANOSECONDS
+import java.util.concurrent.{CyclicBarrier, FutureTask}
+import java.util.concurrent.TimeUnit.{NANOSECONDS, SECONDS}
+import java.util.concurrent.atomic.AtomicBoolean
 
 import scala.annotation.tailrec
 import scala.concurrent.{Await, ExecutionContext, Future}
@@ -42,6 +43,15 @@ abstract class RuntimeSuite extends munit.FunSuite with Stores {
     while (thread.getState != Thread.State.WAITING) {
       if (System.nanoTime() > end) fail(s"the thread is ${thread.getState}")
       Thread.onSpinWait()
+    }
+  }
+
+  // Makes each node wait for the others before its next write, so that they decide on the same state.
+  protected def meetBeforeNextWrite(stores: List[WatchedStore]): Unit = {
+    val barrier = new CyclicBarrier(stores.size)
+    stores.foreach { store =>
+      val isFirst = new AtomicBoolean(true)
+      store.before = { case WatchedStore.Call.Write if isFirst.getAndSet(false) => barrier.await(10, SECONDS): Unit }
     }
   }
 

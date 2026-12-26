@@ -32,7 +32,7 @@ Return outcomes the policy can act on as values. A declined card is a `Payment.D
 
 ## Handling events
 
-In the header of the policy, name the capabilities that it calls and the aggregates that it sends commands to. `Fulfillment` calls `Payments`, and sends commands to `Inventory`, `Order` and `Delivery`. The compiler refuses a call to any other capability and a command to any other aggregate.
+In the header of the policy, name the capabilities it calls and the aggregates or [transactions](./runtime.md#sending-a-transaction) it sends commands to. `Fulfillment` calls `Payments`, and sends commands to `Inventory`, `Order` and `Delivery`. The compiler refuses a call or command to anything else.
 
 As in a [view](./events-and-views.md#defining-a-view), `from` supplies the instance id and the event. `orElse` lets the same policy react to several aggregates. Here are the delivery cases in `Fulfillment`.
 
@@ -63,7 +63,7 @@ Keep calls and commands in the case body. If you charge a card in an `if` guard,
 
 ## Sending commands
 
-Inside a policy, `send` waits for the aggregate to decide the command. It returns `Right(reply)` on success or `Left(reason)` on rejection. Each command takes effect independently, so a later failure leaves earlier changes in place.
+Inside a policy, `send` waits for the aggregate or transaction to decide the command. It returns `Right(reply)` on success or `Left(reason)` on rejection. Each command takes effect independently, so a later failure leaves earlier changes in place.
 
 The first case in `from(Order)` tries to reserve every item. `items.find` stops at the first rejection. If all the reservations succeed, the shop charges the customer.
 
@@ -118,7 +118,7 @@ Suppose the shop reserves the tea but runs out of mugs. The `Placed` case sends 
 
 ## Running a policy
 
-Register `Fulfillment` in the [second argument list of `Model`](./events-and-views.md#reading-a-view), alongside `Sales`. The first list must include every aggregate the policy listens to or sends commands to.
+Register `Fulfillment` in the [second argument list of `Model`](./events-and-views.md#reading-a-view), alongside `Sales`. The first list must include every aggregate the policy listens to and every aggregate or transaction it sends commands to.
 
 A new policy receives events from commands handled by runtimes that include it. Adding a policy to the model doesn't replay past events, even for an event-sourced aggregate.
 
@@ -128,7 +128,7 @@ In tests, [replace the bank with a fake](./testing.md#setting-up-a-test) to simu
 
 ## Drawing a model
 
-`Shop.mermaid` returns a [Mermaid](https://mermaid.js.org) diagram of the whole model as text. It shows what each view and policy listens to, and what the header of each policy names. The [shop README](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/README.md#shop-diagram) shows how GitHub renders it.
+`Shop.mermaid` returns a [Mermaid](https://mermaid.js.org) diagram of the whole model as text. It shows what each view and policy listens to, and what the header of each policy or transaction names. The [shop README](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/README.md#shop-diagram) shows how GitHub renders it.
 
 <img src="./images/shop.svg" width="562" style="margin: 1.5rem auto" alt="Inventory sends its events to the Sales view. Order and Delivery send theirs to the Fulfillment policy, which sends commands to Inventory, Order and Delivery, and calls the Payments capability." />
 
@@ -155,7 +155,7 @@ When a policy handles an event, all its calls and commands share one key. The ke
 Add a suffix with `key` in two situations.
 
 - **Two calls to the same provider.** The bank may refuse a refund that has the key of a charge, or return the original charge.
-- **Two commands to the same instance.** If both have the same key, the runtime refuses the second one, even when the commands are equal. The policy skips any remaining attempts and goes straight to [`onFailure`](#when-a-policy-gives-up). The same happens if a later attempt sends a different command or context with the same key.
+- **Two commands to the same instance or transaction.** If both have the same key, the runtime refuses the second one, even when the commands are equal. The policy skips any remaining attempts and goes straight to [`onFailure`](#when-a-policy-gives-up). The same happens if a later attempt sends a different command or context with the same key.
 
 ```scala ignore
 send(Account(id, Credit(amount)))

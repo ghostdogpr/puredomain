@@ -99,31 +99,32 @@ final private[runtime] class Jobs[I, Ev](
     }
 
     def send[E, A](request: Request[?, E, A], context: request.aggregate.Context, key: CallKey): Either[E, A] = {
-      val claim     = checkRunning()
-      val instances = engine.instancesOf(request.aggregate)
-      val receipt   = instances.receiptOf(request.id, key.key)
+      val claim                           = checkRunning()
+      val recipient                       = engine.recipientOf(request.aggregate)
+      val receipt                         = recipient.receiptOf(request.id, key.key)
+      // A transaction has no instance.
+      def target                          = s"${recipient.name} ${recipient.show(request.id)}".stripTrailing
+      def refuse(reuse: IdReuse): Nothing = stop(
+        new IllegalStateException(
+          s"Another command, or another context, was already sent to $target with the key ${reuse.id}. A policy must " +
+            "send the same command with the same key each time that it handles an event."
+        )
+      )
       if (receipts.contains(receipt))
         stop(
           new IllegalStateException(
-            s"$name sends two commands to ${instances.name} ${request.id} with the key ${key.key}. Give the second one its own key, such as " +
+            s"$name sends two commands to $target with the key ${key.key}. Give the second one its own key, such as " +
               "send(...)(using key(\"second\"))."
           )
         )
       receipts += receipt
-      try instances.send(request, context, Some(CommandId(key.key, refuse, Some(claim))))
+      try recipient.send(request, context, Some(CommandId(key.key, refuse, Some(claim))))
       catch {
         case error: AssertionError if !isTest       => throw error
         case error: (StoreFailure | AssertionError) => stop(error)
         case error: InterruptedException            => stop(StoreFailure(error))
       }
     }
-
-    private def refuse(reuse: IdReuse): Nothing = stop(
-      new IllegalStateException(
-        s"Another command, or another context, was already sent to ${reuse.aggregate} ${reuse.instance} with the key ${reuse.id}. A policy must " +
-          "send the same command with the same key each time that it handles an event."
-      )
-    )
 
     private def stop(error: IllegalStateException | StoreFailure | AssertionError): Nothing = {
       unsent = Some(error)

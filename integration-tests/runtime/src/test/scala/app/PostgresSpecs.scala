@@ -47,12 +47,13 @@ class PostgresNamesSpec extends PostgresStoreSpec {
     PostgresStore(dataSource, keys = "Tbl.Key", entries = "Tbl\"StreamEntry")
 }
 
-class PostgresConcurrencySpec extends ConcurrencySpec with Postgres
-class PostgresBackgroundSpec  extends BackgroundSpec with Postgres
-class PostgresRebuildSpec     extends RebuildSpec with Postgres
-class PostgresPoliciesSpec    extends PoliciesSpec with Postgres
-class PostgresSendingSpec     extends SendingSpec with Postgres
-class PostgresIsolationSpec   extends IsolationSpec with Postgres
+class PostgresConcurrencySpec  extends ConcurrencySpec with Postgres
+class PostgresTransactionsSpec extends TransactionsSpec with Postgres
+class PostgresBackgroundSpec   extends BackgroundSpec with Postgres
+class PostgresRebuildSpec      extends RebuildSpec with Postgres
+class PostgresPoliciesSpec     extends PoliciesSpec with Postgres
+class PostgresSendingSpec      extends SendingSpec with Postgres
+class PostgresIsolationSpec    extends IsolationSpec with Postgres
 
 // A database or a pool can use this level by default. Postgres then stops more of the concurrent transactions.
 class PostgresSerializableSpec extends StoreSpec with Postgres {

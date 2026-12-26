@@ -79,7 +79,10 @@ object Store {
   /**
     * The name of a key says what it keeps, such as the state of the orders, and its id says for which one.
     */
-  final case class Key(name: String, id: String)
+  final case class Key(name: String, id: String) {
+    // Each command looks its key up several times, and the generated hash is much slower.
+    override def hashCode: Int = 31 * name.hashCode + id.hashCode
+  }
 
   /**
     * The version of a key, and its value if it has one.

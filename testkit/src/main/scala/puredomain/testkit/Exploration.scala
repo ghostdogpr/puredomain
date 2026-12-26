@@ -1,6 +1,7 @@
 package puredomain.testkit
 
 import puredomain.{Decider, Model}
+import puredomain.internal.Handler
 import puredomain.testkit.internal.Explorer
 
 /**
@@ -12,7 +13,7 @@ import puredomain.testkit.internal.Explorer
   */
 final case class Exploration(summary: String, isComplete: Boolean, failure: Option[String], cause: Option[Throwable] = None)
 
-extension [G <: Decider](model: Model[G, ?]) {
+extension [G <: Handler](model: Model[G, ?]) {
 
   /**
     * Explores one instance of each aggregate independently, up to about `maxStates` states per aggregate.
