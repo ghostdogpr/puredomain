@@ -24,6 +24,7 @@ final private[runtime] class Queues {
   // All take their turns in the same order, so that two never wait for each other. It takes no turn before it is the
   // first in every line, since `runNext` only waits for a turn. Nested calls for many keys would overflow the stack.
   private def runAll[A](keys: List[Key])(command: => A): A = {
+    if (Thread.interrupted()) throw new InterruptedException
     val queues = keys.map(enter)
     val locks  = queues.map(_.line) ::: queues.map(_.turn)
     try {

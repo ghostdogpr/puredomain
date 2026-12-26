@@ -53,6 +53,30 @@ abstract class TransactionsSpec extends RuntimeSuite {
     }
   }
 
+  test("a transaction reads each instance once, before it waits for its turns") {
+    val store = newStore()
+    val bank  = Runtime(Banks, store)
+    useRuntimes(bank) {
+      assertEquals(Abort(bank.send(Share(1, List(alice, bob)))), Right(List(1, 1)))
+      assertEquals(store.calls { case Call.Get => }, 2)
+    }
+  }
+
+  test("a transaction that changes nothing doesn't wait for those that use its instances") {
+    val (store, gate) = (newStore(), new Gate)
+    val bank          = Runtime(Banks, store)
+    useRuntimes(bank) {
+      Abort(bank.send(Share(1, List(alice, bob)))): Unit
+      store.before = { case Call.Write if !gate.isReached => gate.pass() }
+      val share = start(Abort(bank.send(Share(1, List(alice, bob))))).result
+      gate.waitUntilReached()
+      assertEquals(start(Abort(bank.send(Transfer(alice, bob, 9)))).result.get(10, SECONDS), Left(Insufficient(alice, 1)))
+      assertEquals(start(bank.send(Total(List(alice, bob)))).result.get(10, SECONDS), 2)
+      gate.open()
+      assertEquals(share.get(10, SECONDS), Right(List(2, 2)))
+    }
+  }
+
   test("a transaction waits for those that came before it to its instances, and not for those to others or that came after it") {
     val (store, gate) = (newStore(), new Gate)
     val bank          = Runtime(Banks, store)
@@ -143,9 +167,9 @@ abstract class TransactionsSpec extends RuntimeSuite {
     useRuntimes(bank, other) {
       Abort(other.send(Share(10, List(alice, bob)))): Unit
       // Between the two accounts, when it reads them for the first time and then again.
-      val gets = beforeGets(store)(List(2, 5).map(_ -> (() => Abort(other.send(Transfer(alice, bob, 5))))).toMap)
+      val gets = beforeGets(store)(List(2, 6).map(_ -> (() => Abort(other.send(Transfer(alice, bob, 5))))).toMap)
       assertEquals(bank.send(Total(List(alice, bob))), 20)
-      assert(gets.get > 5, gets)
+      assertEquals(gets.get, 10)
     }
   }
 
@@ -194,6 +218,19 @@ abstract class TransactionsSpec extends RuntimeSuite {
       share.thread.interrupt()
       assert(intercept[ExecutionException](share.result.get(10, SECONDS)).getCause.isInstanceOf[InterruptedException])
       assertEquals(store.calls { case Call.Write => }, 0)
+    }
+  }
+
+  test("a transaction that an interrupted thread sends isn't decided, even if it is rejected") {
+    val store = newStore()
+    val bank  = Runtime(Banks, store)
+    useRuntimes(bank) {
+      val transfer = start {
+        Thread.currentThread.interrupt()
+        Abort(bank.send(Transfer(alice, bob, 5), id = "1"))
+      }
+      assert(intercept[ExecutionException](transfer.result.get(10, SECONDS)).getCause.isInstanceOf[InterruptedException])
+      assertEquals(store.calls { case Call.Get | Call.Write => }, 0)
     }
   }
 

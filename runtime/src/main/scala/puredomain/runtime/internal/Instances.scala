@@ -11,7 +11,7 @@ import puredomain.internal.Call
 import puredomain.runtime.{Formats, Store, StoreFailure}
 import puredomain.runtime.Store.*
 import puredomain.runtime.internal.Cache.Snapshot
-import puredomain.runtime.internal.Recipient.Attempt
+import puredomain.runtime.internal.Recipient.{Attempt, Members}
 import puredomain.runtime.internal.Records.{Batch, Deadline, Job}
 
 // Decides the commands and answers the queries of one aggregate, on states that it caches or loads. `folds` and `jobs`
@@ -53,10 +53,10 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
 
   def show(id: aggregate.Id): String = id.toString
 
-  protected def keysOf[E, A](id: String, request: Sent[E, A], context: aggregate.Context): Set[Key] = Set(Key(content, id))
+  protected def keysOf(id: String): Set[Key] = Set(Key(content, id))
 
-  protected def decide[E, A](id: String, request: Sent[E, A], context: aggregate.Context, isLatest: Boolean): Attempt[E, A] =
-    Decider.attempt(member(request.id, Key(content, id), isLatest, Instant.ofEpochMilli(clock()))) match {
+  protected def decide[E, A](id: String, request: Sent[E, A], context: aggregate.Context, last: Option[Members]): Attempt[E, A] =
+    Decider.attempt(member(request.id, Key(content, id), isLatest = last.isEmpty, Instant.ofEpochMilli(clock()))) match {
       case Success(member) => new Attempt(List(member), Decider.attempt(member.send(request, context)))
       case Failure(error)  => new Attempt(Nil, Failure(error))
     }
@@ -73,7 +73,7 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
           val command = formats.command.decode(first.command)
           val context = formats.context.decode(first.context)
           val request = aggregate.request(id, command)
-          val attempt = decide(turn.id, request, context, isLatest = true)
+          val attempt = decide(turn.id, request, context, last = None)
           val waiting = others ++ attempt.members.flatMap(_.deadlines)
           if (new Sending(turn.id, request, context, None).save(attempt, turn.completion(waiting, delayTo(waiting))).isEmpty) turn.release(): Unit
         } catch {
@@ -136,6 +136,8 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
       events ++= added
       outcome
     }
+
+    def renew(now: Instant): Member = new Member(id, key, cache.get(key.id).getOrElse(first), now, isRead = false)
 
     def version: Long        = first.version
     def check: (Key, Change) = key -> Change(expect = Some(version))
