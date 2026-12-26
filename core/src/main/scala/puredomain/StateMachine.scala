@@ -5,7 +5,7 @@ import scala.language.experimental.safe
 
 import purelogic.{Abort, Reader, StateReader, Writer}
 
-import puredomain.internal.{Call, Deadline, Machine, Macros, Request, Transitions}
+import puredomain.internal.{Call, Deadline, Machine, Macros, Transitions}
 
 /**
   * An aggregate that is always in one of a few named states. `State` and `Command` are enums or sealed types. `machine`

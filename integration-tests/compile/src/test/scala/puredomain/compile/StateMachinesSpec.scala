@@ -438,13 +438,13 @@ class StateMachinesSpec extends CompileSuite {
   test("a state machine's request is rejected with NotAllowed or an Error and replies nothing") {
     val code = machine()
     assertCompiles(
-      code + exactly("Player(\"a\", Player.Command.Pause)", "puredomain.internal.Request[Player.type, Player.NotAllowed | Player.Error, Unit]")
+      code + exactly("Player(\"a\", Player.Command.Pause)", "puredomain.Request[Player.type, Player.NotAllowed | Player.Error, Unit]")
     )
   }
 
   test("a state machine that declares no Error is only rejected with NotAllowed") {
     assertCompiles(
-      playerWithoutError + exactly("Player(\"a\", Player.Command.Pause)", "puredomain.internal.Request[Player.type, Player.NotAllowed, Unit]")
+      playerWithoutError + exactly("Player(\"a\", Player.Command.Pause)", "puredomain.Request[Player.type, Player.NotAllowed, Unit]")
     )
   }
 
@@ -454,7 +454,7 @@ class StateMachinesSpec extends CompileSuite {
     assertCompiles(
       code + opaque + exactly(
         "Player(\"a\", Player.Command.Pause)",
-        "puredomain.internal.Request[Player.type, Player.NotAllowed | Reasons.Reason, Unit]"
+        "puredomain.Request[Player.type, Player.NotAllowed | Reasons.Reason, Unit]"
       )
     )
   }
@@ -462,7 +462,7 @@ class StateMachinesSpec extends CompileSuite {
   test("a state machine that a trait declares can still be rejected with the Error that it leaves abstract, since an object can declare it") {
     val code                      = playerWithoutError.replace("object Player", "trait Player").replace("val Players = Model(Player)", "")
     def pause(rejections: String) =
-      s"\nobject Pause { def pause(player: Player): puredomain.internal.Request[player.type, $rejections, Unit] = player(\"a\", player.Command.Pause) }\n"
+      s"\nobject Pause { def pause(player: Player): puredomain.Request[player.type, $rejections, Unit] = player(\"a\", player.Command.Pause) }\n"
     assertCompiles(code + pause("player.NotAllowed | player.Error"))
     assertFails(code + pause("player.NotAllowed"), "player.Error")
   }

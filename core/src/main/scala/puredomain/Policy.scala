@@ -3,7 +3,7 @@ package puredomain
 import scala.annotation.{implicitNotFound, publicInBinary, unused}
 import scala.language.experimental.safe
 
-import puredomain.internal.{Macros, Request}
+import puredomain.internal.Macros
 
 /**
   * What a business does when something happens. It reacts to events by calling capabilities and sending commands:

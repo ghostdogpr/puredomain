@@ -4,8 +4,7 @@ import java.time.Instant
 
 import scala.annotation.{tailrec, unused}
 
-import puredomain.{Decider, Duration, Model, Query, Subscriber, View}
-import puredomain.internal.Request
+import puredomain.{Decider, Duration, Model, Query, Request, Subscriber, View}
 import puredomain.runtime.{DeadLetter, Formats, IdReuse, InMemoryStore, Store}
 import puredomain.runtime.internal.Engine
 
