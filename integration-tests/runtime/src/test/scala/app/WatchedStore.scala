@@ -93,12 +93,12 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
       }
     } finally activity.release()
 
-  def take(names: Set[String], lease: FiniteDuration): Option[Claim] =
+  def take(names: Set[String], lease: FiniteDuration, limit: Int): Vector[Claim] =
     try
       reach(Call.Take) {
-        val claim = shared.take(names, lease)
-        claim.foreach(claim => leases.put(claim.key, lease): Unit)
-        claim
+        val claims = shared.take(names, lease, limit)
+        claims.foreach(claim => leases.put(claim.key, lease): Unit)
+        claims
       }
     finally activity.release()
 

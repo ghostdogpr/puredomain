@@ -11,7 +11,7 @@ abstract class StoreSpec extends RuntimeSuite {
   private def key(name: String, id: String = "a"): Key                         = Key(s"""[ "\\u0000$name" ]""", s"""{ "id" : "\\u0000$id" }""")
   private val (one, two, many)                                                 = (key("one"), key("two"), key("many"))
   private def read(store: Store, after: Long, limit: Int = 10)                 = store.read(many, after, limit)
-  private def take(store: Store, keys: Key*)(lease: FiniteDuration = 1.minute) = store.take(keys.map(_.name).toSet, lease)
+  private def take(store: Store, keys: Key*)(lease: FiniteDuration = 1.minute) = store.take(keys.map(_.name).toSet, lease, limit = 1).headOption
   private def wake(store: Store, key: Key, wake: Wake): Unit                   = assert(store.write(Map(key -> Change(wake = Some(wake)))))
 
   // A store may find a key some time after its wake time, and nothing tells when, so this tries again for a while.
@@ -170,6 +170,22 @@ abstract class StoreSpec extends RuntimeSuite {
     assertEquals(claim, Claim(one, Value(1L, None)))
     val renewal = Map(one -> Change(expect = Some(1L), wake = Some(Wake.Set(Some(1.minute)))))
     assertEquals(nodes.take(2).map(_.write(renewal)), List(true, true))
+  }
+
+  test("several keys with different names are taken at once, up to the limit, and each one once when many nodes look for them") {
+    val connect                          = open()
+    val store                            = connect()
+    val nodes                            = List.fill(8)(connect())
+    val keys                             = List("one", "two").flatMap(name => (1 to 20).map(n => key(name, n.toString)))
+    def takeAll(node: Store, limit: Int) = node.take(keys.map(_.name).toSet, 1.minute, limit)
+    assert(store.write(keys.map(_ -> Change(wake = Some(Wake.Start))).toMap))
+    // There are 20 keys with each name, so these have both.
+    val first                            = takeAll(store, limit = 21)
+    assertEquals(first.size, 21)
+    val others                           = runTogether(nodes.map(node => () => takeAll(node, limit = 5)))
+    assert(others.forall(_.size <= 5), others)
+    val claims                           = first ++ others.flatten ++ takeAll(store, limit = 40)
+    assertEquals(claims.sortBy(_.key.toString), keys.map(Claim(_, Value(1L, None))).sortBy(_.key.toString).toVector)
   }
 
   test("only the keys that are asked for are taken, by one node at a time, until the end of the lease") {

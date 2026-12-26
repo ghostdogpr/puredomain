@@ -43,18 +43,19 @@ final private[puredomain] class InMemoryStore(clock: () -> Long) extends Store {
     isExpected
   }
 
-  def take(names: Set[String], lease: FiniteDuration): Option[Claim] = synchronized {
-    val current = data
-    val now     = clock()
-    current.wakes.iterator.filter((key, time) => time <= now && names.contains(key.name)).minByOption(_._2).map {
-      case (key, _) =>
-        val before = current.cell(key)
-        val value  = before.value.copy(version = before.value.version + 1)
-        // Moves the key after those that are due at the same time, so that one that is always due doesn't hold them
-        // back.
-        data = Data(current.cells.updated(key, before.copy(value = value)), (current.wakes - key).updated(key, now + lease.toMillis))
-        Claim(key, value)
+  def take(names: Set[String], lease: FiniteDuration, limit: Int): Vector[Claim] = synchronized {
+    val now    = clock()
+    val due    = data.wakes.iterator.filter((key, time) => time <= now && names.contains(key.name)).toVector.sortBy(_._2)
+    val claims = due.take(limit).map { (key, _) =>
+      val value = data.cell(key).value
+      Claim(key, value.copy(version = value.version + 1))
     }
+    data = claims.foldLeft(data) {
+      // Moves the key after those that are due at the same time, so that one that is always due doesn't hold them back.
+      case (current, Claim(key, value)) =>
+        Data(current.cells.updated(key, current.cell(key).copy(value = value)), (current.wakes - key).updated(key, now + lease.toMillis))
+    }
+    claims
   }
 
   // The earliest wake time, which is in the past if a key can be taken now.

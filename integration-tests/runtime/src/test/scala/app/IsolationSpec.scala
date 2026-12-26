@@ -72,6 +72,17 @@ abstract class IsolationSpec extends RuntimeSuite {
     }
   }
 
+  test("a runtime starts the handlings of several events that wait each time that it looks for work") {
+    val (store, carrier) = (newStore(), FakeCarrier(new Gate().pass()))
+    val ids              = (1 to 5).map(n => s"parcel $n").toList
+    val sender           = Runtime(Parcels, store.node(), FakeMailbox(), carrier)
+    sender.close()
+    ids.foreach(send(sender, _, puredomain.hours(1)))
+    // The runtime can't look for work again while a handling runs.
+    store.before = { case Call.Take if store.isHolding => new Gate().pass() }
+    useRuntimes(Runtime(Parcels, store, FakeMailbox(), carrier))(eventually(carrier.parcels.sorted, ids))
+  }
+
   test("the events of one instance that wait for a policy follow each other without a pause") {
     val (store, carrier) = (newStore(), FakeCarrier())
     val sender           = Runtime(Parcels, store.node(), FakeMailbox(), carrier)
