@@ -18,6 +18,9 @@ private[runtime] object Records {
   // once a policy gave up on it. `deadlines` are the commands that it has read and not sent yet.
   final case class Progress(position: Long, failures: Int = 0, deadlines: Vector[Deadline] = Vector.empty, giveUp: Option[GiveUp] = None)
 
+  // How far a pass of a rebuild is. `last` is the last instance that it has folded.
+  final case class PassProgress(last: Option[String], isOver: Boolean)
+
   final case class GiveUp(attempts: Int, error: String)
 
   // `task` is the key of the task that failed.
@@ -33,7 +36,7 @@ private[runtime] object Records {
   val progress: Json[Progress]     = Json.derived
   // None once it is removed.
   val letter: Json[Option[Letter]] = Json.derived
-  val position: Json[Long]         = Json.derived
+  val pass: Json[PassProgress]     = Json.derived
 
   private val names: Json[List[String]] = Json.derived
 
@@ -45,9 +48,4 @@ private[runtime] object Records {
   def values(view: String): String = name("view", view)
 
   def history(aggregate: String): String = name("history", aggregate)
-
-  // The stream of the ids of the instances of an event-sourced aggregate.
-  def directory(aggregate: String): Key = Key(Instances, name(aggregate))
-
-  val Instances: String = name("instances")
 }

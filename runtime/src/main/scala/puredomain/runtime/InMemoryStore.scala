@@ -1,15 +1,15 @@
 package puredomain.runtime
 
-import scala.collection.immutable.TreeSeqMap
+import scala.collection.immutable.{TreeMap, TreeSeqMap}
 import scala.concurrent.duration.FiniteDuration
 
 import puredomain.runtime.Store.*
 
 // `clock` gives the time in milliseconds.
 final private[puredomain] class InMemoryStore(clock: () -> Long) extends Store {
-  import InMemoryStore.*
+  import InMemoryStore.{*, given}
 
-  @volatile private var data = Data(Map.empty, TreeSeqMap.empty)
+  @volatile private var data = Data(TreeMap.empty, TreeSeqMap.empty)
 
   def get(keys: Set[Key]): Map[Key, Value] = {
     val current = data
@@ -17,6 +17,11 @@ final private[puredomain] class InMemoryStore(clock: () -> Long) extends Store {
   }
 
   def read(stream: Key, after: Long, limit: Int): Vector[Entry] = Cell.after(after, data.cell(stream).entries).take(limit)
+
+  def list(name: String, after: Option[String], limit: Int): Vector[String] = {
+    val keys = data.cells.rangeFrom(Key(name, after.getOrElse(""))).iterator.takeWhile(_._1.name == name)
+    keys.collect { case (key, cell) if !after.contains(key.id) && cell.value.version > 0 => key.id }.take(limit).toVector
+  }
 
   // Writes and takes run one at a time, since a take that tried again after each write could go on forever.
   def write(changes: Map[Key, Change]): Boolean = synchronized {
@@ -73,8 +78,10 @@ private[puredomain] object InMemoryStore {
       entries.drop(entries.headOption.fold(0L)(first => position - first.position + 1).max(0L).min(entries.size).toInt)
   }
 
+  private given Ordering[Key] = Ordering.by(key => (key.name, key.id))
+
   // A TreeSeqMap keeps the keys in the order in which they were added, so that a test always runs in the same order.
-  final private case class Data(cells: Map[Key, Cell], wakes: TreeSeqMap[Key, Long]) {
+  final private case class Data(cells: TreeMap[Key, Cell], wakes: TreeSeqMap[Key, Long]) {
     def cell(key: Key): Cell = cells.getOrElse(key, Cell.Empty)
   }
 }

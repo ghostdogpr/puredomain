@@ -3,7 +3,7 @@ package puredomain.postgres.internal
 import com.augustnagro.magnum.{sql, DbTx, SqlLiteral}
 
 // A key has a row in the table `keys`, and the entries of its stream are in the table `entries`. `wake` is in
-// milliseconds, and `place` is a hash of the key.
+// milliseconds, and `place` is a hash of the key, whose order doesn't depend on the language of the database.
 final private[postgres] class Tables(keysName: String, entriesName: String) {
   val keys: SqlLiteral    = quote(keysName)
   val entries: SqlLiteral = quote(entriesName)
@@ -20,7 +20,7 @@ final private[postgres] class Tables(keysName: String, entriesName: String) {
 
   private def createAll()(using DbTx): Unit = {
     sql"""CREATE TABLE IF NOT EXISTS $keys (
-            place   text   PRIMARY KEY,
+            place   text   COLLATE "C" PRIMARY KEY,
             name    text   NOT NULL,
             id      text   NOT NULL,
             version bigint NOT NULL,

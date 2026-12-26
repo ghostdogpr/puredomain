@@ -104,6 +104,37 @@ abstract class StoreSpec extends RuntimeSuite {
     assertEquals(take(store, one)(), None)
   }
 
+  test("the keys with a name are listed a page at a time, always in the same order, even when others are added meanwhile") {
+    val store                                   = open()()
+    def ids(keys: Range)                        = keys.map(n => key("one", n.toString).id).toList
+    def add(name: String, ids: Seq[String])     =
+      ids.zipWithIndex.foreach { (id, n) =>
+        val change = if (n % 2 == 0) Change(put = Some("1")) else Change(append = Vector("1"))
+        assert(store.write(Map(Key(key(name).name, id) -> change)))
+      }
+    def pages(meanwhile: => Unit): List[String] = List
+      .unfold(Option.empty[String]) { after =>
+        val page = store.list(one.name, after, 10)
+        assert(page.size <= 10, page)
+        meanwhile
+        page.lastOption.map(last => (page, Some(last)))
+      }
+      .flatten
+    add("one", ids(1 to 25))
+    add("two", ids(1 to 50))
+    // This key still has the version 0.
+    wake(store, key("one", "waiting"), Wake.Start)
+    val first                                   = pages(())
+    assertEquals(first.sorted, ids(1 to 25).sorted)
+    val more                                    = Iterator.from(26)
+    val second                                  = pages {
+      val n = more.next()
+      add("one", ids(1 to 5) ++ ids(n to n))
+    }
+    assertEquals(second.filter(first.toSet), first)
+    assertEquals(store.list(key("three").name, None, 10), Vector.empty)
+  }
+
   test("the names and the ids can be long, even when they can't be compressed") {
     val store  = open()()
     val random = new scala.util.Random(1)

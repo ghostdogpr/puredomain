@@ -5,60 +5,60 @@ import scala.concurrent.duration.*
 import puredomain.Decider
 import puredomain.runtime.Store
 import puredomain.runtime.Store.*
+import puredomain.runtime.internal.Records.PassProgress
 
 // Fills one version of a view from the histories of one aggregate. Creating it starts it, unless a runtime has already
 // done so.
-final private[runtime] class Rebuild(store: Store, aggregate: String, view: String)(fold: (id: String) -> Unit) {
-  private val directory        = Records.directory(aggregate)
-  // How many instances were listed when the rebuild started. The view can be read once the first pass has folded these,
-  // so new instances don't delay it.
-  private val target: Key      = Key(Records.name("rebuild", view), directory.id)
-  private val first: Task      = pass("first")
+final private[runtime] class Rebuild(store: Store, aggregate: String, view: String)(fold: (id: String) -> Unit) extends Work {
+  private val history          = Records.history(aggregate)
+  private val first            = keyOf("first")
   // Runs an hour later. The events that older nodes save during a deploy don't wake the task of this version of the
   // view, so this pass finds them.
-  private val second: Task     = pass("second")
+  private val second           = keyOf("second")
   @volatile private var isDone = start()
 
-  val passes: List[Task] = List(first, second)
+  val passes: List[(String, Work)] = List(first.name -> this, second.name -> this)
 
-  private def progress: Key = Key(first.name, directory.id)
+  def runsApart: Boolean = true
 
+  def describe: String -> String = _ => s"Rebuilding $view from the history of $aggregate"
+
+  // The view can be read once the first pass is over.
   def isOver: Boolean = {
-    if (!isDone) isDone = isReached(store.get(Set(target, progress)))
+    if (!isDone) isDone = firstProgress.exists(_.isOver)
     isDone
   }
 
-  private def start(): Boolean = {
-    val current = store.get(Set(target, progress, directory))
-    if (current.contains(target)) isReached(current)
-    else {
-      val count = current.get(directory).fold(0L)(_.version)
-      val later = second.delivery(directory.id, Vector.empty, Wake.Set(Some(1.hour)))
-      // With nothing to fill, the task of the view folds the first events. A test then sees its failures.
-      val wakes = if (count == 0L) later else first.delivery(directory.id, Vector.empty) ++ later
-      // Conflicts if another runtime has just started the rebuild.
-      store.write(wakes + (target -> Change(expect = Some(0L), put = Some(Records.position.encode(count))))) && count == 0L
-    }
-  }
-
-  private def isReached(current: Map[Key, Value]): Boolean = {
-    val position = current.get(progress).fold(0L)(Task.progressIn(_).position)
-    current.get(target).flatMap(_.text).exists(count => Records.position.decode(count) <= position)
-  }
-
-  private def pass(name: String): Task =
-    new Task(List("rebuild", view, aggregate, name), runsApart = true, Some(Records.Instances))(_ =>
-      s"Rebuilding $view from the history of $aggregate"
-    )(
-      visit
-    )
-
-  private def visit(turn: Task.Turn): Unit = {
-    turn.entries.foreach { entry =>
+  def run(store: Store, claim: Claim, background: Background): Unit = {
+    val ids = store.list(history, progressIn(claim.value).last, Task.Most)
+    // The store may have swallowed the interruption of `close`.
+    background.proceed()
+    ids.foreach { id =>
       Decider
-        .attempt(fold(entry.text))
-        .fold(error => throw new IllegalStateException(s"Folding the history of $aggregate ${entry.text} failed.", error), identity)
+        .attempt(fold(id))
+        .fold(error => throw new IllegalStateException(s"Folding the history of $aggregate $id failed.", error), identity)
     }
-    turn.finish(): Unit
+    store.write(Map(save(claim.key, claim.value.version, PassProgress(ids.lastOption, isOver = ids.size < Task.Most)))): Unit
+  }
+
+  private def start(): Boolean =
+    firstProgress.fold {
+      // With nothing to fill, the task of the view folds the first events. A test then sees its failures.
+      val isEmpty = store.list(history, None, 1).isEmpty
+      store.write(
+        Map(save(first, 0L, PassProgress(None, isOver = isEmpty)), second -> Change(wake = Some(Wake.Set(Some(1.hour)))))
+      ) && isEmpty
+    }(_.isOver)
+
+  private def keyOf(pass: String): Key = Key(Records.name("task", "rebuild", view, aggregate, pass), Records.name(aggregate))
+
+  private def firstProgress: Option[PassProgress] = store.get(Set(first)).get(first).map(progressIn)
+
+  private def progressIn(value: Value): PassProgress = value.text.fold(PassProgress(None, isOver = false))(Records.pass.decode)
+
+  // Conflicts if another runtime has just started the rebuild or taken the pass.
+  private def save(pass: Key, version: Long, progress: PassProgress): (Key, Change) = {
+    val wake = Wake.Set(Option.when(!progress.isOver)(Duration.Zero))
+    pass -> Change(expect = Some(version), put = Some(Records.pass.encode(progress)), wake = Some(wake))
   }
 }

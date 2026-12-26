@@ -114,6 +114,7 @@ final private[runtime] class Jobs[I, Ev](
       catch {
         case error: AssertionError if !isTest       => throw error
         case error: (StoreFailure | AssertionError) => stop(error)
+        case error: InterruptedException            => stop(StoreFailure(error))
       }
     }
 

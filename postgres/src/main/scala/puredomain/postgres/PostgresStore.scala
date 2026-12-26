@@ -74,6 +74,17 @@ final class PostgresStore private (
     }
   }
 
+  // Reads a range of the primary key. The CASE hides the name from the planner, which can otherwise expect so few keys
+  // that it reads all of them and sorts them for each page.
+  def list(name: String, after: Option[String], limit: Int): Vector[String] = attempt {
+    single.connect {
+      sql"""SELECT id FROM ${tables.keys}
+            WHERE place > ${after.fold(prefix(name))(id => place(Key(name, id)))} AND place < ${prefix(name) + "g"}
+              AND CASE WHEN name = $name THEN version > 0 ELSE false END
+            ORDER BY place LIMIT $limit""".query[String].run()
+    }
+  }
+
   def write(changes: Map[Key, Change]): Boolean = attempt {
     // Every write locks its keys in the same order, so that two of them don't deadlock.
     val keys          = changes.toList.sortBy((key, _) => (key.name, key.id))
@@ -107,7 +118,9 @@ final class PostgresStore private (
       .map { case ((key, change), i) => part(key, change, i, last) }
       .reduceOption((before, next) => sql"$before, $next")
       // RECURSIVE lets a part read one that comes after it.
-      .forall(parts => sql"WITH RECURSIVE $parts SELECT version FROM $last".query[Long].run().nonEmpty)
+      .forall(parts =>
+        sql"WITH RECURSIVE $parts SELECT CASE WHEN EXISTS (SELECT FROM $last) THEN true ELSE $SkipSync END".query[Boolean].run().contains(true)
+      )
   }
 
   // The part of a statement that changes `key`, the key number `i` of the statement, if this key and those before it
@@ -205,6 +218,10 @@ object PostgresStore {
   // change during a statement, so Postgres can look it up in an index.
   private val Now = sql"(extract(epoch FROM statement_timestamp()) * 1000)::bigint"
 
+  // After a conflict, there is nothing to save, so the commit doesn't have to wait for the disk. This is false, and only
+  // applies to the current transaction.
+  private val SkipSync = sql"set_config('synchronous_commit', 'off', true) IS NULL"
+
   // How many keys a statement changes at most. Postgres takes disproportionately longer with more of them.
   private val MostParts = 50
 
@@ -224,13 +241,13 @@ object PostgresStore {
   private given DbCodec[Entry] = DbCodec[(Long, String)].biMap(Entry(_, _), entry => (entry.position, entry.text))
 
   // A hash of the key, since Postgres can't index a text as long as an id can be. The index of `take` has the names,
-  // but those of the tasks are short.
-  private def place(key: Key): String =
-    HexFormat
-      .of()
-      .formatHex(
-        MessageDigest.getInstance("SHA-256").digest(Texts.encode(List(key.name, key.id)).getBytes(UTF_8))
-      )
+  // but those of the tasks are short. It starts with a hash of the name, so that `list` reads a range of the index.
+  private def place(key: Key): String = prefix(key.name) + hash(Texts.encode(List(key.name, key.id)))
+
+  // Two names can have the same one.
+  private def prefix(name: String): String = hash(name).take(8)
+
+  private def hash(text: String): String = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(UTF_8)))
 
   // The errors with which Postgres stops a transaction because of another one. Nothing is written then. The order of
   // the writes prevents them at READ COMMITTED, but a database or a pool can use a stricter isolation level by default,

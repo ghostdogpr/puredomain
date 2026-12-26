@@ -20,9 +20,14 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
   private val made   = new ConcurrentLinkedQueue[Call]
   private val active = new AtomicInteger
 
+  private val writes = new ConcurrentLinkedQueue[Set[Key]]
+
   def node(): WatchedStore = new WatchedStore(open, activity)
 
   def calls(which: PartialFunction[Call, Any]): Int = made.asScala.count(which.isDefinedAt)
+
+  // The keys of each write, whether it was done or not.
+  def keysOfWrites: List[Set[Key]] = writes.asScala.toList
 
   def isIdle: Boolean = active.get == 0
 
@@ -67,10 +72,13 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
 
   def get(keys: Set[Key]): Map[Key, Value] = reach(callOn(keys, Call.Get))(shared.get(keys))
 
-  def read(stream: Key, after: Long, limit: Int): Vector[Entry] = reach(callOn(Set(stream), Call.Read))(shared.read(stream, after, limit))
+  def read(stream: Key, after: Long, limit: Int): Vector[Entry] = reach(Call.Read)(shared.read(stream, after, limit))
+
+  def list(name: String, after: Option[String], limit: Int): Vector[String] = reach(Call.Rebuild)(shared.list(name, after, limit))
 
   def write(changes: Map[Key, Change]): Boolean =
     try {
+      writes.add(changes.keySet): Unit
       val call = callOf(changes)
       reach(callOn(changes.keySet, call)) {
         val isDone = shared.write(changes)
@@ -95,7 +103,7 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
     finally activity.release()
 
   private def callOn(keys: Set[Key], call: Call): Call =
-    if (keys.forall(key => WatchedStore.ofRebuilds.exists(key.name.startsWith))) Call.Directory else call
+    if (keys.forall(_.name.startsWith(WatchedStore.ofRebuilds))) Call.Rebuild else call
 
   // Whether a write that sets the wake time of `key` to `delay` keeps the task for a new lease.
   private def isKept(key: Key, delay: Option[FiniteDuration]): Boolean = delay.nonEmpty && delay == Option(leases.get(key))
@@ -117,14 +125,14 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
 }
 
 object WatchedStore {
-  // How the names of the keys of directories and rebuilds start.
-  private val ofRebuilds = List("[\"instances\"", "[\"rebuild\"", "[\"task\",\"rebuild\"")
+  // How the names of the keys of rebuilds start.
+  private val ofRebuilds = "[\"task\",\"rebuild\""
 
   enum Call {
     case Get, Read, Take, Write
 
-    // An operation that only concerns a rebuild or the list of the instances of an aggregate.
-    case Directory
+    // An operation that only concerns a rebuild.
+    case Rebuild
 
     case Renew
 

@@ -6,14 +6,22 @@ import puredomain.runtime.Store
 import puredomain.runtime.Store.*
 import puredomain.runtime.internal.Records.{Deadline, GiveUp, Progress}
 
-// The background work of a view, a policy, the deadlines or a pass of a rebuild, for one aggregate. Each instance has a
-// stream of entries to process, and a key with the progress in this stream, whose wake time says when to continue.
+// What a runtime does in the background for a key when its wake time comes. The work that can take long `runsApart`, on
+// its own thread.
+private[runtime] trait Work {
+  def runsApart: Boolean
+  def describe: String -> String
+  def run(store: Store, claim: Claim, background: Background): Unit
+}
+
+// The background work of a view, a policy or the deadlines, for one aggregate. Each instance has a stream of entries to
+// process, and a key with the progress in this stream, whose wake time says when to continue.
 //
-// A task that can take long `runsApart`, on its own thread and one entry at a time. A task that reads streams that it
-// doesn't own, such as the histories of the instances, gives their name as `shared`, and never adds or removes entries.
-final private[runtime] class Task(names: List[String], val runsApart: Boolean, shared: Option[String] = None)(val describe: String -> String)(
+// A task that `runsApart` processes one entry at a time. A task that reads streams that it doesn't own, such as the
+// histories of the instances, gives their name as `shared`, and never adds or removes entries.
+private[runtime] class Task(names: List[String], val runsApart: Boolean, shared: Option[String] = None)(val describe: String -> String)(
   body: Task.Turn -> Unit
-) {
+) extends Work {
   // The names of its keys sort after those of the state and of the history, so that a store that writes keys in order
   // finds early that the instance has changed.
   val name: String       = Records.name("task", names*)
@@ -30,7 +38,7 @@ final private[runtime] class Task(names: List[String], val runsApart: Boolean, s
   def run(store: Store, claim: Claim, background: Background): Unit = turn(store, claim, background).foreach(body)
 
   def turn(store: Store, claim: Claim, background: Background): Option[Task.Turn] = {
-    val progress = Task.progressIn(claim.value)
+    val progress = claim.value.text.fold(Progress(0L))(Records.progress.decode)
     // Reads one more, to know whether there are others.
     val entries  = store.read(Key(streams, claim.key.id), progress.position, limit + 1)
     // The store may have swallowed the interruption of `close`.
@@ -43,8 +51,6 @@ final private[runtime] class Task(names: List[String], val runsApart: Boolean, s
 private[runtime] object Task {
   // How many entries a view or the deadlines process at once, within the time of a lease.
   val Most = 100
-
-  def progressIn(value: Value): Progress = value.text.fold(Progress(0L))(Records.progress.decode)
 
   // Conflicts once the turn has ended, since every write that ends a turn changes the version of the key.
   def renewal(claim: Claim, lease: FiniteDuration): Map[Key, Change] =
