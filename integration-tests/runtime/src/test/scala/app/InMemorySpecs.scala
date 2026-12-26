@@ -25,7 +25,7 @@ class InMemoryStoreSpec extends StoreSpec with InMemory {
     }
     try {
       assert(first.await(10, SECONDS))
-      assertEquals(store.take(Set("1"), 1.minute).map(_.key), Some(Key("1", "0")))
+      assertEquals(store.take(Set("1"), 1.minute, limit = 1).map(_.key), Vector(Key("1", "0")))
       assert(writer.isAlive)
     } finally {
       end.set(true)

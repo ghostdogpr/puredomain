@@ -55,11 +55,11 @@ trait Store {
   def write(changes: Map[Key, Change]): Boolean
 
   /**
-    * Finds a key with one of `names` whose wake time has come, and moves this time to the end of `lease`, which starts
-    * now. It can choose any such key, and find it some time after its wake time, as long as it finds each one in the
-    * end.
+    * Finds at most `limit` keys with one of `names` whose wake time has come, each of them once, and moves this time to
+    * the end of `lease`, which starts now. It can choose any such keys, and find a key some time after its wake time. It
+    * can also return fewer keys than there are, or even none, as long as it finds each one in the end.
     */
-  def take(names: Set[String], lease: FiniteDuration): Option[Claim]
+  def take(names: Set[String], lease: FiniteDuration, limit: Int): Vector[Claim]
 
   /**
     * The store that a runtime uses instead of this one, for a store that needs more than the texts of the values. The
@@ -93,7 +93,7 @@ object Store {
   final case class Entry(position: Long, text: String)
 
   /**
-    * The key that `take` found, with its value and its new version.
+    * A key that `take` found, with its value and its new version.
     */
   final case class Claim(key: Key, value: Value)
 

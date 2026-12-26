@@ -167,20 +167,21 @@ final class PostgresStore private (
     sql"${upsertOf(i)} AS ($upsert)$insert$delete"
   }
 
-  // Looks for the names in a random order and stops at the first one that has a key to take, so that each key is found
-  // in the end. Looking for one name at a time lets the index skip the keys of the others.
-  def take(names: Set[String], lease: FiniteDuration): Option[Claim] = attempt {
+  // Looks for the names in a random order and stops once it has enough keys, so that each key is found in the end.
+  // Looking for one name at a time lets the index skip the keys of the others. ARRAY makes Postgres run the subquery only
+  // once, since it would lock other keys each time.
+  def take(names: Set[String], lease: FiniteDuration, limit: Int): Vector[Claim] = attempt {
     single.connect {
       sql"""UPDATE ${tables.keys} SET wake = $Now + ${lease.toMillis}, version = version + 1
-            WHERE place = (
+            WHERE place = ANY (ARRAY(
               SELECT place FROM json_array_elements_text(${Texts.encode(Random.shuffle(names.toList))}::json) AS names (candidate)
               CROSS JOIN LATERAL (
                 SELECT place FROM ${tables.keys}
-                WHERE name = candidate AND wake <= $Now ORDER BY wake LIMIT 1 FOR UPDATE SKIP LOCKED
+                WHERE name = candidate AND wake <= $Now ORDER BY wake LIMIT $limit FOR UPDATE SKIP LOCKED
               ) AS first
-              LIMIT 1
-            )
-            RETURNING name, id, version, value""".query[(Key, Value)].run().headOption.map(Claim(_, _))
+              LIMIT $limit
+            ))
+            RETURNING name, id, version, value""".query[(Key, Value)].run().map(Claim(_, _))
     }
   }
 }
