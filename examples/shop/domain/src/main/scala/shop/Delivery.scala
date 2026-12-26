@@ -85,7 +85,7 @@ object Delivery extends StateMachine[OrderId, User] {
     case Received(payment, by, at)               => {
       case Return =>
         mustBe(by)
-        ensure(now.isBefore(at + 14.days), TooLate)
+        ensure(now < at + 14.days, TooLate)
         emit(Event.Returned(payment))
         Returned
     }

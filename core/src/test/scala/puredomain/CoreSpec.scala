@@ -1,6 +1,6 @@
 package puredomain
 
-import java.time.Instant
+import java.time.{Instant, LocalDate}
 
 object Points extends EventSourced[String, Unit] {
   final case class State(balance: Int)
@@ -72,6 +72,9 @@ class CoreSpec extends munit.FunSuite {
   private val now  = Instant.parse("2026-01-31T23:30:00.123Z")
   private val call = new Call((), "ann", now)
 
+  // The results of <, <=, > and >= for a value that is before another one, equal to it and after it.
+  private val Compared = List((true, true, false, false), (false, true, false, true), (false, false, true, true))
+
   private def decide[D <: Decider { type Id = String; type Context = Unit }, E, A](request: Request[D, E, A])(state: request.aggregate.State) =
     request.aggregate.run(state, call)(request.decide)
 
@@ -99,6 +102,14 @@ class CoreSpec extends munit.FunSuite {
     assertEquals(packed.deadlines.map(d => (d.after, d.command)), Vector((2.days, Command.Ship)))
     assertEquals(decide(Parcel("p", Command.Pack(0)))(Parcel.initial).outcome, Left(Error.Empty))
     assertEquals(decide(Parcel("p", Command.Ship))(Parcel.initial).outcome, Left(NotAllowed(State.Waiting, Command.Ship)))
+  }
+
+  test("instants and dates are compared, moved and counted with operators") {
+    val (first, last) = (LocalDate.parse("2026-01-31"), LocalDate.parse("2026-03-01"))
+    assertEquals((now + 2.hours, now - 2.hours), (Instant.parse("2026-02-01T01:30:00.123Z"), Instant.parse("2026-01-31T21:30:00.123Z")))
+    assertEquals(List(now - 1.second, now, now + 1.second).map(at => (at < now, at <= now, at > now, at >= now)), Compared)
+    assertEquals(List(first.minusDays(1), first, last).map(day => (day < first, day <= first, day > first, day >= first)), Compared)
+    assertEquals((first.daysUntil(last), last.daysUntil(first)), (29L, -29L))
   }
 
   test("a state machine is drawn as a diagram") {
