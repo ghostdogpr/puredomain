@@ -16,15 +16,21 @@ When the shop accepts a delivery's `Receive` command, it records `now` in the `R
 case Received(payment, by, at)               => {
   case Return =>
     mustBe(by)
-    ensure(now.isBefore(at + 14.days), TooLate)
+    ensure(now < at + 14.days, TooLate)
     emit(Event.Returned(payment))
     Returned
 }
 ```
 
-With `import puredomain.*`, you can express durations in seconds, minutes, hours and days and add them to an `Instant` with `+`. A day is exactly 24 hours.
+For a delivery received at 10:00 UTC on 1 June, a return at 09:59 UTC on 15 June succeeds. At 10:00 UTC, `now` equals `at + 14.days` and the shop rejects the return with `TooLate`.
 
-For a delivery received at 10:00 UTC on 1 June, a return at 09:59 UTC on 15 June succeeds. At 10:00 UTC, `isBefore` is false and the shop rejects the return with `TooLate`.
+With `import puredomain.*`, you can write durations such as `30.minutes`, in seconds, minutes, hours or days. A day is exactly 24 hours. You can also use these operators:
+
+| Example | Result |
+| --- | --- |
+| `now + 14.days`, `now - 2.hours` | Another `Instant` |
+| `now < payBy`, `from <= day` | Compares two `Instant` or two `LocalDate` values, also with `>` and `>=` |
+| `from.daysUntil(to)` | The number of days between two `LocalDate` values, negative if `to` is before `from` |
 
 The clock belongs to the server handling the request. Clocks on different servers can disagree, so timestamps alone can't tell you which of two commands ran first.
 
@@ -70,7 +76,7 @@ The scheduled `Cancel` runs with the customer who checked out, so it passes `mus
 
 A scheduled command never runs before it's due, but it can run late. A restart, for example, can delay it. Suppose checkout is at 10:00 and cancellation is due at 10:30. At 10:31, the runtime handles `Pay` before `Cancel`. The payment succeeds because `mustBeUnpaid` checks the customer and the order's status without looking at the clock.
 
-To reject payments from 10:30 onwards, store `payBy = now + 30.minutes` in the order at checkout and check `now.isBefore(payBy)` in `Pay`. Keep the time check out of `mustBeUnpaid` because `Cancel` still needs to succeed after the cutoff.
+To reject payments from 10:30 onwards, store `payBy = now + 30.minutes` in the order at checkout and check `now < payBy` in `Pay`. Keep the time check out of `mustBeUnpaid` because `Cancel` still needs to succeed after the cutoff.
 
 ## Rejections and failures
 

@@ -1,6 +1,6 @@
 package puredomain
 
-import java.time.Instant
+import java.time.{Instant, LocalDate}
 
 import scala.language.experimental.safe
 
@@ -23,4 +23,19 @@ extension (n: Int) {
 
 extension (instant: Instant) {
   def +(duration: Duration): Instant = instant.plusMillis(duration.millis)
+  def -(duration: Duration): Instant = instant.minusMillis(duration.millis)
+
+  def <(other: Instant): Boolean  = instant.isBefore(other)
+  def <=(other: Instant): Boolean = !instant.isAfter(other)
+  def >(other: Instant): Boolean  = instant.isAfter(other)
+  def >=(other: Instant): Boolean = !instant.isBefore(other)
+}
+
+extension (date: LocalDate) {
+  def daysUntil(other: LocalDate): Long = other.toEpochDay - date.toEpochDay
+
+  def <(other: LocalDate): Boolean  = date.isBefore(other)
+  def <=(other: LocalDate): Boolean = !date.isAfter(other)
+  def >(other: LocalDate): Boolean  = date.isAfter(other)
+  def >=(other: LocalDate): Boolean = !date.isBefore(other)
 }
