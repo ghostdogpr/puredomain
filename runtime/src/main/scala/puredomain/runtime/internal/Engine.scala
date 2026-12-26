@@ -2,8 +2,8 @@ package puredomain.runtime.internal
 
 import scala.concurrent.duration.*
 
-import puredomain.{Decider, Model, Query, Request, Subscriber, View}
-import puredomain.internal.Members
+import puredomain.{Decider, Model, Query, Subscriber, View}
+import puredomain.internal.{Members, Request}
 import puredomain.runtime.{DeadLetter, Formats, IdReuse, Store}
 
 // Runs a model on a store: it decides commands, answers queries and reads views, and does the rest of the work in the

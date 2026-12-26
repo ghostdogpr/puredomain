@@ -2,6 +2,8 @@ package puredomain
 
 import java.time.Instant
 
+import puredomain.internal.{Call, Request}
+
 object Points extends EventSourced[String, Unit] {
   final case class State(balance: Int)
   final case class NotEnough(balance: Int)

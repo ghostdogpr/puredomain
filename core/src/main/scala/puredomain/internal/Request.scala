@@ -1,6 +1,8 @@
-package puredomain
+package puredomain.internal
 
 import scala.language.experimental.safe
+
+import puredomain.Decider
 
 /**
   * A command for one instance of `G`, which replies an `A` or is rejected with an `E`. An aggregate builds it from an

@@ -19,7 +19,7 @@ class CommandTypesSpec extends CompileSuite {
   }
 
   test("a request has the rejections and the reply of its command") {
-    assertCompiles(aggregate() + exactly("Counter(\"a\", Counter.Command.Add(1))", "puredomain.Request[Counter.type, Counter.Closed, Int]"))
+    assertCompiles(aggregate() + exactly("Counter(\"a\", Counter.Command.Add(1))", "puredomain.internal.Request[Counter.type, Counter.Closed, Int]"))
   }
 
   test("a request is built from the aggregate's id and one of its own commands, failing where it is built") {

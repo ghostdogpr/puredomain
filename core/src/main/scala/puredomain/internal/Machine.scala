@@ -1,12 +1,14 @@
-package puredomain
+package puredomain.internal
 
 import scala.annotation.publicInBinary
 import scala.language.experimental.safe
 
 import purelogic.{Abort, Reader, StateReader, Writer}
 
+import puredomain.Graph
+
 /**
-  * The declaration of a [[StateMachine]], which `states` builds.
+  * The declaration of a [[puredomain.StateMachine]], which `states` builds.
   */
 final class Machine[S, C, E, Ev, Ctx, Id] @publicInBinary private[puredomain] (
   val graph: Graph,

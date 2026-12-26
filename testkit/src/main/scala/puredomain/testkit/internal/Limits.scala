@@ -6,7 +6,8 @@ import scala.annotation.tailrec
 import scala.collection.mutable
 import scala.util.{Failure, Success}
 
-import puredomain.{Call, Decider, Step}
+import puredomain.{Decider, Step}
+import puredomain.internal.Call
 
 // The values to send around the limits of each number, and the first problem that the search met.
 final class Limits(val values: Map[Place, List[BigInt]], val problem: Option[Explorer.Problem])
