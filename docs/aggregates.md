@@ -121,7 +121,7 @@ Choose the helper's return type according to what it needs to do.
 | --- | --- |
 | `Rule[E]` | Check a condition and reject the request with `E` if it fails. This is shorthand for `Read[E, Unit]`. |
 | `Read[E, A]` | Read `state`, `id`, `context` and `now`. Return an `A` or reject the request with `E`. |
-| `Decide[E, A]` | Also change state, emit events and schedule commands. |
+| `Decide[E, A]` | Also change state, emit events and schedule commands. In a [state machine](./state-machines.md#shared-cases), it can't change the state, but it can return the next one. |
 
 For a long command, move the case body into a method with a concrete reply type, like `checkOut(): Decide[CheckoutError, Receipt]`. If you return the wrong value, the compiler can tell you it expected a `Receipt` instead of the generic `A` in `handle`.
 
