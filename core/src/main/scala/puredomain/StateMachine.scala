@@ -5,7 +5,7 @@ import scala.language.experimental.safe
 
 import purelogic.Abort
 
-import puredomain.internal.Macros
+import puredomain.internal.{Machine, Macros, Request, Transitions}
 
 /**
   * An aggregate that is always in one of a few named states. `State` and `Command` are enums or sealed types. `machine`

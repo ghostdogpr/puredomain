@@ -5,6 +5,8 @@ import scala.language.experimental.safe
 
 import purelogic.{Abort, Reader, Writer}
 
+import puredomain.internal.{Call, Deadline, Request}
+
 /**
   * A part of a model that decides the commands of each instance and keeps its state. It is an object that names the
   * type of its ids, `I`, and the type of the context it reads, `C`, which is `Unit` if it reads none:

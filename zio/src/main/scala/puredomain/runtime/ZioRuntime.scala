@@ -4,7 +4,8 @@ import scala.annotation.unused
 
 import zio.{IO, Tag, ZIO, ZLayer}
 
-import puredomain.{Decider, Model, Query, Request, Subscriber, View}
+import puredomain.{Decider, Model, Query, Subscriber, View}
+import puredomain.internal.Request
 import puredomain.runtime.internal.Engine
 
 /**

@@ -62,7 +62,7 @@ class PoliciesSpec extends CompileSuite {
     assertCompiles(add("send(Counter(counter, Counter.Command.Add(1)))"))
     assertFails(
       add("Counter(counter, Counter.Command.Add(1))"),
-      "Found:    puredomain.Request[snippet.Counter.type, snippet.Counter.Closed, Int]\nRequired: Either[?, Int]"
+      "Found:    puredomain.internal.Request[snippet.Counter.type, snippet.Counter.Closed, Int]\nRequired: Either[?, Int]"
     )
   }
 
@@ -151,7 +151,7 @@ class PoliciesSpec extends CompileSuite {
   test("a case can't return a command that it doesn't send") {
     assertFails(
       policy("Counter(counter, Counter.Command.Add(1))"),
-      "Found:    puredomain.Request[snippet.Counter.type, snippet.Counter.Closed, Int]\nRequired: Unit | Either[Any, Any]"
+      "Found:    puredomain.internal.Request[snippet.Counter.type, snippet.Counter.Closed, Int]\nRequired: Unit | Either[Any, Any]"
     )
   }
 

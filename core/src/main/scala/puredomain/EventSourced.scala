@@ -5,6 +5,8 @@ import scala.language.experimental.safe
 
 import purelogic.{Abort, EventSourcing, Reader, StateReader, Writer}
 
+import puredomain.internal.{Call, Deadline}
+
 /**
   * An aggregate that records events and computes its state from them. Its commands emit events instead of setting the
   * state, and `evolve` gives the state after each event:

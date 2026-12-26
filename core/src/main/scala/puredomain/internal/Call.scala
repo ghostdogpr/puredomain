@@ -1,4 +1,4 @@
-package puredomain
+package puredomain.internal
 
 import java.time.Instant
 

@@ -6,7 +6,8 @@ import java.util.UUID
 import scala.concurrent.duration.*
 import scala.util.{Failure, Success, Try}
 
-import puredomain.{CallKey, Capability, Decider, Policy, Request, Retries}
+import puredomain.{CallKey, Capability, Decider, Policy, Retries}
+import puredomain.internal.Request
 import puredomain.runtime.{DeadLetter, Formats, IdReuse, StoreFailure}
 import puredomain.runtime.Store.{Claim, Key}
 import puredomain.runtime.internal.Records.{GiveUp, Job, Letter, Progress}

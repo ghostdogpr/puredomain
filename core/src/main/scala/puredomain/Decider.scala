@@ -8,6 +8,8 @@ import scala.util.{Failure, Success, Try}
 
 import purelogic.{Abort, Reader, StateReader, Writer}
 
+import puredomain.internal.{Call, Deadline, Machine, Request}
+
 /**
   * The common parent of [[Aggregate]], [[EventSourced]] and [[StateMachine]], which a model lists and a runtime runs.
   * This documentation calls all three aggregates.

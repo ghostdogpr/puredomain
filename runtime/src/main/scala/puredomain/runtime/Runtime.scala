@@ -4,7 +4,8 @@ import scala.annotation.unused
 
 export purelogic.Abort
 
-import puredomain.{Decider, Model, Query, Request, Subscriber, View}
+import puredomain.{Decider, Model, Query, Subscriber, View}
+import puredomain.internal.Request
 import puredomain.runtime.internal.Engine
 
 /**
