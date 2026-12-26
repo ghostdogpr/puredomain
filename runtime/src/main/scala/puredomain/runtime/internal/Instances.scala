@@ -8,8 +8,8 @@ import scala.collection.immutable.VectorMap
 import scala.concurrent.duration.*
 import scala.util.{Failure, Success, Try}
 
-import puredomain.{Decider, Step}
-import puredomain.internal.{Call, Request}
+import puredomain.{Decider, Request, Step}
+import puredomain.internal.Call
 import puredomain.runtime.{Formats, IdReuse, Json, Store, StoreFailure}
 import puredomain.runtime.Store.*
 import puredomain.runtime.internal.Cache.Snapshot

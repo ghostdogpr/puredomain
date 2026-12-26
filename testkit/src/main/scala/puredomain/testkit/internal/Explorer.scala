@@ -13,8 +13,8 @@ import scala.util.{boundary, Failure, Success}
 
 import purelogic.{Abort, Reader, Writer}
 
-import puredomain.{Decider, Model, Step}
-import puredomain.internal.{Call, Deadline, Request}
+import puredomain.{Decider, Model, Request, Step}
+import puredomain.internal.{Call, Deadline}
 import puredomain.internal.Members
 import puredomain.testkit.{explore, Exploration, Sample}
 

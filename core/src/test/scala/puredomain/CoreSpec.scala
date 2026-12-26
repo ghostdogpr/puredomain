@@ -2,7 +2,7 @@ package puredomain
 
 import java.time.{Instant, LocalDate}
 
-import puredomain.internal.{Call, Request}
+import puredomain.internal.Call
 
 object Points extends EventSourced[String, Unit] {
   final case class State(balance: Int)

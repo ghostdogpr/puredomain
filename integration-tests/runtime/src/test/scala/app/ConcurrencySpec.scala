@@ -131,10 +131,10 @@ abstract class ConcurrencySpec extends RuntimeSuite {
   }
 
   test("when two runtimes decide one command before either saves it, it is applied once and both get its outcome") {
-    val shared                                                                                                    = newStore()
-    val stores                                                                                                    = List.fill(2)(shared.node())
-    val banks                                                                                                     = stores.map(Runtime(Bank, _))
-    def both(request: puredomain.internal.Request[Account.type, Account.Insufficient | Account.Closed.type, Int]) = {
+    val shared                                                                                           = newStore()
+    val stores                                                                                           = List.fill(2)(shared.node())
+    val banks                                                                                            = stores.map(Runtime(Bank, _))
+    def both(request: puredomain.Request[Account.type, Account.Insufficient | Account.Closed.type, Int]) = {
       meetBeforeNextWrite(stores)
       runTogether(banks.map(bank => () => Abort(bank.send(request, id = "1"))))
     }

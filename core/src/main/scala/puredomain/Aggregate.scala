@@ -5,7 +5,7 @@ import scala.language.experimental.safe
 
 import purelogic.{Abort, Reader, Writer}
 
-import puredomain.internal.{Call, Deadline, Request}
+import puredomain.internal.{Call, Deadline}
 
 /**
   * A part of a model that decides the commands of each instance and keeps its state. It is an object that names the
