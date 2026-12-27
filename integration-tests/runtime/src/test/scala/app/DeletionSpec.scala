@@ -88,11 +88,12 @@ abstract class DeletionSpec extends RuntimeSuite {
     val store         = newStore()
     val loyalty       = Runtime(Loyalty, store).tap(_.close())
     val (other, node) = (store.node(), store.node())
+    // It is closed before there is any work, or it could keep the lease of the view.
+    val deleting      = Runtime(Loyalty, node).tap(_.close())
     (1 to 101).foreach(n => Abort(loyalty.send(Referral("ann", Referral.Command.Refer(List(s"friend $n"))))): Unit)
     // The other runtime only handles the first part, after the deletion has read how far the view is.
     other.before = { case Call.Take if other.claims > 0 => new Gate().pass() }
     val isFirst       = new AtomicBoolean(true)
-    val deleting      = Runtime(Loyalty, node).tap(_.close())
     node.before = {
       case Call.Read if isFirst.getAndSet(false) =>
         useRuntimes(Runtime(Loyalty, other))(eventually(loyalty.read(Activity("ann")).size, 100))
