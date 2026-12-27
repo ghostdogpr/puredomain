@@ -11,14 +11,15 @@ import scala.concurrent.duration.FiniteDuration
   *
   * A store keeps keys. A key has a value or a stream of entries. A key without a stream can also have a wake time, even
   * before it has a value, and `take` can find it from that time on. It then also has a due time, since when its work
-  * waits, which `lag` reads. The names and the ids of the keys, the values and the entries are JSON texts. The store must
-  * give them back exactly as they were.
+  * waits, which `lag` reads. Some keys also have a rank, and only these are found by `list`. The names and the ids of the
+  * keys, the groups, the values and the entries are JSON texts. What the store gives back must be exactly what it was
+  * given.
   *
   * A key also has a version, which starts at 0. Each value that is put or cleared, each entry that is appended and each
   * take adds 1 to it, and nothing else changes it. The version of a stream is therefore the position of its last entry.
   *
-  * A key that is removed is as if it had never been written: its version is 0 again, and it has no value, no wake
-  * time and no due time. Only keys with a value are removed, and never streams.
+  * A key that is removed is as if it had never been written: its version is 0 again, and it has no value, no wake time,
+  * no due time and no rank. Only keys with a value are removed, and never streams.
   *
   * Each operation is atomic, blocks until it is done and sees every write that was done before it. An operation that
   * fails throws a [[StoreFailure]]. It may have been done all the same, such as when the connection is lost before the
@@ -43,11 +44,12 @@ trait Store {
   def read(stream: Key, after: Long, limit: Int): Vector[Entry]
 
   /**
-    * The ids of the first `limit` keys called `name` after the one whose id is `after`, or from the start if there is
-    * none. It leaves out the keys whose version is 0. The order is up to the store, as long as it never changes, so that
-    * reading page after page finds every key that existed at the start.
+    * The first `limit` keys called `name` that have a rank, in the order of their ranks, or in the reverse order if it
+    * `isReversed`. If `group` is given, it only has the keys of this group. If `after` is given, it only has the keys
+    * whose ranks come after this one in that order, even if no key has it. There can be millions of keys, so a store
+    * should only read those that it returns.
     */
-  def list(name: String, after: Option[String], limit: Int): Vector[String]
+  def list(name: String, group: Option[String], isReversed: Boolean, after: Option[String], limit: Int): Vector[Line]
 
   /**
     * Makes all of `changes`, removes all the keys whose name is in `remove`, and returns `true`. If a key doesn't have
@@ -108,6 +110,17 @@ object Store {
   final case class Entry(position: Long, text: String)
 
   /**
+    * The place of a key in what `list` returns, and its group if it has one. The texts of the ranks only have ASCII
+    * characters, and are compared one character after the other. Two keys with the same name never have the same one.
+    */
+  final case class Rank(text: String, group: Option[String])
+
+  /**
+    * A key that `list` found, with the text of its rank, and its value if it has one.
+    */
+  final case class Line(id: String, rank: String, value: Option[String])
+
+  /**
     * A key that `take` found, with its value and its new version.
     */
   final case class Claim(key: Key, value: Value)
@@ -121,6 +134,9 @@ object Store {
     * `get` then gives this version without a value. A store that keeps the states of aggregates in tables of the
     * application also deletes the state there, even one that it never wrote.
     *
+    * A `rank` only comes with a value or an entry. A key that already has a rank keeps the least of the two, which
+    * always have the same group.
+    *
     * If it `isTemporary`, the key only prevents a command that is sent again from being applied twice. The store can
     * remove it once it is so old that nobody sends the command again, such as after 7 days, or never.
     */
@@ -131,6 +147,7 @@ object Store {
     append: Vector[String] = Vector.empty,
     trim: Option[Long] = None,
     wake: Option[Wake] = None,
+    rank: Option[Rank] = None,
     isTemporary: Boolean = false
   )
 

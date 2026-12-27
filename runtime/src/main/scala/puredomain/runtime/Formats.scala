@@ -3,7 +3,7 @@ package puredomain.runtime
 import scala.annotation.publicInBinary
 
 import puredomain.{Decider, StateKeeper, Subscriber}
-import puredomain.internal.Handler
+import puredomain.internal.{First, Handler}
 import puredomain.runtime.internal.{Codecs, FormatsMacro, Records}
 
 /**
@@ -70,6 +70,8 @@ object Formats {
     private[runtime] val view: puredomain.View[K, A],
     private[runtime] val name: String,
     private[runtime] val key: Json[K],
+    private[runtime] val first: K -> Option[First[K]],
+    private[runtime] val group: Json[First[K]],
     private[runtime] val value: Json[A]
   ) {
     private[runtime] def versionName: String = s"$name/${view.version}"

@@ -12,9 +12,11 @@ flowchart LR
   Order["Order<br><small>aggregate</small>"]:::aggregate
   Delivery["Delivery<br><small>aggregate</small>"]:::aggregate
   Sales["Sales<br><small>view</small>"]:::view
+  Orders["Orders<br><small>view</small>"]:::view
   Fulfillment{{"Fulfillment<br><small>policy</small>"}}:::policy
   Payments(["Payments<br><small>capability</small>"]):::capability
   Inventory --> Sales
+  Order --> Orders
   Order --> Fulfillment
   Delivery --> Fulfillment
   Fulfillment --> Inventory

@@ -162,7 +162,7 @@ class CoreSpec extends munit.FunSuite {
   }
 
   test("a view folds events with their time") {
-    val changes = handle(LastEarned.on, Points.Event.Earned(5, now))(now)
+    val changes = handle(LastEarned.on, Points.Event.Earned(5, now))(EventId(now, "1"))
     assertEquals(changes.map(_.map((key, change) => (key, change(None)))), Some(Vector(("ann", Some(Instant.parse("2026-02-01T00:30:00.123Z"))))))
   }
 

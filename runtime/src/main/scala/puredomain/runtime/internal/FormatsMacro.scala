@@ -4,7 +4,7 @@ import scala.deriving.Mirror
 import scala.quoted.*
 
 import puredomain.{Decider, EventSourced, NotAllowed, Policy, StateMachine, Transaction, View}
-import puredomain.internal.Members
+import puredomain.internal.{First, Members}
 import puredomain.runtime.{Formats, Json}
 
 // Finds the Json of each type of a model where the user creates a runtime, and reports there everything that prevents
@@ -168,14 +168,17 @@ object FormatsMacro {
     def view(one: Symbol): Expr[Formats.View[?, ?]]                                    =
       (member(one, "Key").asType, member(one, "Value").asType).runtimeChecked match {
         case ('[key], '[value]) =>
-          '{
-            new Formats.View[key, value](
-              ${ Ref(one).asExprOf[View[key, value]] },
-              ${ Expr(one.name) },
-              ${ format[key](s"${one.name}'s keys") },
-              ${ format[value](s"${one.name}'s values") }
-            )
+          val keys           = format[key](s"${one.name}'s keys")
+          val (first, group) = TypeRepr.of[key].asType match {
+            case '[(first, second)] =>
+              (
+                '{ (pair: (first, second)) => Some(pair._1) }.asExprOf[key -> Option[First[key]]],
+                format[first](s"${one.name}'s keys").asExprOf[Json[First[key]]]
+              )
+            case _                  => ('{ (_: key) => None }, none[First[key]])
           }
+          val values         = format[value](s"${one.name}'s values")
+          '{ new Formats.View[key, value](${ Ref(one).asExprOf[View[key, value]] }, ${ Expr(one.name) }, $keys, $first, $group, $values) }
       }
 
     val (transactions, aggregates) = Members.objects(TypeRepr.of[G])(abortUnknown).partition(_.termRef <:< TypeRepr.of[Transaction[?]])

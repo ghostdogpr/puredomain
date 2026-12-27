@@ -1,9 +1,6 @@
 package puredomain.postgres
 
-import java.nio.charset.StandardCharsets.UTF_8
-import java.security.MessageDigest
 import java.sql.SQLException
-import java.util.HexFormat
 import java.util.concurrent.atomic.AtomicReference
 import javax.sql.DataSource
 
@@ -13,11 +10,12 @@ import scala.util.{boundary, Failure, Random, Success, Try}
 import scala.util.boundary.break
 import scala.util.control.NonFatal
 
-import com.augustnagro.magnum.{sql, DbCodec, DbCon, Frag, SqlLiteral, Transactor}
+import com.augustnagro.magnum.{sql, DbCodec, DbCon, DbTx, Frag, SqlLiteral, Transactor}
 
 import puredomain.postgres.internal.{Rows, Tables}
 import puredomain.runtime.{CodecFailure, Formats, Json, Store, StoreFailure}
 import puredomain.runtime.Store.*
+import puredomain.runtime.internal.Hash
 
 /**
   * A [[Store]] that keeps everything in Postgres, so that the runtimes of several nodes can share it:
@@ -48,9 +46,7 @@ final class PostgresStore private (
   def get(keys: Set[Key]): Map[Key, Value] = attempt {
     if (!keys.exists(key => appRows.contains(key.name))) single.connect(select(keys))
     else
-      transactor.transact {
-        // One snapshot, so that the version is that of the rows.
-        sql"SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY".update.run(): Unit
+      readAtOnce {
         val saved    = select(keys).map {
           case (key, value @ Value(_, Some(InTable))) => key -> appRows.get(key.name).fold(value)(rows => value.copy(text = Some(rows.read(key.id))))
           case other                                  => other
@@ -62,6 +58,12 @@ final class PostgresStore private (
         } yield key -> Value(0L, Some(text))
         saved ++ existing
       }
+  }
+
+  // Reads one snapshot, so that the versions are those of the rows of the application.
+  private def readAtOnce[A](run: DbTx ?=> A): A = transactor.transact {
+    sql"SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY".update.run(): Unit
+    run
   }
 
   private def select(keys: Set[Key])(using DbCon): Map[Key, Value] =
@@ -78,9 +80,21 @@ final class PostgresStore private (
     }
   }
 
-  def list(name: String, after: Option[String], limit: Int): Vector[String] = attempt {
-    single.connect {
-      sql"SELECT id FROM ${tables.keys} WHERE ${isNamed(name, after)} AND version > 0 ORDER BY place LIMIT $limit".query[String].run()
+  // Reads a range of an index. The subqueries hide the values from the planner, which can otherwise expect so few keys
+  // that it reads all of them and sorts them for each page.
+  def list(name: String, group: Option[String], isReversed: Boolean, after: Option[String], limit: Int): Vector[Line] = attempt {
+    val (column, at)   = group.fold((SqlLiteral("name"), name))(group => (SqlLiteral("group_place"), place(Key(name, group))))
+    val (order, comes) = if (isReversed) (SqlLiteral("DESC"), SqlLiteral("<")) else (SqlLiteral("ASC"), SqlLiteral(">"))
+    val rest           = after.fold(sql"rank IS NOT NULL")(after => sql"rank $comes (SELECT $after)")
+    val lines          = sql"""SELECT id, rank, value FROM ${tables.keys}
+          WHERE $column >= (SELECT $at) AND $column <= (SELECT $at) AND $rest
+          ORDER BY $column $order, rank $order LIMIT (SELECT $limit)""".query[Line]
+    appRows.get(name) match {
+      case None       => single.connect(lines.run())
+      case Some(rows) =>
+        readAtOnce {
+          lines.run().map(line => if (line.value.contains(InTable)) line.copy(value = Some(rows.read(line.id))) else line)
+        }
     }
   }
 
@@ -119,8 +133,9 @@ final class PostgresStore private (
   private def run(keys: List[(Key, Change)], remove: Set[String] = Set.empty)(using DbCon): Boolean = {
     val last     = upsertOf(keys.size - 1)
     val isDone   = if (keys.isEmpty) sql"true" else sql"EXISTS (SELECT FROM $last)"
+    // Each one reads a range of the primary key.
     val removals = remove.toList.zipWithIndex.map { (name, i) =>
-      sql"${SqlLiteral(s"removal$i")} AS (DELETE FROM ${tables.keys} WHERE $isDone AND ${isNamed(name)})"
+      sql"${SqlLiteral(s"removal$i")} AS (DELETE FROM ${tables.keys} WHERE $isDone AND place > ${prefix(name)} AND place < ${prefix(name) + "g"} AND name = $name)"
     }
     (keys.zipWithIndex.map { case ((key, change), i) => part(key, change, i, last) } ++ removals)
       .reduceOption((before, next) => sql"$before, $next")
@@ -138,17 +153,20 @@ final class PostgresStore private (
     val delay   = times.delay.map(_.toMillis)
     val expiry  = keepOutcomes.filter(_ => change.isTemporary).map(_.toMillis)
     val value   = change.put.map(text => if (appRows.contains(key.name)) InTable else text)
+    val group   = change.rank.flatMap(_.group).map(group => place(Key(key.name, group)))
     val follows = if (i == 0) sql"" else sql" AND EXISTS (SELECT FROM ${upsertOf(i - 1)})"
     // A key without a row has the version 0.
-    val upsert  = sql"""INSERT INTO ${tables.keys} AS keys (place, name, id, version, value, wake, due, expiry)
+    val upsert  = sql"""INSERT INTO ${tables.keys} AS keys (place, name, id, version, value, wake, due, expiry, rank, group_place)
           SELECT $at, ${key.name}, ${key.id}, ${change.put.size + (if (change.clear) 1 else 0) + change.append.size}, $value,
-            $Now + $delay, $Now + $delay, $Now + $expiry
+            $Now + $delay, $Now + $delay, $Now + $expiry, ${change.rank.map(_.text)}, $group
           WHERE (${change.expect.forall(_ == 0)} OR EXISTS (SELECT FROM ${tables.keys} WHERE place = $at))$follows
           ON CONFLICT (place) DO UPDATE SET
             version = keys.version + EXCLUDED.version,
             value = ${if (change.clear) sql"NULL" else sql"coalesce(EXCLUDED.value, keys.value)"},
             wake = ${times.wake},
-            due = ${times.due}
+            due = ${times.due},
+            rank = least(keys.rank, EXCLUDED.rank),
+            group_place = coalesce(keys.group_place, EXCLUDED.group_place)
           WHERE keys.version = coalesce(${change.expect}, keys.version)
           RETURNING version"""
     // The entries change in the same statement, which saves a round trip. An insert does nothing if the upsert of its
@@ -181,12 +199,6 @@ final class PostgresStore private (
       (delay.map(_.max(Duration.Zero)), sql"EXCLUDED.wake", due)
     case Some(Wake.Postpone(delay)) => (Some(delay), sql"EXCLUDED.wake", sql"coalesce(keys.due, EXCLUDED.due)")
   }
-
-  // Reads a range of the primary key. The CASE hides the name from the planner, which can otherwise expect so few keys
-  // that it reads all of them and sorts them for each page of `list`.
-  private def isNamed(name: String, after: Option[String] = None): Frag =
-    sql"""place > ${after.fold(prefix(name))(id => place(Key(name, id)))} AND place < ${prefix(name) + "g"}
-          AND CASE WHEN name = $name THEN true ELSE false END"""
 
   // Looks for the names in a random order and stops once it has enough keys, so that each key is found in the end.
   // Looking for one name at a time lets the index skip the keys of the others. ARRAY makes Postgres run the subquery only
@@ -240,7 +252,7 @@ object PostgresStore {
     *
     * `keys` and `entries` are the names of the two tables, used exactly as given, case included. Other names make new,
     * empty tables. To keep the data of an application when its names change, first stop its nodes, then rename
-    * the tables and the three indexes, which have the name of the `keys` table with `_wake`, `_due` and `_expiry` added.
+    * the tables and the indexes. Each index has the name of the `keys` table followed by a suffix, such as `_wake`.
     *
     * `tables` are those of the application, for the aggregates and the views that it keeps in its own ones. What the
     * store has already saved as JSON moves there when it next changes. Stop the nodes that run without a table before
@@ -292,16 +304,17 @@ object PostgresStore {
 
   private given DbCodec[Value] = DbCodec[(Long, Option[String])].biMap(Value(_, _), value => (value.version, value.text))
 
+  private given DbCodec[Line] = DbCodec[(String, String, Option[String])].biMap(Line(_, _, _), line => (line.id, line.rank, line.value))
+
   private given DbCodec[Entry] = DbCodec[(Long, String)].biMap(Entry(_, _), entry => (entry.position, entry.text))
 
-  // A hash of the key, since Postgres can't index a text as long as an id can be. The index of `take` has the names,
-  // but those of the tasks are short. It starts with a hash of the name, so that `list` reads a range of the index.
-  private def place(key: Key): String = prefix(key.name) + hash(Texts.encode(List(key.name, key.id)))
+  // A hash of the key, since Postgres can't index a text as long as an id can be. Other indexes have the names, but only
+  // those of keys with a wake time or a rank, which are short. It starts with a hash of the name, so that a write that
+  // removes the keys with a name reads a range of the index.
+  private def place(key: Key): String = prefix(key.name) + Hash(Texts.encode(List(key.name, key.id)))
 
   // Two names can have the same one.
-  private def prefix(name: String): String = hash(name).take(8)
-
-  private def hash(text: String): String = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(UTF_8)))
+  private def prefix(name: String): String = Hash(name).take(8)
 
   // The errors with which Postgres stops a transaction because of another one. Nothing is written then. The order of
   // the writes prevents them at READ COMMITTED, but a database or a pool can use a stricter isolation level by default,

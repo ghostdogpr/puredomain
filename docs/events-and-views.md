@@ -8,7 +8,7 @@ In the [example shop](https://github.com/ghostdogpr/puredomain/tree/main/example
 
 ## What belongs in an event?
 
-A view receives the instance id, the event and the time it was emitted. It can't read the aggregate's state or the command's context, so include any other facts it needs in the event.
+A view receives the instance id and the event. It can also read the [event id](#keeping-a-log) and the time the event was emitted. It can't read the aggregate's state or the command's context, so include any other facts it needs in the event.
 
 For example, the shop sends `Sell(order)` to the inventory instance for tea. The command needs only the order id because `Inventory` knows how many boxes it reserved. The `Sold` event also carries the quantity so `Sales` can count them.
 
@@ -78,10 +78,10 @@ When the shop sells three boxes of tea, the view moves them from one count to th
 
 ## Reading a view
 
-Register the view in the second argument list of `Model`, alongside any policies. The first list must include every aggregate the view reads. Here `Sales` reads `Inventory`. `Fulfillment` is the policy that sends `Sell` when an order is paid.
+Register the view in the second argument list of `Model`, alongside any policies. The first list must include every aggregate the view reads. Here `Sales` reads `Inventory`, and `Orders` reads `Order`. `Fulfillment` is the policy that sends `Sell` when an order is paid.
 
 ```scala
-val Shop = Model(Inventory, Order, Delivery)(Sales, Fulfillment)
+val Shop = Model(Inventory, Order, Delivery)(Sales, Orders, Fulfillment)
 ```
 
 Call `shop.read(Sales(tea))` on the runtime with `tea` set to `Sku("tea")`. `read` takes no context and returns the value directly. For tea, that's `Sales.Item(reserved = 0, sold = 3)` once the view processes the sale. For a key that no event has changed, it's `initial`.
@@ -94,7 +94,7 @@ In a [test](./testing.md#following-a-command-through-the-model), you can assert 
 
 ## Choosing keys and sources
 
-`read` looks up one key at a time. Choose a key that gives the caller the whole answer. For example, to count sales of one product in one month, use the pair `(Sku, YearMonth)`.
+Choose a key for each value the caller needs. For example, to count sales of one product in one month, use the pair `(Sku, YearMonth)`.
 
 ```scala ignore
 import java.time.{YearMonth, ZoneOffset}
@@ -117,6 +117,48 @@ One case can call `at` several times. For example, a view of orders by product c
 A view can listen to several aggregates by combining `from` blocks with `orElse`, as in `from(Order) { ... } orElse from(Delivery) { ... }`. Only the first matching case handles each event. If no case matches, the view ignores it.
 
 PureDomain preserves the order of events from one instance. Events from different instances can arrive in either order, even when they update the same key. Adding quantities gives the same total either way. Keeping the last value to arrive can give different answers each time the view is rebuilt.
+
+## Listing the keys of a view
+
+You can list the keys of any view with their values, as in `shop.read(Sales.newest(50))`. Both `newest` and `oldest` sort keys by the time of the first event that changed each one. To sort by name or quantity sold, [keep the view in your own Postgres table](./runtime.md#using-your-own-tables) and use SQL.
+
+To list one customer's orders, use a pair as the key and put the customer first. The instance id gives the view only the order id, so every event must carry the customer, even `Cancelled`.
+
+```scala
+object Orders extends View[(Customer, OrderId), Order.Status] {
+  def initial = Order.Status.Open
+
+  val on = from(Order) {
+    case (order, Order.Event.Placed(customer, _, _))         =>
+      at((customer, order))(_ => Order.Status.Placed)
+    case (order, Order.Event.Paid(customer, _, payment))     =>
+      at((customer, order))(_ => Order.Status.Paid(payment))
+    case (order, Order.Event.Cancelled(customer, _, reason)) =>
+      at((customer, order))(_ => Order.Status.Cancelled(reason))
+  }
+}
+```
+
+`of(ann)` selects only Ann's orders. With `val page = shop.read(Orders.of(ann).newest(10))`, `page.values` holds up to ten `(OrderId, Order.Status)` pairs, most recent checkout first. Paying an order doesn't move it.
+
+If `page.next` is `None`, you're on the last page. Otherwise, read the next one with `shop.read(Orders.of(ann).newest(10, after = page.next))`. Pages are live, so you may see changes made between reads.
+
+## Keeping a log
+
+Since `Restocked` has no delivery id, use `eventId` to give each delivery its own line, even when two arrive at the same time.
+
+```scala ignore
+object Restocks extends View[(Sku, EventId), Int] {
+  def initial = 0
+
+  val on = from(Inventory) {
+    case (sku, Inventory.Event.Restocked(quantity)) =>
+      at((sku, eventId))(_ => quantity)
+  }
+}
+```
+
+`shop.read(Restocks.of(tea).oldest(20))` gives you the first 20 deliveries of tea as `(event, quantity)` pairs, with the time in `event.time`.
 
 ## Adding or changing a view
 

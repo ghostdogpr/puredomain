@@ -19,7 +19,7 @@ private[runtime] object Records {
   // once a policy gave up on it. `deadlines` are the commands that it has read and not sent yet.
   final case class Progress(position: Long, failures: Int = 0, deadlines: Vector[Deadline] = Vector.empty, giveUp: Option[GiveUp] = None)
 
-  // How far a pass of a rebuild is. `last` is the last instance that it has folded.
+  // How far a pass of a rebuild is. `last` is the rank of the last history that it has folded.
   final case class PassProgress(last: Option[String], isOver: Boolean)
 
   final case class GiveUp(attempts: Int, error: String)

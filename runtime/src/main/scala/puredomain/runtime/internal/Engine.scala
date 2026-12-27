@@ -2,8 +2,8 @@ package puredomain.runtime.internal
 
 import scala.concurrent.duration.*
 
-import puredomain.{Decider, Model, Query, Request, Subscriber, Transaction, View}
-import puredomain.internal.{Handler, Members}
+import puredomain.{Decider, Model, Page, Query, Request, Subscriber, Transaction, View}
+import puredomain.internal.{Handler, Members, PageRequest}
 import puredomain.runtime.{DeadLetter, Formats, Store}
 
 // Runs a model on a store: it decides commands, answers queries and reads views, and does the rest of the work in the
@@ -66,8 +66,15 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
   def recipientOf(handler: Handler): Recipient { val aggregate: handler.type } =
     entryOf(recipients)(_.aggregate, handler).asInstanceOf[Recipient { val aggregate: handler.type }]
 
-  def read(entry: View.Entry[View[?, ?]]): entry.view.Value =
-    entryOf(values)(_.view, entry.view).asInstanceOf[ViewValues[entry.view.Key, entry.view.Value]].read(entry.key)
+  private def valuesOf(view: View[?, ?]): ViewValues[view.Key, view.Value] =
+    entryOf(values)(_.view, view).asInstanceOf[ViewValues[view.Key, view.Value]]
+
+  def read(entry: View.Entry[View[?, ?]]): entry.view.Value = valuesOf(entry.view).read(entry.key)
+
+  def read[A](page: PageRequest[View[?, ?], A]): Page[A] = {
+    val listing = page.listing
+    valuesOf(listing.view).read(page, listing.group, listing.line)
+  }
 
   def lag(part: Decider | Subscriber): FiniteDuration = store.lag(tasks.collect { case (name, task) if task.part eq part => name }.toSet)
 

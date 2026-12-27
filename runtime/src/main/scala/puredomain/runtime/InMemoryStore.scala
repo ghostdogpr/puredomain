@@ -18,9 +18,13 @@ final private[puredomain] class InMemoryStore(clock: () -> Long) extends Store {
 
   def read(stream: Key, after: Long, limit: Int): Vector[Entry] = Cell.after(after, data.cell(stream).entries).take(limit)
 
-  def list(name: String, after: Option[String], limit: Int): Vector[String] = {
-    val keys = data.cells.rangeFrom(Key(name, after.getOrElse(""))).iterator.takeWhile(_._1.name == name)
-    keys.collect { case (key, cell) if !after.contains(key.id) && cell.value.version > 0 => key.id }.take(limit).toVector
+  def list(name: String, group: Option[String], isReversed: Boolean, after: Option[String], limit: Int): Vector[Line] = {
+    val order = if (isReversed) Ordering.String.reverse else Ordering.String
+    val lines = data.called(name).collect {
+      case (key, Cell(Value(_, value), _, Some(rank))) if group.forall(rank.group.contains) && after.forall(order.lt(_, rank.text)) =>
+        Line(key.id, rank.text, value)
+    }
+    lines.toVector.sortBy(_.rank)(using order).take(limit)
   }
 
   // Writes and takes run one at a time, since a take that tried again after each write could go on forever.
@@ -28,7 +32,7 @@ final private[puredomain] class InMemoryStore(clock: () -> Long) extends Store {
     val isExpected = changes.forall((key, change) => change.expect.forall(_ == data.cell(key).value.version))
     if (isExpected) {
       val now  = clock()
-      val keys = remove.flatMap(name => list(name, None, Int.MaxValue).map(Key(name, _)))
+      val keys = remove.flatMap(data.called(_).map(_._1))
       val rest = Data(data.cells -- keys, data.wakes -- keys)
       data = changes.foldLeft(rest) {
         case (current, (key, change)) =>
@@ -65,19 +69,20 @@ final private[puredomain] class InMemoryStore(clock: () -> Long) extends Store {
 }
 
 private[puredomain] object InMemoryStore {
-  final private case class Cell(value: Value, entries: Vector[Entry]) {
+  final private case class Cell(value: Value, entries: Vector[Entry], rank: Option[Rank]) {
     def write(change: Change): Cell =
       Cell(
         Value(
           value.version + change.put.size + (if (change.clear) 1 else 0) + change.append.size,
           if (change.clear) None else change.put.orElse(value.text)
         ),
-        Cell.after(change.trim.getOrElse(0L), entries ++ change.append.zipWithIndex.map((text, i) => Entry(value.version + i + 1, text)))
+        Cell.after(change.trim.getOrElse(0L), entries ++ change.append.zipWithIndex.map((text, i) => Entry(value.version + i + 1, text))),
+        (rank ++ change.rank).minByOption(_.text)
       )
   }
 
   private object Cell {
-    val Empty: Cell = Cell(Value(0L, None), Vector.empty)
+    val Empty: Cell = Cell(Value(0L, None), Vector.empty, None)
 
     // The positions are consecutive, so this computes how many entries to drop.
     def after(position: Long, entries: Vector[Entry]): Vector[Entry] =
@@ -106,5 +111,7 @@ private[puredomain] object InMemoryStore {
   // A TreeSeqMap keeps the keys in the order in which they were added, so that a test always runs in the same order.
   final private case class Data(cells: TreeMap[Key, Cell], wakes: TreeSeqMap[Key, Times]) {
     def cell(key: Key): Cell = cells.getOrElse(key, Cell.Empty)
+
+    def called(name: String): Iterator[(Key, Cell)] = cells.rangeFrom(Key(name, "")).iterator.takeWhile(_._1.name == name)
   }
 }

@@ -144,11 +144,13 @@ Suppose the shop adds a `Profile` aggregate for customers' contact details. To d
 
 Views handle the instance's last events before deletion and keep the resulting values. If you later [rebuild a view](./events-and-views.md#adding-or-changing-a-view), events from a deleted history no longer count.
 
-To clear Ann's entry in a view, have a `Close` command emit `Closed` and add this case to the view's `from(Profile)` block.
+To reset Ann's value in a view, have a `Close` command emit `Closed` and add this case to the view's `from(Profile)` block.
 
 ```scala ignore
 case (customer, Profile.Event.Closed) => at(customer)(_ => initial)
 ```
+
+The view still lists her id with `initial`.
 
 The application can then delete the profile as soon as `Close` succeeds.
 
@@ -216,12 +218,12 @@ By default, `PostgresStore` uses `puredomain_keys` and `puredomain_stream_entrie
 PostgresStore(pool, keys = "tbl_key", entries = "tbl_stream_entry")
 ```
 
-The three indexes take the name of the keys table with `_wake`, `_due` and `_expiry` appended. This example creates `tbl_key_wake`, `tbl_key_due` and `tbl_key_expiry`.
+Each index has the name of the keys table followed by a suffix, such as `tbl_key_wake`.
 
 The store preserves case. Set the schema on the JDBC connection. Passing `keys = "shop.tbl_key"` creates a table named `shop.tbl_key` in the current schema, including the dot.
 
 ::: warning Renaming an existing store
-Changing these arguments doesn't move any data. The store creates empty tables for names it can't find. To keep your data, stop every server, rename the tables and all three indexes in Postgres, then restart all servers with the new names.
+Changing these arguments doesn't move any data. The store creates empty tables for names it can't find. To keep your data, stop every server, rename the tables and the indexes in Postgres, then restart all servers with the new names.
 :::
 
 ### Using your own tables

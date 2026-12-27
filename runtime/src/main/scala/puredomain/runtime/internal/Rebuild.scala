@@ -29,20 +29,20 @@ final private[runtime] class Rebuild(store: Store, aggregate: String, view: Stri
 
   def run(store: Store, lease: Leases#Lease): Unit = {
     val claim = lease.accept()
-    val ids   = store.list(history, progressIn(claim.value).last, Task.Most)
+    val lines = store.list(history, None, isReversed = false, progressIn(claim.value).last, Task.Most)
     lease.proceed()
-    ids.foreach { id =>
+    lines.foreach { line =>
       Decider
-        .attempt(fold(id, lease))
-        .fold(error => throw new IllegalStateException(s"Folding the history of $aggregate $id failed.", error), identity)
+        .attempt(fold(line.id, lease))
+        .fold(error => throw new IllegalStateException(s"Folding the history of $aggregate ${line.id} failed.", error), identity)
     }
-    store.write(Map(save(claim.key, claim.value.version, PassProgress(ids.lastOption, isOver = ids.size < Task.Most)))): Unit
+    store.write(Map(save(claim.key, claim.value.version, PassProgress(lines.lastOption.map(_.rank), isOver = lines.size < Task.Most)))): Unit
   }
 
   private def start(): Boolean =
     firstProgress.fold {
       // With nothing to fill, the task of the view folds the first events. A test then sees its failures.
-      val isEmpty = store.list(history, None, 1).isEmpty
+      val isEmpty = store.list(history, None, isReversed = false, None, 1).isEmpty
       store.write(
         Map(save(first, 0L, PassProgress(None, isOver = isEmpty)), second -> Change(wake = Some(Wake.Set(Some(1.hour)))))
       ) && isEmpty

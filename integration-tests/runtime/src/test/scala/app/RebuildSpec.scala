@@ -3,12 +3,13 @@ package app
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit.SECONDS
+import java.util.concurrent.atomic.AtomicLong
 
 import scala.util.chaining.*
 
 import fixtures.*
 
-import puredomain.{Model, Subscriber, View}
+import puredomain.{EventId, Model, Page, Subscriber, View}
 import puredomain.runtime.*
 
 abstract class RebuildSpec extends RuntimeSuite {
@@ -35,6 +36,7 @@ abstract class RebuildSpec extends RuntimeSuite {
     val after         = Runtime(First, store)
     useRuntimes(before, after) {
       assertEquals(intercept[RebuildInProgress](after.read(Earnings("ann"))).view, "Earnings")
+      assertEquals(intercept[RebuildInProgress](after.read(Earnings.newest(1))).view, "Earnings")
       gate.open()
       eventually(filled(after.read(Earnings("ann"))), Some((1 to 120).sum))
       assertEquals(after.read(Earnings("bob")), 6)
@@ -134,6 +136,44 @@ abstract class RebuildSpec extends RuntimeSuite {
       }
     }
   }
+
+  test("a raised version of a view lists its keys in the same order and with the same event ids, even for events at the same time") {
+    val (store, time) = (newStore(), new AtomicLong)
+    val older         = Runtime.withClock(() => time.get)(Ledger, store.node())
+    useRuntimes(older) {
+      val members = List("red", "blue").flatMap(team => (1 to 10).map(n => s"$team/$n"))
+      for (n <- 1 to 4) {
+        time.set(n / 2L)
+        members.foreach(earn(older, _, n to n))
+      }
+      eventually(older.read(Teams.oldest(10)).values.map(_(1)).sum, 200)
+      eventually(older.read(Statement.oldest(100)).values.size, 80)
+      val newer   = Runtime(NewerLedger.Model, store)
+      useRuntimes(newer) {
+        eventually(filled(newer.read(NewerLedger.Statement.oldest(100))), Some(older.read(Statement.oldest(100))))
+        eventually(filled(newer.read(NewerLedger.Teams.newest(10))), Some(older.read(Teams.newest(10))))
+      }
+    }
+  }
+
+  test("a key goes back in the pages of a view when an earlier event changes it later") {
+    val (store, time)                                                                                         = (newStore(), new AtomicLong)
+    val runtime                                                                                               = Runtime.withClock(() => time.get)(Ledger, store)
+    // Its events don't wake the views.
+    val other                                                                                                 = Runtime.withClock(() => time.get)(NoView, store.node())
+    def earnAt[W <: Subscriber](at: Long, runtime: Runtime[? <: Model[Points.type, W]], member: String): Unit = {
+      time.set(at)
+      earn(runtime, member, 1 to 1)
+    }
+    useRuntimes(runtime, other) {
+      earnAt(-2, other, "red/ann")
+      earnAt(-1, runtime, "blue/bob")
+      earnAt(1, runtime, "red/cat")
+      eventually(runtime.read(Teams.newest(10)), Page(Vector("red" -> 1, "blue" -> 1), None))
+      earnAt(2, runtime, "red/ann")
+      eventually(runtime.read(Teams.newest(10)), Page(Vector("blue" -> 1, "red" -> 3), None))
+    }
+  }
 }
 
 object RebuildSpec {
@@ -154,5 +194,36 @@ object RebuildSpec {
       }
     }
     val Model = puredomain.Model(Points)(Earnings)
+  }
+
+  object Statement extends View[(String, EventId), Int] {
+    def initial = 0
+
+    val on = from(Points) { case (member, Points.Event.Earned(points)) => at((member, eventId))(_ + points) }
+  }
+
+  // The points of the members of each team, such as `red/ann`.
+  object Teams extends View[String, Int] {
+    def initial = 0
+
+    val on = from(Points) { case (member, Points.Event.Earned(points)) => at(member.takeWhile(_ != '/'))(_ + points) }
+  }
+
+  val Ledger = Model(Points)(Statement, Teams)
+
+  object NewerLedger {
+    object Statement extends View[(String, EventId), Int] {
+      override val version = 2
+      def initial          = 0
+      val on               = RebuildSpec.Statement.on
+    }
+
+    object Teams extends View[String, Int] {
+      override val version = 2
+      def initial          = 0
+      val on               = RebuildSpec.Teams.on
+    }
+
+    val Model = puredomain.Model(Points)(Statement, Teams)
   }
 }

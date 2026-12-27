@@ -142,7 +142,7 @@ Here `Id` is an alias for `OrderId`. A caller asks for the status with `shop.que
 
 A query sees the results of commands that have already returned, even on another server sharing the store. Another command can still arrive between the query and the caller's next request. Even if a query just returned `Status.Open`, `AddItem` has to check again.
 
-For a different way to look up the data, such as listing every order placed by one customer, use a [view](./events-and-views.md).
+For a different way to look up the data, such as listing every order placed by one customer, use a [view](./events-and-views.md#listing-the-keys-of-a-view).
 
 ## Events and deadlines
 
