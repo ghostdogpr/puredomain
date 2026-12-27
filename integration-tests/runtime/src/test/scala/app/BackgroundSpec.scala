@@ -6,6 +6,7 @@ import java.util.concurrent.TimeUnit.SECONDS
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong, AtomicReference}
 
 import scala.concurrent.duration.DurationInt
+import scala.util.Try
 
 import fixtures.*
 
@@ -38,9 +39,10 @@ abstract class BackgroundSpec extends RuntimeSuite {
   }
 
   // Closes the runtime that `open` opens on `store` during its first call `at`, after `meanwhile`. The call swallows
-  // the interruption. Returns how many calls the runtime made after this one, besides those that look for work.
+  // the interruption. Returns how many calls the runtime made after this one, besides those that look for work and that
+  // give it back.
   private def closeDuring(at: Call, store: WatchedStore, meanwhile: => Unit = ())(open: => AutoCloseable): Int = {
-    def calls  = store.calls { case call if call != Call.Take => }
+    def calls  = store.calls { case call if call != Call.Take && call != Call.Renew => }
     val gate   = new Gate
     store.before = { case `at` if !gate.isReached => gate.passInterrupted() }
     val before = useRuntimes(open) {
@@ -51,13 +53,14 @@ abstract class BackgroundSpec extends RuntimeSuite {
     calls - before
   }
 
-  test("closing a runtime stops its steps before the work that they take, even if the store swallowed the interruption") {
+  test("closing a runtime stops its steps before the work that they take, even if the store swallowed the interruption, and another one does it") {
     for (at <- List(Call.Take, Call.Read)) {
       val store  = newStore()
       val sender = Runtime(Alarms, store.node())
       sender.close()
       sender.send(Alarm("a", Alarm.Command.Set(early = false)), "ann")
-      assertEquals(closeDuring(at, store)(Runtime(Alarms, store)), 0)
+      assertEquals(closeDuring(at, store)(Runtime.withLease(longLease)(Alarms, store)), 0)
+      useRuntimes(Runtime(Alarms, store.node()))(eventually(sender.read(Rings("a")), List("ann")))
     }
   }
 
@@ -69,12 +72,16 @@ abstract class BackgroundSpec extends RuntimeSuite {
     assertEquals(closeDuring(Call.Finish(0), store, meanwhile = sender.send(Points("ann", Earn(2))): Unit)(Runtime(Activities, store)), 0)
   }
 
-  test("closing a runtime stops a rebuild before it folds what it has read, even if the store swallowed the interruption") {
+  test(
+    "closing a runtime stops a rebuild before it folds what it has read, even if the store swallowed the interruption, and another one continues it"
+  ) {
     val store  = newStore()
     val sender = Runtime(RebuildSpec.NoView, store.node())
     sender.close()
     sender.send(Points("ann", Earn(1))): Unit
-    assertEquals(closeDuring(Call.Read, store)(Runtime(RebuildSpec.First, store)), 0)
+    assertEquals(closeDuring(Call.Read, store)(Runtime.withLease(longLease)(RebuildSpec.First, store)), 0)
+    val after  = Runtime(RebuildSpec.First, store.node())
+    useRuntimes(after)(eventually(Try(after.read(Earnings("ann"))).toOption, Some(1)))
   }
 
   test("a key that two runtimes change at the same time, for the events of two instances, keeps both changes") {
@@ -89,7 +96,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
       val isFirst = new AtomicBoolean(true)
       store.before = { case Call.Finish(_) if isFirst.getAndSet(false) => reads.await(10, SECONDS): Unit }
     }
-    useRuntimes(stores.map(Runtime(Activities, _))*) {
+    useRuntimes(stores.map(Runtime.withLease(longLease)(Activities, _))*) {
       eventually(sender.read(Activity("zoe")).sorted, List("referred by ann", "referred by bob"))
     }
   }
@@ -143,7 +150,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
       case Call.Write if !gate.isReached => gate.pass()
       case Call.Take                     => steps.set(Thread.currentThread())
     }
-    val alarms           = Runtime(Alarms, store)
+    val alarms           = Runtime.withLease(longLease)(Alarms, store)
     def ring(by: String) = start(alarms.send(Alarm("a", Alarm.Command.Ring), by))
     useRuntimes(alarms) {
       val bob = ring("bob")
@@ -165,7 +172,6 @@ abstract class BackgroundSpec extends RuntimeSuite {
 
   testTurns("closing a runtime stops a scheduled command that waits for its turn, and another runtime sends it") { (store, gate, alarms, rings) =>
     alarms.close()
-    store.endLeases()
     gate.open()
     rings.foreach(_.get(10, SECONDS))
     useRuntimes(Runtime(Alarms, store.node()))(eventually(alarms.read(Rings("a")), List("bob", "cy", "ann")))
@@ -179,17 +185,17 @@ abstract class BackgroundSpec extends RuntimeSuite {
     }
   }
 
-  test("a scheduled command that throws, even an error that isn't an exception, is tried again after 30 seconds, and the others run meanwhile") {
+  test("a scheduled command that throws, even an error that isn't an exception, is tried again after 10 seconds, and the others run meanwhile") {
     val time   = new AtomicLong(0)
     val faulty = Runtime.withClock(() => time.get)(Faulty, newStore())
     useRuntimes(faulty) {
       faulty.send(Fault("a", Fault.Command.ShareLater))
       eventually(faulty.read(Solid("a")), List(25))
-      time.set(29_999)
+      time.set(9_999)
       // The commands that this one schedules run, and the first share isn't due yet.
       faulty.send(Fault("a", Fault.Command.ShareLater))
       eventually(faulty.read(Solid("a")), List(25, 100, 25))
-      time.set(30_000)
+      time.set(10_000)
       eventually(faulty.read(Solid("a")), List(25, 100, 25, 33))
     }
   }
@@ -267,7 +273,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
         if (isFirst.getAndSet(false)) start("quiet")
         other.send(Reminder("busy", Reminder.Command.Remind), "bob")
     }
-    useRuntimes(Runtime(Reminders, store))(eventually(other.read(Reminded("ann")), List("quiet")))
+    useRuntimes(Runtime.withLease(longLease)(Reminders, store))(eventually(other.read(Reminded("ann")), List("quiet")))
   }
 
   // When the late runtime is held before it reads, it then reads the latest values, and only its claim tells that it is
@@ -366,7 +372,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
       a.send(Points("ann", Earn(n))): Unit
       Abort(a.send(Referral("bob", Referral.Command.Refer(List(s"friend $n"))))): Unit
     }
-    useRuntimes(Runtime(Loyalty, store)) {
+    useRuntimes(Runtime.withLease(longLease)(Loyalty, store)) {
       eventually(a.read(Activity("ann")), (1 to 201).map(n => s"earned $n").toList)
       eventually(a.read(Earnings("ann")), (1 to 201).sum)
       eventually(a.read(Activity("bob")), (1 to 201).map(n => s"referred friend $n").toList)
@@ -380,7 +386,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
     val sender = Runtime(Activities, store.node())
     sender.close()
     store.before = { case Call.Finish(_) if store.calls { case Call.Finish(_) => } == 1 => sender.send(Points("ann", Earn(2))): Unit }
-    useRuntimes(Runtime(Activities, store)) {
+    useRuntimes(Runtime.withLease(longLease)(Activities, store)) {
       sender.send(Points("ann", Earn(1))): Unit
       eventually(sender.read(Activity("ann")), List("earned 1", "earned 2"))
     }
@@ -389,7 +395,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
   test("closing a runtime stops its work at once, even when the store doesn't answer, and another runtime does it") {
     val (stuck, gate) = (newStore(), new Gate)
     stuck.before = { case Call.Finish(_) => gate.pass() }
-    val a             = Runtime(Activities, stuck)
+    val a             = Runtime.withLease(longLease)(Activities, stuck)
     useRuntimes(a) {
       a.send(Points("ann", Earn(1))): Unit
       gate.waitUntilReached()
@@ -397,7 +403,6 @@ abstract class BackgroundSpec extends RuntimeSuite {
     val takes         = stuck.calls { case Call.Take => }
     a.close()
     a.send(Points("ann", Earn(2))): Unit
-    stuck.endLeases()
     val b             = Runtime(Activities, stuck.node())
     useRuntimes(b)(eventually(b.read(Activity("ann")), List("earned 1", "earned 2")))
     assertEquals(stuck.calls { case Call.Take => }, takes)

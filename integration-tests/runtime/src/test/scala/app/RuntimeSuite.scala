@@ -10,13 +10,16 @@ import scala.concurrent.duration.*
 import scala.util.Using
 
 abstract class RuntimeSuite extends munit.FunSuite with Stores {
+  protected val longLease: FiniteDuration = 1.minute
+
   protected def useRuntimes[R <: AutoCloseable, A](runtimes: R*)(body: => A): A = Using.Manager { use =>
     runtimes.foreach(use(_))
     body
   }.get
 
-  // Waits until `actual` is `expected`, by default for less time than a lease lasts. It looks again after the writes to
-  // a store and the takes from it, since a runtime always does one of these after its work.
+  // Waits until `actual` is `expected`. It looks again after the writes to a store and the takes from it, since a
+  // runtime always does one of these after its work. A test that must fail when some work waits for the end of a lease
+  // needs a longer lease than `within`, such as `longLease`.
   protected def eventually[A](actual: => A, expected: A, within: FiniteDuration = 10.seconds)(using munit.Location): Unit = {
     val end                    = System.nanoTime() + within.toNanos
     @tailrec def check(): Unit = {

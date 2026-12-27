@@ -10,7 +10,7 @@ import puredomain.runtime.Store.*
 
 // Reads and folds the values of one version of a view, which has its own values and tasks. The values are written with
 // the progress of the task that folds them, so each event is folded once.
-final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store: Store, background: Background) {
+final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store: Store) {
   val view: View[K, A] = formats.view
 
   private val name: String = formats.versionName
@@ -42,11 +42,11 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
 
     // Folds the rest of the history of the instance `id` without taking the task. Another runtime can fold the same
     // events at the same time, and one of the two then conflicts.
-    @tailrec private def foldHistory(id: String): Unit = {
+    @tailrec private def foldHistory(id: String, lease: Leases#Lease): Unit = {
       val key     = Key(task.name, id)
       val current = store.get(Set(key)).getOrElse(key, Value(0L, None))
-      task.turn(store, Claim(key, current), background) match {
-        case Some(turn) if turn.entries.nonEmpty => if (!finish(turn) || !turn.isLast) foldHistory(id)
+      task.turn(store, Claim(key, current), lease) match {
+        case Some(turn) if turn.entries.nonEmpty => if (!finish(turn) || !turn.isLast) foldHistory(id, lease)
         case _                                   => ()
       }
     }

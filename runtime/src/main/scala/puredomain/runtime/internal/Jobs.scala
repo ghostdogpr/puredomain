@@ -8,7 +8,7 @@ import scala.util.{Failure, Success, Try}
 
 import puredomain.{CallKey, Capability, Decider, Policy, Request, Retries}
 import puredomain.runtime.{DeadLetter, Formats, IdReuse, StoreFailure}
-import puredomain.runtime.Store.{Claim, Key}
+import puredomain.runtime.Store.Key
 import puredomain.runtime.internal.Records.{GiveUp, Job, Letter, Progress}
 
 // Handles the events of one aggregate for one policy. After a failure or a crash, a job runs again from the start with
@@ -19,7 +19,6 @@ final private[runtime] class Jobs[I, Ev](
   engine: Engine[?, ?],
   letters: DeadLetters,
   background: Background,
-  lease: FiniteDuration,
   isTest: Boolean
 ) {
   import format.{name, policy}
@@ -43,8 +42,8 @@ final private[runtime] class Jobs[I, Ev](
     private val attempt                        = progress.failures + 1
     private val isLast                         = attempt >= retries.attempts
     private var receipts                       = Set.empty[Key]
-    // The claim of its task. Empty once the run is over, since a case can keep a function that calls or sends later.
-    @volatile private var sender               = Option.empty[Claim]
+    // Empty once the run is over, since a case can keep a function that calls or sends later.
+    @volatile private var sender               = Option.empty[Task.Turn]
     // The failure of a send, which fails the run even if the policy catches it.
     private var unsent                         = Option.empty[IllegalStateException | StoreFailure | AssertionError]
 
@@ -52,21 +51,24 @@ final private[runtime] class Jobs[I, Ev](
 
     def run(turn: Task.Turn): Unit =
       if (giveUp.nonEmpty || !isLast) handle(turn)
-      else if (tryCases() == Success(false)) turn.finish(): Unit
+      else if (tryCases(turn) == Success(false)) turn.finish(): Unit
       // It gives up before its last attempt, so that this attempt never runs twice, even after a crash.
-      else turn.giveUp(attempt, "The last attempt was interrupted.", lease).foreach(handle)
+      else turn.giveUp(attempt, "The last attempt was interrupted.").foreach(handle)
 
-    private def tryCases(): Try[Boolean] = Decider.attempt(handlers.exists(_((id, event))(this)))
+    private def tryCases(turn: Task.Turn): Try[Boolean] = {
+      val isMatched = Decider.attempt(handlers.exists(_((id, event))(this)))
+      sender = None
+      turn.lease.proceed()
+      isMatched
+    }
 
     // When the store fails, the exception leaves the job to its lease, and it is taken again. When a send is refused
     // because another command has its key, the policy gives up at once, since trying again changes nothing. In
     // a test, a failed assertion reaches the caller. Any other failure is retried, even a fatal error, or the later
     // events of the instance would wait forever.
     private def handle(turn: Task.Turn): Unit = {
-      sender = Some(turn.claim)
-      val handling = tryCases()
-      sender = None
-      background.proceed()
+      sender = Some(turn)
+      val handling = tryCases(turn)
       (unsent, handling) match {
         case (_, Failure(error: AssertionError)) if isTest     => throw error
         case (Some(error: (AssertionError | StoreFailure)), _) => throw error
@@ -84,7 +86,7 @@ final private[runtime] class Jobs[I, Ev](
         val text = repair(error.toString)
         giveUp match {
           case Some(giveUp) => bury(turn, giveUp.copy(error = text))
-          case None         => turn.giveUp(attempt, text, lease).foreach(next => new Run(next.progress, job, id, event).run(next))
+          case None         => turn.giveUp(attempt, text).foreach(next => new Run(next.progress, job, id, event).run(next))
         }
       }
     }
@@ -94,12 +96,16 @@ final private[runtime] class Jobs[I, Ev](
       new CallKey(s"$name/${job.id}/$namespace")
     }
 
-    def implementation[T](capability: Capability[T]): T = capability.find(engine.capabilities).getOrElse {
-      throw new IllegalStateException(s"$name can only call the capabilities that its header names.")
+    def implementation[T](capability: Capability[T]): T = {
+      // A guard can call a capability while the policy only looks for the case that matches.
+      if (isOpen) checkRunning(): Unit
+      capability.find(engine.capabilities).getOrElse {
+        throw new IllegalStateException(s"$name can only call the capabilities that its header names.")
+      }
     }
 
     def send[E, A](request: Request[?, E, A], context: request.aggregate.Context, key: CallKey): Either[E, A] = {
-      val claim                           = checkRunning()
+      val claim                           = checkRunning().claim
       val recipient                       = engine.recipientOf(request.aggregate)
       val receipt                         = recipient.receiptOf(request.id, key.key)
       // A transaction has no instance.
@@ -131,15 +137,15 @@ final private[runtime] class Jobs[I, Ev](
       throw error
     }
 
-    // No call or send starts once the runtime is closing or after a failed send, even if the policy caught the
+    // No call or send starts once the handling is stopped or after a failed send, even if the policy caught the
     // interruption or the failure.
-    private def checkRunning(): Claim = {
-      val claim = sender.getOrElse {
+    private def checkRunning(): Task.Turn = {
+      val turn = sender.getOrElse {
         throw new IllegalStateException(s"$name can only call its capabilities and send commands while it handles an event.")
       }
-      background.proceed()
+      turn.lease.proceed()
       unsent.foreach(error => throw error)
-      claim
+      turn
     }
 
     private def bury(turn: Task.Turn, giveUp: GiveUp): Unit = {

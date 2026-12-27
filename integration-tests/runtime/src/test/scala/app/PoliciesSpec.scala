@@ -48,6 +48,8 @@ abstract class PoliciesSpec extends RuntimeSuite {
       // A poll that reaches the store after endLeases could reclaim the job for the closed runtime.
       case Call.Take if node.isHolding => new Gate().pass()
       case Call.Finish(_)              => finish.pass()
+      // A runtime that crashes gives nothing back.
+      case Call.Renew                  => throw new IOException("crash")
     }
     val opened = runtime
     useRuntimes(opened) {
@@ -86,10 +88,12 @@ abstract class PoliciesSpec extends RuntimeSuite {
     }
   }
 
-  test("closing a runtime interrupts the policies that run, and returns once they have ended, even when the thread that closes it is interrupted") {
-    val (transfers, notices) = (FakeTransfers(), FakeNotices())
-    val (starts, stops)      = (new CountDownLatch(3), new CountDownLatch(3))
-    val (gate, ends)         = (new Gate, new AtomicInteger)
+  test(
+    "closing a runtime interrupts the policies that run, and returns once they have ended and another runtime can run them, even when the thread that closes it is interrupted"
+  ) {
+    val (store, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
+    val (starts, stops)             = (new CountDownLatch(3), new CountDownLatch(3))
+    val (gate, ends)                = (new Gate, new AtomicInteger)
     transfers.before = (_, _) => {
       starts.countDown()
       try new Gate().pass()
@@ -99,7 +103,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
         ends.incrementAndGet(): Unit
       }
     }
-    val refunding            = Runtime(Refunding, newStore(), transfers, notices)
+    val refunding                   = Runtime.withLease(longLease)(Refunding, store, transfers, notices)
     useRuntimes(refunding) {
       List("ann", "bob", "cy").foreach(member => refunding.send(Refund(member, Ask(10))))
       assert(starts.await(10, SECONDS))
@@ -115,6 +119,22 @@ abstract class PoliciesSpec extends RuntimeSuite {
       assert(closing.join(Duration.ofSeconds(10)))
       assertEquals(seen.asScala.toList, List((3, true)))
     }
+    transfers.before = (_, _) => ()
+    useRuntimes(Runtime(Refunding, store.node(), transfers, notices)) {
+      eventually(notices.told.asScala.map(_.to).toList.sorted, List("ann", "bob", "cy"))
+    }
+  }
+
+  test("closing a runtime whose store is down tries only once to give back its work") {
+    val (store, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
+    transfers.before = (_, _) => new Gate().pass()
+    val refunding                   = Runtime.withLease(longLease)(Refunding, store, transfers, notices)
+    useRuntimes(refunding) {
+      List("ann", "bob", "cy").foreach(member => refunding.send(Refund(member, Ask(10))))
+      eventually(transfers.calls.size, 3)
+      store.before = WatchedStore.down
+    }
+    assertEquals(store.calls { case Call.Renew => }, 1)
   }
 
   test("a runtime that is late to read a job leaves the next one of its instance to the runtime that has them") {
@@ -297,13 +317,12 @@ abstract class PoliciesSpec extends RuntimeSuite {
     val (shared, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
     val (first, gate)                = (shared.node(), new Gate)
     transfers.before = (_, _) => gate.pass()
-    val before                       = Runtime(PayingOnce, first, transfers, notices)
+    val before                       = Runtime.withLease(longLease)(PayingOnce, first, transfers, notices)
     useRuntimes(before) {
       before.send(Refund("ann", Ask(10)))
       gate.waitUntilReached()
     }
     assertEquals(notices.told.size, 0)
-    first.endLeases()
     useRuntimes(Runtime(PayingOnce, shared.node(), transfers, notices)) {
       eventually(notices.told.size, 1)
       assertEquals(transfers.payments, List(("ann", 10)))
@@ -323,6 +342,52 @@ abstract class PoliciesSpec extends RuntimeSuite {
       gate.open()
       eventually(nodes.map(_.query(Refund.transfers("ann"))).distinct, List(List("t-ann-10", "t-ann-10")))
       assertEquals((transfers.calls.size, notices.told.size), (2, 0))
+    }
+  }
+
+  for ((what, isStuck) <- List(("fails", false), ("doesn't answer", true)))
+    test(
+      s"a handling is stopped before another runtime runs it when the store $what, and calls and sends nothing more even if it catches the interruption"
+    ) {
+      val (shared, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
+      val (first, gate, answer)        = (shared.node(), new Gate, new Gate)
+      val (steps, isRunning)           = (new CopyOnWriteArrayList[String], new AtomicBoolean(false))
+      transfers.before = (_, _) => {
+        steps.add(if (isRunning.getAndSet(true)) "started too soon" else "started"): Unit
+        gate.passInterrupted()
+        isRunning.set(false)
+      }
+      // The first runtime could still save what it does.
+      first.before = { case Call.Renew | Call.Take if first.isHolding => if (isStuck) answer.pass() else throw new IOException("connection refused") }
+      val sender                       = Runtime(Careful.Refunding, shared, transfers, notices)
+      sender.close()
+      sender.send(Refund("ann", Ask(10)))
+      useRuntimes(Runtime.withLease(3.seconds)(Careful.Refunding, first, transfers, notices)) {
+        gate.waitUntilReached()
+        val second = shared.node()
+        // Closing the first runtime waits for the store, so it answers even if the test fails.
+        try
+          useRuntimes(Runtime(Careful.Refunding, second, transfers, notices)) {
+            eventually(steps.size, 2)
+            assertEquals(first.calls { case Call.Write | Call.Finish(_) => }, 0)
+            assertEquals((steps.asScala.toList, sender.query(Refund.transfers("ann"))), (List("started", "started"), Nil))
+            gate.open()
+            eventually(sender.query(Refund.transfers("ann")), List("t-ann-10"))
+            assertEquals(notices.told.size, 0)
+          }
+        finally answer.open()
+      }
+    }
+
+  test("a last attempt whose lease can't be renewed is stopped, and leaves the event to onFailure") {
+    val (store, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
+    transfers.before = (_, _) => new Gate().pass()
+    store.before = { case Call.Renew => throw new IOException("connection refused") }
+    val refunding                   = Runtime.withLease(2.seconds)(PayingOnce, store, transfers, notices)
+    useRuntimes(refunding) {
+      refunding.send(Refund("ann", Ask(10)))
+      eventually(notices.told.size, 1)
+      assertEquals(transfers.payments, List(("ann", 10)))
     }
   }
 
@@ -565,9 +630,9 @@ object Careful {
   object Refunds extends puredomain.Policy(Transfers, Notices, Refund) {
     val on = from(Refund) {
       case (refund, Refund.Event.Asked(amount)) =>
-        val transfer = Transfers.transfer(refund, amount)
+        val (notice, transfer) = (key("notice"), Transfers.transfer(refund, amount))
         try send(Refund(refund, Refund.Command.Settle(transfer)))
-        catch { case _: Exception => Notices.tell(refund, "not refunded") }
+        catch { case _: Exception => Notices.tell(refund, "not refunded")(using notice) }
     }
   }
   val Refunding = puredomain.Model(Refund)(Refunds)

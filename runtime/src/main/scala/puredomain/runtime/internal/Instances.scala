@@ -39,8 +39,8 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
   // can schedule others. It doesn't wait in line, which would hold back the steps of the runtime.
   private val firing: Task =
     new Task(List("scheduled", name), runsApart = false)(id => s"A command scheduled by $name $id")(fire) {
-      override def run(store: Store, claim: Claim, background: Background): Unit =
-        queues.runNext(Key(content, claim.key.id))(super.run(store, claim, background))
+      override def run(store: Store, lease: Leases#Lease): Unit =
+        queues.runNext(Key(content, lease.claim.key.id))(super.run(store, lease))
     }
 
   // What to write for the commands that the instance `id` schedules, if there are any.
@@ -79,7 +79,7 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
         } catch {
           case error: StoreFailure         => throw error
           case error: Throwable if !isTest =>
-            background.proceed()
+            turn.lease.proceed()
             background.log(s"The command ${first.command} scheduled by $name ${turn.id} failed. It is tried again in $lease.", error)
             finish(turn, others :+ first.copy(due = clock() + lease.toMillis))
         }

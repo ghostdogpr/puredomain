@@ -26,10 +26,10 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
   private val store      = shared.withFormats(formats)
   private val policies   = model.policies.map(entryOf(formats.policies)(_.policy, _))
   private val background = new Background
-  private val leases     = new Leases(store, background, lease)
+  private val leases     = new Leases(store, background, lease, isTest)
   private val letters    = new DeadLetters(store, policies.map(_.name))
   private val values     = model.subscribers.collect {
-    case view: View[?, ?] => new ViewValues(entryOf(formats.views)(_.view, view), store, background)
+    case view: View[?, ?] => new ViewValues(entryOf(formats.views)(_.view, view), store)
   }
   private val queues     = new Queues
   private val instances  = model.aggregates.map(aggregate => openInstances(entryOf(formats.aggregates)(_.aggregate, aggregate)))
@@ -39,7 +39,7 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
   private def openInstances[C, I, S, Ev, Cmd](one: Formats.Aggregate[C, I, S, Ev, Cmd]): Instances[?] = {
     def reads(subscriber: Subscriber) = subscriber.on.all.exists(_.aggregate eq one.aggregate)
     val folds                         = values.filter(value => reads(value.view)).map(value => new value.Reader(one))
-    val jobs                          = policies.filter(format => reads(format.policy)).map(new Jobs(_, one, this, letters, background, lease, isTest).task)
+    val jobs                          = policies.filter(format => reads(format.policy)).map(new Jobs(_, one, this, letters, background, isTest).task)
     new Instances[one.aggregate.type](one.aggregate)(store, one, folds, jobs, background, queues, clock, lease, isTest)
   }
 
@@ -75,42 +75,36 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
 
   def replay(letter: DeadLetter): Boolean = letters.replay(letter, tasks)
 
-  def close(): Unit = background.close()
-
-  private def take(works: Map[String, Work], limit: Int): Vector[(Store.Claim, Work)] =
-    if (works.isEmpty || limit == 0) Vector.empty
-    else store.take(works.keySet, lease, limit).flatMap(claim => works.get(claim.key.name).map((claim, _)))
+  def close(): Unit = background.close(() => leases.giveBack())
 
   // `prepare` runs first on the thread of each handling of a policy and of each rebuild.
   def start(prepare: () -> Unit = () => ()): this.type = {
     background.start(() => step(prepare))
+    leases.start()
     this
   }
 
   // Runs one task that is due on this thread, if there is any, and lets its failure reach the caller.
-  def runNext(): Unit = take(works, limit = 1).foreach((claim, work) => work.run(store, claim, background))
+  def runNext(): Unit = leases.take(works, limit = 1).foreach(_.run())
 
   // Starts the tasks that are due and run on their own threads, as many as there are free places. Then runs one of the
-  // others, and returns how long to wait before the next step. It takes only one of these, since the lease of a second
-  // one could end while it waits for the first one.
+  // others, and returns how long to wait before the next step. It takes only one of these, so that other runtimes can run
+  // the next ones meanwhile.
   private def step(prepare: () -> Unit): FiniteDuration =
     Decider
       .attempt {
-        // Renews the leases first, so that this runtime doesn't take a task that it still runs.
-        val apart = take(apartWorks, if (leases.renew()) MostApart - background.claims.size else 0)
-        apart.foreach { (claim, work) =>
-          logFailure(claim, work) {
-            background.startApart(claim) { () =>
-              prepare()
-              logFailure(claim, work)(work.run(store, claim, background))
-            }
+        val apart = leases.take(apartWorks, leases.places(MostApart))
+        apart.foreach { lease =>
+          background.startApart { () =>
+            prepare()
+            run(lease)
           }
         }
         // The store may have swallowed the interruption of `close`.
         background.proceed()
-        val own   = take(stepWorks, limit = 1)
+        val own   = leases.take(stepWorks, limit = 1)
         background.proceed()
-        own.foreach((claim, work) => logFailure(claim, work)(work.run(store, claim, background)))
+        own.foreach(run)
         if (apart.isEmpty && own.isEmpty) Poll else Duration.Zero
       }
       .fold(
@@ -122,10 +116,10 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
       )
 
   // A task that fails is taken again at the end of its lease, and the others go on meanwhile.
-  private def logFailure(claim: Store.Claim, work: Work)(run: => Unit): Unit =
+  private def run(task: Leases#Lease): Unit =
     Decider
-      .attempt(run)
-      .fold(background.log(s"${work.describe(claim.key.id)} failed. It is taken again in $lease.", _), identity)
+      .attempt(task.run())
+      .fold(error => if (!task.isLost) background.log(s"${task.describe} failed. It is taken again in $lease.", error), identity)
 }
 
 private[puredomain] object Engine {
@@ -134,7 +128,7 @@ private[puredomain] object Engine {
   }
 
   // How long a runtime keeps a task without renewing its lease. After that, any runtime can take the task again.
-  private val Lease     = 30.seconds
+  private val Lease     = 10.seconds
   // How many tasks run on their own threads at once.
   private val MostApart = 16
   // How long to wait when no task is due, and when the store fails.
