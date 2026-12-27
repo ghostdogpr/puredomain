@@ -80,7 +80,7 @@ To reject payments from 10:30 onwards, store `payBy = now + 30.minutes` in the o
 
 ## Rejections and failures
 
-A rejection ends the scheduled command. If the command throws, the application runtime logs the error and tries again after 30 seconds. It keeps retrying while the command throws. Other deadlines can run in the meantime.
+A rejection ends the scheduled command. If the command throws, the application runtime logs the error and tries again after 10 seconds. It keeps retrying while the command throws. Other deadlines can run in the meantime.
 
 If a second command must wait for the first to succeed, schedule it from the first command. Giving it a later time alone doesn't guarantee that order.
 

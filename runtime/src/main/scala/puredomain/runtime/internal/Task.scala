@@ -11,7 +11,7 @@ import puredomain.runtime.internal.Records.{Deadline, GiveUp, Progress}
 private[runtime] trait Work {
   def runsApart: Boolean
   def describe: String -> String
-  def run(store: Store, claim: Claim, background: Background): Unit
+  def run(store: Store, lease: Leases#Lease): Unit
 }
 
 // The background work of a view, a policy or the deadlines, for one aggregate. Each instance has a stream of entries to
@@ -35,33 +35,29 @@ private[runtime] class Task(names: List[String], val runsApart: Boolean, shared:
   def delivery(id: String, entries: Vector[String], wake: Wake = Wake.Start): Map[Key, Change] =
     Map(Key(name, id) -> Change(wake = Some(wake))) ++ Option.when(ownsStream)(Key(streams, id) -> Change(append = entries))
 
-  def run(store: Store, claim: Claim, background: Background): Unit = turn(store, claim, background).foreach(body)
+  def run(store: Store, lease: Leases#Lease): Unit = turn(store, lease.claim, lease).foreach(body)
 
-  def turn(store: Store, claim: Claim, background: Background): Option[Task.Turn] = {
+  // `lease` is the one of the work that runs, which isn't always this task.
+  def turn(store: Store, claim: Claim, lease: Leases#Lease): Option[Task.Turn] = {
     val progress = claim.value.text.fold(Progress(0L))(Records.progress.decode)
     // Reads one more, to know whether there are others.
     val entries  = store.read(Key(streams, claim.key.id), progress.position, limit + 1)
-    // The store may have swallowed the interruption of `close`.
-    background.proceed()
+    lease.proceed()
     // If only later entries are left, another runtime has completed and removed the next one, so it has the task now.
-    Option.when(entries.headOption.forall(_.position == progress.position + 1))(new Task.Turn(this, store, claim, background, progress, entries))
+    Option.when(entries.headOption.forall(_.position == progress.position + 1))(new Task.Turn(this, store, claim, lease, progress, entries))
   }
 }
 
 private[runtime] object Task {
-  // How many entries a view or the deadlines process at once, within the time of a lease.
+  // How many entries a view or the deadlines process at once.
   val Most = 100
-
-  // Conflicts once the turn has ended, since every write that ends a turn changes the version of the key.
-  def renewal(claim: Claim, lease: FiniteDuration): Map[Key, Change] =
-    Map(claim.key -> Change(expect = Some(claim.value.version), wake = Some(Wake.Set(Some(lease)))))
 
   // Limited to what a FiniteDuration can hold, about 292 years. A task that wakes too soon waits again.
   def delay(millis: Long): FiniteDuration = millis.max(0L).min(Long.MaxValue.nanos.toMillis).millis
 
   // The work that a task does for one claim, on the first entries that it hasn't completed. Each of its writes
   // conflicts once another runtime has taken the task. `next` has one entry more than `entries` if there are others.
-  final class Turn(task: Task, store: Store, val claim: Claim, background: Background, val progress: Progress, next: Vector[Entry]) {
+  final class Turn(task: Task, store: Store, val claim: Claim, val lease: Leases#Lease, val progress: Progress, next: Vector[Entry]) {
     val entries: Vector[Entry] = next.take(task.limit)
     val isLast: Boolean        = next.size <= task.limit
     def id: String             = claim.key.id
@@ -82,20 +78,13 @@ private[runtime] object Task {
     // task, or if a key of `others` doesn't have the expected version.
     def finish(deadlines: Vector[Deadline] = Vector.empty, delay: Option[FiniteDuration] = None, others: Map[Key, Change] = Map.empty): Boolean =
       store.write(others ++ completion(deadlines, delay)) || {
-        // The store may have swallowed the interruption of `close`.
-        background.proceed()
+        lease.proceed()
         store.write(others ++ completion(deadlines, delay, isLast = false))
       }
 
-    // Starts a new lease, since a renewal of the current one can conflict with this write.
-    def giveUp(attempts: Int, error: String, lease: FiniteDuration): Option[Turn] = {
-      val nextProgress  = progress.copy(failures = 0, giveUp = Some(GiveUp(attempts, error)))
-      val (key, change) = save(nextProgress, Some(lease))
-      Option.when(store.write(Map(key -> change))) {
-        val current = Claim(key, Value(claim.value.version + 1, change.put))
-        background.renewInstead(current)
-        new Turn(task, store, current, background, nextProgress, next)
-      }
+    def giveUp(attempts: Int, error: String): Option[Turn] = {
+      val nextProgress = progress.copy(failures = 0, giveUp = Some(GiveUp(attempts, error)))
+      lease.put(Records.progress.encode(nextProgress)).map(new Turn(task, store, _, lease, nextProgress, next))
     }
 
     def retry(delay: FiniteDuration): Unit =

@@ -5,73 +5,67 @@ import java.util.concurrent.TimeUnit.NANOSECONDS
 
 import scala.concurrent.duration.FiniteDuration
 
-import puredomain.runtime.Store.Claim
-
-// Runs the background work of a runtime until it is closed: its steps on one virtual thread, and each handling of a
-// policy and each rebuild on its own.
+// Runs the background work of a runtime until it is closed: its steps on one virtual thread, and what must not
+// wait for them on others, such as each handling of a policy.
 final private[runtime] class Background {
   import Background.*
 
   @volatile private var running = true
-  // Each running thread, with the claim of its task if it isn't the thread of the steps.
-  private var threads           = Map.empty[Thread, Option[Claim]]
+  private var threads           = Set.empty[Thread]
   // Has a permit for each handling that ended since the last step started. A step can't use one up by accident while it
   // waits for something else, as it could with `unpark`.
   private val ends              = new Semaphore(0)
 
   // Runs `step` until `close`, each time after the delay that the previous one returned, or sooner if a handling ends.
-  def start(step: () => FiniteDuration): Unit = run("puredomain-runtime", None)(() => repeat(step))
+  def start(step: () => FiniteDuration): Unit = repeat("puredomain-runtime", ends)(step)
 
   // It checks `running` before it waits, since a store can swallow the interruption of `close`. Any other interruption,
   // such as one that a view leaves, only ends the wait.
-  private def repeat(step: () => FiniteDuration): Unit =
+  def repeat(name: String, wakes: Semaphore = new Semaphore(0))(step: () => FiniteDuration): Unit = fork(name) { () =>
     while (running)
       try {
-        ends.drainPermits(): Unit
+        wakes.drainPermits(): Unit
         val delay = step()
-        if (running) ends.tryAcquire(delay.toNanos, NANOSECONDS): Unit
+        if (running) wakes.tryAcquire(delay.toNanos, NANOSECONDS): Unit
       } catch { case _: InterruptedException => () }
+  }
 
-  def startApart(claim: Claim)(handling: () => Unit): Unit = run("puredomain-task", Some(claim))(handling)
+  // Wakes the steps at the end, since the next event of the same instance may wait for this one.
+  def startApart(handling: () => Unit): Unit = fork("puredomain-task") { () =>
+    try handling()
+    finally ends.release()
+  }
 
-  private def run(name: String, claim: Option[Claim])(work: () => Unit): Unit = synchronized {
+  def isRunning: Boolean = running
+
+  def fork(name: String)(work: () => Unit): Unit = synchronized {
     if (running) {
       val thread = Thread.ofVirtual().name(name).start { () =>
         try work()
-        finally end(Thread.currentThread())
+        finally synchronized(threads -= Thread.currentThread())
       }
-      threads += thread -> claim
+      threads += thread
     }
   }
 
-  def renewInstead(claim: Claim): Unit = synchronized {
-    threads = threads.updatedWith(Thread.currentThread())(_.map(_ => Some(claim)))
-  }
-
-  def claims: List[Claim] = synchronized(threads.values.flatten.toList)
-
-  // Wakes the steps, since the next event of the same instance may wait for this one.
-  private def end(thread: Thread): Unit = {
-    synchronized(threads -= thread)
-    ends.release()
-  }
-
-  // Waits for the threads to end, even if the caller is interrupted meanwhile. A handling that closes its own runtime
-  // doesn't wait for the others, since they may wait for it. It is stopped at its next call or send.
-  def close(): Unit = {
+  // Waits for the threads to end, then runs `last` on another one, even if the caller is interrupted meanwhile. A
+  // handling that closes its own runtime does neither, since the others may wait for it. It is stopped at its next call
+  // or send.
+  def close(last: () => Unit): Unit = {
     val current = Thread.currentThread()
     val all     = synchronized {
       running = false
-      threads.keySet
+      threads
     }
     (all - current).foreach(_.interrupt())
     if (!all.contains(current)) {
-      var isInterrupted = false
-      all.foreach { thread =>
+      var isInterrupted              = false
+      def join(thread: Thread): Unit =
         while (thread.isAlive)
           try thread.join()
           catch { case _: InterruptedException => isInterrupted = true }
-      }
+      all.foreach(join)
+      join(Thread.startVirtualThread(() => last()))
       if (isInterrupted) current.interrupt()
     }
   }

@@ -23,7 +23,7 @@ Use `Store.inMemory()` to try the application locally. Each call creates a fresh
 
 The runtime stores values as JSON. PureDomain derives the codecs with jsoniter-scala where you create the runtime. To choose how a type `A` is stored, bring a `given JsonValueCodec[A]` into scope there.
 
-`Using.resource` closes the runtime when `serve` returns or throws. Let the server finish its requests before leaving the block. Closing interrupts the background threads and waits for them to finish. Make sure calls to external services respond to interruption. Another runtime sharing the store can pick up unfinished work, including one that starts later.
+`Using.resource` closes the runtime when `serve` returns or throws. Let the server finish its requests before leaving the block. Closing interrupts the background threads and waits for them to finish. Make sure calls to external services respond to interruption. Another runtime sharing the store can pick up unfinished work immediately after a normal shutdown or within about 10 seconds after a crash.
 
 ## Sending a command
 

@@ -174,7 +174,7 @@ If you extract a helper that sends commands or calls a capability, use `Handling
 
 If the last attempt fails or is interrupted, the runtime passes the original event to `onFailure`. Anything `on` already did still stands. A rejected command returns a `Left` for `on` to handle and doesn't trigger `onFailure` by itself.
 
-A server that can't reach the store for 30 seconds may lose its events to another server. An attempt that it's still running can't send commands any more, but it can still call external services, even while `onFailure` runs on the other server.
+If a server loses contact with the store while handling an event, another server can take over within about 10 seconds. Before then, the first server interrupts the attempt so it can't send another command or start another call to a capability. Unless it was the last attempt, the runtime tries again with the same key without counting the interruption as a failure.
 
 Suppose the shop uses a separate service for returns that doesn't support idempotency keys. If it issues a refund but the reply never arrives, trying again could refund the customer twice. With `Retries.none`, the runtime runs `on` at most once per event, even after a crash.
 

@@ -101,7 +101,7 @@ abstract class RebuildSpec extends RuntimeSuite {
     sender.close()
     val (slow, gate) = (shared.node(), new Gate)
     slow.before = { case Call.Finish(_) => gate.pass() }
-    useRuntimes(Runtime(First, slow)) {
+    useRuntimes(Runtime.withLease(longLease)(First, slow)) {
       earn(sender, "ann", 1 to 1)
       gate.waitUntilReached()
       shared.endHour()

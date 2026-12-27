@@ -82,7 +82,7 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
       val call = callOf(changes)
       reach(callOn(changes.keySet, call)) {
         val isDone = shared.write(changes)
-        if (isDone && call != Call.Renew)
+        if (isDone)
           changes.foreach {
             case (key, Change(wake = Some(Wake.Set(delay)))) if !isKept(key, delay) =>
               leases.remove(key): Unit
@@ -103,7 +103,7 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
     finally activity.release()
 
   private def callOn(keys: Set[Key], call: Call): Call =
-    if (keys.forall(_.name.startsWith(WatchedStore.ofRebuilds))) Call.Rebuild else call
+    if (call != Call.Renew && keys.forall(_.name.startsWith(WatchedStore.ofRebuilds))) Call.Rebuild else call
 
   // Whether a write that sets the wake time of `key` to `delay` keeps the task for a new lease.
   private def isKept(key: Key, delay: Option[FiniteDuration]): Boolean = delay.nonEmpty && delay == Option(leases.get(key))
@@ -131,9 +131,10 @@ object WatchedStore {
   enum Call {
     case Get, Read, Take, Write
 
-    // An operation that only concerns a rebuild.
+    // An operation that only concerns a rebuild, besides a `Renew`.
     case Rebuild
 
+    // A write that only sets the wake time, to renew a lease or to give a task back.
     case Renew
 
     // The write that ends a turn, unless it sets the wake time to now and removes no entry, as a release does. `last`

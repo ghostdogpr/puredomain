@@ -9,7 +9,7 @@ import puredomain.runtime.internal.Records.PassProgress
 
 // Fills one version of a view from the histories of one aggregate. Creating it starts it, unless a runtime has already
 // done so.
-final private[runtime] class Rebuild(store: Store, aggregate: String, view: String)(fold: (id: String) -> Unit) extends Work {
+final private[runtime] class Rebuild(store: Store, aggregate: String, view: String)(fold: (id: String, lease: Leases#Lease) -> Unit) extends Work {
   private val history          = Records.history(aggregate)
   private val first            = keyOf("first")
   // Runs an hour later. The events that older nodes save during a deploy don't wake the task of this version of the
@@ -29,13 +29,13 @@ final private[runtime] class Rebuild(store: Store, aggregate: String, view: Stri
     isDone
   }
 
-  def run(store: Store, claim: Claim, background: Background): Unit = {
-    val ids = store.list(history, progressIn(claim.value).last, Task.Most)
-    // The store may have swallowed the interruption of `close`.
-    background.proceed()
+  def run(store: Store, lease: Leases#Lease): Unit = {
+    val claim = lease.claim
+    val ids   = store.list(history, progressIn(claim.value).last, Task.Most)
+    lease.proceed()
     ids.foreach { id =>
       Decider
-        .attempt(fold(id))
+        .attempt(fold(id, lease))
         .fold(error => throw new IllegalStateException(s"Folding the history of $aggregate $id failed.", error), identity)
     }
     store.write(Map(save(claim.key, claim.value.version, PassProgress(ids.lastOption, isOver = ids.size < Task.Most)))): Unit
