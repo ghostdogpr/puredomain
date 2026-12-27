@@ -31,8 +31,8 @@ object Announcements extends Policy(Notifications) {
   }
 
   private def tell(passengers: Set[Passenger], flight: FlightNumber, notice: Notice): Handling[Unit] =
-    passengers.foreach(passenger => Notifications.push(passenger, flight, notice)(using key(passenger.name)))
+    passengers.foreach(passenger => Notifications.push(passenger, flight, notice))
 
   private def tellSeats(seats: Map[Passenger, Seat], flight: FlightNumber): Handling[Unit] =
-    seats.foreach((passenger, seat) => tell(Set(passenger), flight, Notice.SeatFromStandby(seat)))
+    seats.foreach((passenger, seat) => Notifications.push(passenger, flight, Notice.SeatFromStandby(seat)))
 }

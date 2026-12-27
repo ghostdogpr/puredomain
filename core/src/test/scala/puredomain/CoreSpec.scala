@@ -170,10 +170,10 @@ class CoreSpec extends munit.FunSuite {
     var mailed = List.empty[String]
     val mailer = new Mailer { def mail(member: String)(using key: CallKey): Unit = mailed ::= s"$member ${key.key}" }
     val job    = new Policy.Job[Any] {
-      def send[E, A](request: Request[?, E, A], context: request.aggregate.Context, key: CallKey): Either[E, A] = fail("nothing is sent")
-      def key: CallKey                                                                                          = CallKey("k-1")
-      def isOpen: Boolean                                                                                       = true
-      def implementation[T](capability: Capability[T]): T                                                       =
+      def send[E, A](request: Request[?, E, A], context: request.aggregate.Context): Either[E, A] = fail("nothing is sent")
+      def key: CallKey                                                                            = CallKey("k-1")
+      def isOpen: Boolean                                                                         = true
+      def implementation[T](capability: Capability[T]): T                                         =
         capability.find(List("not a mailer", mailer)).getOrElse(fail("no implementation"))
     }
     assert(handle(`Say thanks`.on, Points.Event.Spent(1))(job))

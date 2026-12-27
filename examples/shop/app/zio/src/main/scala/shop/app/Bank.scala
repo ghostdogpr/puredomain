@@ -27,5 +27,6 @@ final class BankPayments(bank: Bank) extends Payments {
   def charge(order: OrderId, customer: Customer, amount: Money)(using call: CallKey): Payment =
     Payment.Charged(bank.charge(order.value, customer.name, amount.cents, idempotencyKey = call.key).await)
 
-  def refund(payment: String)(using call: CallKey): Unit = bank.refund(payment, idempotencyKey = call.key).await
+  def refund(payment: String)(using call: CallKey): Unit =
+    bank.refund(payment, idempotencyKey = call("refund").key).await
 }

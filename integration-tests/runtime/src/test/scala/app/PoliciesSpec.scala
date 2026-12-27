@@ -60,12 +60,12 @@ abstract class PoliciesSpec extends RuntimeSuite {
     node.endLeases()
   }
 
-  test("a job rerun after a crash makes its calls again with the same keys, and its sends are applied once") {
+  test("a job rerun after a crash makes its calls again with the same keys, and each of its sends is applied once, even if two are equal") {
     val (store, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
     val crashed                     = new AtomicBoolean(false)
     // The write after the first notice is the one that completes the job.
     notices.before = () => if (notices.told.size == 1) store.crashBeforeNextFinish(crashed)
-    val refunding                   = Runtime(Refunding, store, transfers, notices)
+    val refunding                   = Runtime(Repeating.Refunding, store, transfers, notices)
     useRuntimes(refunding) {
       refunding.send(Refund("ann", Ask(10)))
       eventually(crashed.get, true)
@@ -74,7 +74,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
       assertEquals(transfers.payments, List(("ann", 10), ("ann", 10)))
       val (transferred, told) = (transfers.calls.asScala.map(_.key).toList, notices.told.asScala.map(_.key).toList)
       assertEquals((transferred.distinct.size, told), (1, transferred))
-      assertEquals(refunding.query(Refund.transfers("ann")), List("t-ann-10"))
+      assertEquals(refunding.query(Refund.transfers("ann")), List("t-ann-10", "t-ann-10", "closed"))
     }
   }
 
@@ -107,15 +107,15 @@ abstract class PoliciesSpec extends RuntimeSuite {
   test("the outcomes of the commands of a dead letter are kept until its replay completes") {
     val (store, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
     notices.before = () => throw new IOException("no mail")
-    val refunding                   = Runtime(Quick.Refunding, store, transfers, notices)
+    val refunding                   = Runtime(Repeating.Refunding, store, transfers, notices)
     useRuntimes(refunding) {
       refunding.send(Refund("ann", Ask(10)))
       eventually(refunding.deadLetters.size, 1)
-      assertEquals(store.outcomes, 1)
+      assertEquals(store.outcomes, 3)
       notices.before = () => ()
       assertEquals(refunding.deadLetters.map(refunding.replay), List(true))
       eventually((notices.told.size, store.outcomes), (4, 0))
-      assertEquals(refunding.query(Refund.transfers("ann")), List("t-ann-10"))
+      assertEquals(refunding.query(Refund.transfers("ann")), List("t-ann-10", "t-ann-10", "closed"))
     }
   }
 
@@ -259,7 +259,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
     }
   }
 
-  test("a rerun of a newer version, with a command before the others and the calls in another order, keeps their keys") {
+  test("a rerun of a newer version, with commands to others before the first one and the calls in another order, keeps their keys") {
     val (shared, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
     val (first, second)              = (shared.node(), shared.node())
     crash(first, Runtime(Refunding, first, transfers, notices))(_.send(Refund("ann", Ask(10))))
@@ -269,10 +269,11 @@ abstract class PoliciesSpec extends RuntimeSuite {
       val keys = transfers.calls.asScala.map(_.key).toList
       assertEquals((keys.distinct.size, notices.told.asScala.map(_.key).toList), (1, keys))
       assertEquals((after.query(Refund.transfers("ann")), after.deadLetters), (List("t-ann-10"), Nil))
+      assertEquals(after.query(Refund.transfers("bob")), List("closed"))
     }
   }
 
-  test("a rerun that sends another command with the key of the first one dead-letters its job at once, even if it catches the failure") {
+  test("a rerun that sends another command in the place of the first one dead-letters its job at once, even if it catches the failure") {
     val shared                      = newStore()
     val (first, transfers, notices) = (shared.node(), FakeTransfers(), FakeNotices())
     crash(first, Runtime(Refunding, first, transfers, notices))(_.send(Refund("ann", Ask(10))))
@@ -280,8 +281,10 @@ abstract class PoliciesSpec extends RuntimeSuite {
     val after                       = Runtime(Doubled.Refunding, shared.node(), transfers, notices)
     useRuntimes(after) {
       eventually(after.deadLetters.map(l => (l.policy, l.instance, l.attempts)), List(("Refunds", "ann", 1)))
-      val error = "java.lang.IllegalStateException: Another command, or another context, was already sent to Refund ann with the key Refunds/"
-      assert(after.deadLetters.forall(_.error.startsWith(error)))
+      val error =
+        "java.lang.IllegalStateException: Command 1 from Refunds.on to Refund ann, or its context, isn't the same as on an earlier attempt. " +
+          "A policy must send the same commands in the same order each time that it handles an event."
+      assertEquals(after.deadLetters.map(_.error), List(error))
       assertEquals(transfers.payments, List(("ann", 10), ("ann", 20)))
       assertEquals(notices.told.size, 1)
       assertEquals(after.query(Refund.transfers("ann")), List("t-ann-10"))
@@ -311,13 +314,13 @@ abstract class PoliciesSpec extends RuntimeSuite {
       }
     }
 
-  test("a newer version of a policy that sends another transaction with the same key gives up at once") {
+  test("a newer version of a policy that sends another transaction in the place of the first one gives up at once") {
     val (shared, notices) = (newStore(), FakeNotices())
     payThenCrash(shared, notices, amount = 4)
     val (after, bank)     = (Runtime(Generous.Paying, shared.node(), notices), Runtime(Banking, shared.node()))
     useRuntimes(after, bank) {
       eventually(after.deadLetters.map(_.attempts), List(1))
-      assert(after.deadLetters.forall(_.error.contains("was already sent to Transfer with the key Payback/")), after.deadLetters)
+      assert(after.deadLetters.forall(_.error.contains("Command 1 from Payback.on to Transfer, or its context,")), after.deadLetters)
       assertEquals(bank.send(Total(List(Payback.bank))), 16)
     }
   }
@@ -523,7 +526,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
     }
   }
 
-  test("a send of onFailure is applied once, and its event is a dead letter at once when a rerun sends another command with its key") {
+  test("each send of onFailure is applied once, and its event is a dead letter at once when a rerun sends another command in the place of one") {
     val (shared, transfers) = (newStore(), FakeTransfers())
     val (first, second)     = (shared.node(), shared.node())
     crash(first, Runtime(Unsure.Refunding, first, transfers))(_.send(Refund("ann", Ask(10))))
@@ -531,8 +534,8 @@ abstract class PoliciesSpec extends RuntimeSuite {
     val after               = Runtime(Sorry.Refunding, shared.node(), transfers)
     useRuntimes(after) {
       eventually(after.deadLetters.map(_.attempts), List(1))
-      assert(after.deadLetters.forall(_.error.contains("Another command, or another context, was already sent")))
-      assertEquals(after.query(Refund.transfers("ann")), List("t-ann-10", "unknown"))
+      assert(after.deadLetters.forall(_.error.contains("Command 2 from Refunds.onFailure to Refund ann,")))
+      assertEquals(after.query(Refund.transfers("ann")), List("t-ann-10", "unknown", "unknown"))
       assertEquals(transfers.payments, List(("ann", 10)))
     }
   }
@@ -688,6 +691,22 @@ object Quick {
   val Refunding = puredomain.Model(Refund)(Refunds)
 }
 
+// A version of `Quick.Refunds` that settles each refund twice, then closes it.
+object Repeating {
+  object Refunds extends puredomain.Policy(Transfers, Notices, Refund) {
+    override val retries = Quick.Refunds.retries
+    val on               = from(Refund) {
+      case (refund, Refund.Event.Asked(amount)) =>
+        val settle = Refund.Command.Settle(Transfers.transfer(refund, amount))
+        send(Refund(refund, settle))
+        send(Refund(refund, settle))
+        send(Refund(refund, Refund.Command.Settle("closed")))
+        Notices.tell(refund, s"refunded $amount")
+    }
+  }
+  val Refunding = puredomain.Model(Refund)(Refunds)
+}
+
 // A version of `Refunds` that waits an hour before it tries again. A test ends this wait with `WatchedStore.endHour`.
 object Hourly {
   object Refunds extends puredomain.Policy(Transfers, Notices, Refund) {
@@ -740,6 +759,7 @@ object Rewarding {
     val on = from(Refund) {
       case (refund, Refund.Event.Asked(amount)) =>
         send(Points(refund, Points.Command.Earn(1)))
+        send(Refund("bob", Refund.Command.Settle("closed")))
         Notices.tell(refund, s"refunded $amount")
         send(Refund(refund, Refund.Command.Settle(Transfers.transfer(refund, amount))))
     }
@@ -762,7 +782,11 @@ object Unsure {
       case (refund, Refund.Event.Asked(amount)) if amount >= 10 =>
         send(Refund(refund, Refund.Command.Settle(Transfers.transfer(refund, amount))))
     }
-    override val onFailure = from(Refund) { case (refund, _) => send(Refund(refund, Refund.Command.Settle("unknown"))) }
+    override val onFailure = from(Refund) {
+      case (refund, _) =>
+        send(Refund(refund, Refund.Command.Settle("unknown")))
+        send(Refund(refund, Refund.Command.Settle("unknown")))
+    }
   }
   val Refunding = puredomain.Model(Refund)(Refunds)
 }
@@ -780,7 +804,11 @@ object Guarded {
 object Sorry {
   object Refunds extends puredomain.Policy(Transfers, Refund) {
     val on                 = Unsure.Refunds.on
-    override val onFailure = from(Refund) { case (refund, _) => send(Refund(refund, Refund.Command.Settle("sorry"))) }
+    override val onFailure = from(Refund) {
+      case (refund, _) =>
+        send(Refund(refund, Refund.Command.Settle("unknown")))
+        send(Refund(refund, Refund.Command.Settle("sorry")))
+    }
   }
   val Refunding = puredomain.Model(Refund)(Refunds)
 }

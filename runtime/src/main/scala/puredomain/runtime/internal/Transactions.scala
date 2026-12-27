@@ -21,7 +21,7 @@ final private[runtime] class Transactions[T <: Transaction[?]](val aggregate: T)
   clock: () -> Long
 ) extends Recipient(store, queues) {
 
-  def show(id: Unit): String = ""
+  protected def show(id: Unit): String = ""
 
   protected def keysOf(id: String): Set[Key] = Set.empty
 

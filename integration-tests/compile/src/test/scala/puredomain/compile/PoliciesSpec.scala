@@ -49,10 +49,13 @@ class PoliciesSpec extends CompileSuite {
     )
   }
 
-  test("a policy gives a call or a send its own key") {
-    val add  = "send(Counter(counter, Counter.Command.Add(1))"
+  test("a policy gives a call its own key, but not a send") {
     for (own <- List("key(\"again\")", "key(key.key)", "CallKey(\"again\")"))
-      assertCompiles(policy(s"Payments.charge(counter)(using $own): Unit; $add)(using $own); $add, ())(using $own)"))
+      assertCompiles(policy(s"Payments.charge(counter)(using $own): Unit"))
+    assertFails(
+      policy("send(Counter(counter, Counter.Command.Add(1)))(using key(\"again\"))"),
+      "Found:    puredomain.CallKey\nRequired: puredomain.Policy.Job["
+    )
     val code = policy("()", members = "def once = key")
     assertErrors(code, Error(lineOf(code, "def once"), "key can only be used inside a policy."))
   }
@@ -174,9 +177,7 @@ class PoliciesSpec extends CompileSuite {
   }
 
   test("a command is only sent inside a policy's cases") {
-    for (own <- List("", "(using CallKey(\"again\"))")) {
-      val code = policy("()", members = s"def once = send(Counter(\"a\", Counter.Command.Add(1)), ())$own")
-      assertErrors(code, Error(lineOf(code, "def once"), "send can only be called inside a policy."))
-    }
+    val code = policy("()", members = "def once = send(Counter(\"a\", Counter.Command.Add(1)), ())")
+    assertErrors(code, Error(lineOf(code, "def once"), "send can only be called inside a policy."))
   }
 }

@@ -81,8 +81,7 @@ case (order, Order.Event.Placed(customer, items, total)) =>
     case None           =>
       Payments.charge(order, customer, total) match {
         case Payment.Charged(id)      =>
-          if (send(Order(order, Pay(id)), customer).isLeft)
-            Payments.refund(id)(using key("refund"))
+          if (send(Order(order, Pay(id)), customer).isLeft) Payments.refund(id)
         case Payment.Declined(reason) =>
           send(Order(order, Cancel(reason)), customer)
       }
@@ -91,7 +90,7 @@ case (order, Order.Event.Placed(customer, items, total)) =>
 
 `Inventory` takes no [context](./aggregates.md#identity-and-context). `Order` needs a `Customer`, so `Placed` carries the customer who checked out. The policy passes that customer to `Pay` and `Cancel`.
 
-The shop can [cancel an unpaid order](./time-and-deadlines.md#when-the-deadline-arrives) while the bank processes the payment. If the bank approves the charge but the order rejects `Pay`, the policy refunds the customer. The refund has [its own key](#keeping-keys-stable), since the bank has already received the charge with the other one.
+The shop can [cancel an unpaid order](./time-and-deadlines.md#when-the-deadline-arrives) while the bank processes the payment. If the bank approves the charge but the order rejects `Pay`, the policy refunds the customer. The shop's implementation of `Payments`, `BankPayments`, gives the refund [its own key](#keeping-keys-stable).
 
 A rejection doesn't trigger a retry. Check the result of `send` if the policy needs to respond. When a case ends with `send`, as it does for a declined card, the policy ignores the result.
 
@@ -152,31 +151,25 @@ For each policy, a server handles about 16 events of an aggregate at once. A slo
 
 ### Keeping keys stable
 
-When a policy handles an event, all its calls and commands share one key. The key stays the same on every attempt, including after a deployment, so you can add, remove or reorder other calls and commands.
+`send` takes no key. While a policy handles an event, the runtime numbers the commands separately for each instance or transaction. Even if two commands are identical, the runtime applies each once and returns its original result on a retry.
 
-Add a suffix with `key` in two situations.
+If a retry sends a different command or context at the same position, the runtime refuses the send and the policy goes straight to [`onFailure`](#when-a-policy-gives-up). This can happen if a deployment reorders commands to one instance between attempts.
 
-- **Two calls to the same provider.** The bank may refuse a refund that has the key of a charge, or return the original charge.
-- **Two commands to the same instance or transaction.** If both have the same key, the runtime refuses the second one, even when the commands are equal. The policy skips any remaining attempts and goes straight to [`onFailure`](#when-a-policy-gives-up). The same happens if a later attempt sends a different command or context with the same key.
+By default, a policy's capability calls for one event share a `CallKey`. If a provider needs a different key for each operation, the capability implementation adds a suffix. `BankPayments` uses `call.key` for the charge and `call("refund").key` for the refund.
 
-```scala ignore
-send(Account(id, Credit(amount)))
-send(Account(id, Credit(bonus)))(using key("bonus"))
-```
-
-Commands to different instances can share a key, so reserving several products needs no suffix. If a later attempt sends a command to another instance, both instances can change.
+If the policy calls the same method twice and the implementation would use the same key for both calls, add `(using key("second"))` to the second call.
 
 ::: warning A retry can charge the customer twice
-Adding, changing or removing a suffix changes the key. When the policy retries a payment that already went through, the bank may treat it as a new charge. Keep the suffixes of released policies.
+Keep suffixes stable across deployments, both in policies and in capability implementations. If the key changes, the bank may treat a retry as a new charge.
 :::
 
-If you extract a helper that sends commands or calls a capability, use `Handling[A]` as its return type. For example, a helper that returns the result of `Payments.charge` uses `Handling[Payment]`. If a case calls the helper twice, give it a suffix to pass to `key`.
+If you extract a helper that sends commands or calls a capability, use `Handling[A]` as its return type. For example, a helper that returns the result of `Payments.charge` uses `Handling[Payment]`.
 
 ## When a policy gives up
 
 If the last attempt fails or is interrupted, the runtime passes the original event to `onFailure`. Anything `on` already did still stands. A rejected command returns a `Left` for `on` to handle and doesn't trigger `onFailure` by itself.
 
-If a server loses contact with the store while handling an event, another server can take over within about 10 seconds. Before then, the first server interrupts the attempt so it can't send another command or start another call to a capability. Unless it was the last attempt, the runtime tries again with the same key without counting the interruption as a failure.
+If a server loses contact with the store while handling an event, another server can take over within about 10 seconds. Before then, the first server interrupts the attempt so it can't send another command or start another call to a capability. Unless it was the last attempt, the runtime tries again without counting the interruption as a failure. Each capability call keeps its original key.
 
 Suppose the shop uses a separate service for returns that doesn't support idempotency keys. If it issues a refund but the reply never arrives, trying again could refund the customer twice. With `Retries.none`, the runtime runs `on` at most once per event, even after a crash.
 
@@ -218,7 +211,7 @@ Disable automatic retries in the refund client too. A crash could happen before 
 
 If `onFailure` has no matching case or runs out of attempts, the runtime sets the event aside with its error as a **dead letter** and moves on. The shop's `Fulfillment` policy uses the default `onFailure`, which has no cases.
 
-Inspect `shop.deadLetters` to see what failed. After fixing the cause, use `shop.replay(letter)` to run `on` again with the same keys and a fresh set of attempts. **Replaying an event can repeat a call even with `Retries.none`.** Use `shop.drop(letter)` to remove it without retrying.
+Inspect `shop.deadLetters` to see what failed. After fixing the cause, use `shop.replay(letter)` to run `on` again with the same keys for capability calls and a fresh set of attempts. **Replaying an event can repeat a call even with `Retries.none`.** Use `shop.drop(letter)` to remove it without retrying.
 
 `Runtime.replay` queues the event and returns without waiting for the policy. `TestRuntime.replay` runs the work due now before returning.
 

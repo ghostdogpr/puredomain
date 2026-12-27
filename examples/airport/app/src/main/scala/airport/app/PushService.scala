@@ -11,7 +11,8 @@ final class PushService extends Notifications {
   @volatile private var messages = Vector.empty[Message]
 
   def push(to: Passenger, flight: FlightNumber, notice: Notice)(using call: CallKey): Unit = synchronized {
-    if (!messages.exists(_.id == call.key)) messages = (messages :+ Message(call.key, to, flight, notice)).takeRight(MaxMessages)
+    val id = call(to.name).key
+    if (!messages.exists(_.id == id)) messages = (messages :+ Message(id, to, flight, notice)).takeRight(MaxMessages)
   }
 
   def inbox(passenger: Passenger): Vector[Message] = messages.filter(_.to == passenger)

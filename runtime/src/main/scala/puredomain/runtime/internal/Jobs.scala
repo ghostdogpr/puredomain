@@ -8,7 +8,6 @@ import scala.util.{Failure, Success}
 
 import puredomain.{CallKey, Capability, Decider, Policy, Request, Retries}
 import puredomain.runtime.{DeadLetter, Formats, IdReuse, StoreFailure}
-import puredomain.runtime.Store.Key
 import puredomain.runtime.internal.Records.{GiveUp, Job, Letter, Progress}
 
 // Handles the events of one aggregate for one policy. After a failure or a crash, a job runs again from the start with
@@ -44,7 +43,7 @@ final private[runtime] class Jobs[I, Ev](
     private val attempt                        = progress.failures + 1
     private val isLast                         = attempt >= retries.attempts
     private val receiptsName                   = Records.receiptsOf(job)
-    private var receipts                       = Set.empty[Key]
+    private var counts                         = Map.empty[String, Int]
     // Empty once the run is over, since a case can keep a function that calls or sends later.
     @volatile private var sender               = Option.empty[Task.Turn]
     // The failure of a send, which fails the run even if the policy catches it.
@@ -59,7 +58,7 @@ final private[runtime] class Jobs[I, Ev](
       else turn.giveUp(attempt, "The last attempt was interrupted.").foreach(handle)
 
     // When the store fails, the exception leaves the job to its lease, and it is taken again. When a send is refused
-    // because another command has its key, the policy gives up at once, since trying again changes nothing. In
+    // because another command has its number, the policy gives up at once, since trying again changes nothing. In
     // a test, a failed assertion reaches the caller. Any other failure is retried, even a fatal error, or the later
     // events of the instance would wait forever.
     private def handle(turn: Task.Turn): Unit = {
@@ -103,30 +102,23 @@ final private[runtime] class Jobs[I, Ev](
       }
     }
 
-    def send[E, A](request: Request[?, E, A], context: request.aggregate.Context, key: CallKey): Either[E, A] = {
-      val claim                           = checkRunning().claim
-      val recipient                       = engine.recipientOf(request.aggregate)
-      // A transaction has no instance.
-      def target                          = s"${recipient.name} ${recipient.show(request.id)}".stripTrailing
-      def refuse(reuse: IdReuse): Nothing = stop(
-        new IllegalStateException(
-          s"Another command, or another context, was already sent to $target with the key ${reuse.id}. A policy must " +
-            "send the same command with the same key each time that it handles an event."
-        )
-      )
-      val as                              = CommandId(key.key, Some(Sender(claim, receiptsName)))
-      val receipt                         = recipient.receiptOf(request.id, as)
-      if (receipts.contains(receipt))
-        stop(
-          new IllegalStateException(
-            s"$name sends two commands to $target with the key ${key.key}. Give the second one its own key, such as " +
-              "send(...)(using key(\"second\"))."
-          )
-        )
-      receipts += receipt
-      try recipient.send(request, context, Some(as))
+    def send[E, A](request: Request[?, E, A], context: request.aggregate.Context): Either[E, A] = {
+      val claim     = checkRunning().claim
+      val recipient = engine.recipientOf(request.aggregate)
+      val address   = recipient.addressOf(request.id)
+      val number    = counts.getOrElse(address, 0) + 1
+      counts += address -> number
+      try recipient.send(request, context, Some(CommandId(s"$namespace/$number", Some(Sender(claim, receiptsName)))))
       catch {
-        case reuse: IdReuse                         => refuse(reuse)
+        case reuse: IdReuse                         =>
+          // A transaction has no instance.
+          val target = s"${reuse.aggregate} ${reuse.instance}".stripTrailing
+          stop(
+            new IllegalStateException(
+              s"Command $number from $name.$namespace to $target, or its context, isn't the same as on an earlier attempt. A policy " +
+                "must send the same commands in the same order each time that it handles an event."
+            )
+          )
         case error: AssertionError if !isTest       => throw error
         case error: (StoreFailure | AssertionError) => stop(error)
         case error: InterruptedException            => stop(StoreFailure(error))
@@ -168,7 +160,7 @@ private object Jobs {
   private object Check extends Policy.Job[Any] {
     private[puredomain] def isOpen: Boolean = false
 
-    def send[E, A](request: Request[?, E, A], context: request.aggregate.Context, key: CallKey): Either[E, A] = refuse
+    def send[E, A](request: Request[?, E, A], context: request.aggregate.Context): Either[E, A] = refuse
 
     def key: CallKey = refuse
 

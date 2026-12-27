@@ -25,12 +25,8 @@ import puredomain.internal.{Handler, Macros}
   * it. Don't call a capability or send a command in the guard of a case, since this happens even when the case doesn't
   * apply.
   *
-  * A runtime can handle an event again from the start, after a failure or a restart. Its calls and sends then have the
-  * same [[CallKey]] as before, so that a command isn't applied twice. Two commands to one instance need two keys:
-  * {{{
-  * send(Account(id, Credit(amount)))
-  * send(Account(id, Credit(bonus)))(using key("bonus"))
-  * }}}
+  * A runtime can handle an event again from the start, after a failure or a restart. Its calls then have the same
+  * [[CallKey]] as before, and each command is applied once if the policy sends the same ones in the same order.
   */
 trait Policy[N >: Capability[Nothing] & Singleton <: (Capability[?] | Handler) & Singleton](private[puredomain] val header: N*) extends Subscriber {
 
@@ -81,8 +77,8 @@ trait Policy[N >: Capability[Nothing] & Singleton <: (Capability[?] | Handler) &
   )
 
   /**
-    * The key that the calls and sends share while the policy handles an event. `key("refund")` is another one, for a
-    * second call to the same provider or a second command to the same instance.
+    * The key that the calls share while the policy handles an event. `key("second")` is another one, for a second call
+    * that would otherwise use the same key as the first.
     */
   final protected def key(using @implicitNotFound("key can only be used inside a policy.") job: Policy.Job[N]): CallKey = job.key
 
@@ -90,19 +86,15 @@ trait Policy[N >: Capability[Nothing] & Singleton <: (Capability[?] | Handler) &
     * Sends `request` with `context`, and returns its reply or its rejection.
     */
   final protected def send[D <: Handler & Singleton, E, A, C](request: Request[D, E, A], context: C)(
-    using key: CallKey
-  )(
     using @implicitNotFound("send can only be called inside a policy.") job: Policy.Job[N],
     @unused names: Policy.Names[D],
     reads: Model.Reads[request.aggregate.Context, C]
-  ): Either[E, A] = job.send(request, reads.context(context), key)
+  ): Either[E, A] = job.send(request, reads.context(context))
 
   /**
     * Sends `request` to an aggregate that reads no context.
     */
   final protected def send[D <: Handler & Singleton, E, A](request: Request[D, E, A])(
-    using key: CallKey
-  )(
     using @implicitNotFound("send can only be called inside a policy.") job: Policy.Job[N],
     @unused names: Policy.Names[D],
     reads: Model.Reads[request.aggregate.Context, Unit]
@@ -116,7 +108,7 @@ object Policy {
     */
   @implicitNotFound("This can only be called inside a policy whose header names what it uses. The policy gives it a CallKey.")
   trait Job[-N] {
-    private[puredomain] def send[E, A](request: Request[?, E, A], context: request.aggregate.Context, key: CallKey): Either[E, A]
+    private[puredomain] def send[E, A](request: Request[?, E, A], context: request.aggregate.Context): Either[E, A]
     private[puredomain] def key: CallKey
     private[puredomain] def implementation[T](capability: Capability[T]): T
 

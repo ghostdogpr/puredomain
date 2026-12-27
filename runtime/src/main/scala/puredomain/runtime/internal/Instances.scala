@@ -51,7 +51,7 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
 
   def keyOf(id: aggregate.Id): Key = Key(content, formats.id.encode(id))
 
-  def show(id: aggregate.Id): String = id.toString
+  protected def show(id: aggregate.Id): String = id.toString
 
   protected def keysOf(id: String): Set[Key] = Set(Key(content, id))
 

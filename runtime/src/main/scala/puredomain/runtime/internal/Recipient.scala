@@ -23,7 +23,7 @@ abstract private[puredomain] class Recipient(store: Store, queues: Queues) exten
   final def name: String = formats.name
 
   // How a message shows an id. It is empty for a transaction, which has none.
-  def show(id: aggregate.Id): String
+  protected def show(id: aggregate.Id): String
 
   // Here and below, `id` is the id of a request as JSON.
   protected def keysOf(id: String): Set[Key]
@@ -36,7 +36,7 @@ abstract private[puredomain] class Recipient(store: Store, queues: Queues) exten
     new Sending(id, request, context, as).settle(keysOf(id))
   }
 
-  final def receiptOf(id: aggregate.Id, as: CommandId): Key = receipt(formats.id.encode(id), as)
+  final def addressOf(id: aggregate.Id): String = Records.name(name, formats.id.encode(id))
 
   private def receipt(id: String, as: CommandId): Key =
     Key(as.sender.fold(Records.receipts)(_.receipts), Records.name(name, id, as.text))
