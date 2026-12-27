@@ -84,6 +84,21 @@ abstract class StoreSpec extends RuntimeSuite {
     assertEquals(read(store, 0), Vector(Entry(9L, "9")))
   }
 
+  test("clearing a key removes its value, even if there is none, and gives it another version") {
+    val store          = open()()
+    def clear(v: Long) = store.write(Map(one -> Change(expect = Some(v), clear = true), two -> Change(put = Some("2"))))
+    assert(clear(0))
+    assertEquals(store.get(Set(one, two)), Map(one -> Value(1L, None), two -> Value(1L, Some("2"))))
+    assert(store.write(Map(one -> Change(expect = Some(1L), put = Some("1"), wake = Some(Wake.Set(Some(1.hour)))))))
+    assert(!clear(1))
+    assertEquals(store.get(Set(one, two)), Map(one -> Value(2L, Some("1")), two -> Value(1L, Some("2"))))
+    assert(clear(2))
+    assertEquals(store.get(Set(one, two)), Map(one -> Value(3L, None), two -> Value(2L, Some("2"))))
+    assertEquals(store.list(one.name, None, 10), Vector(one.id))
+    assert(store.write(Map(one -> Change(expect = Some(3L), put = Some("1")))))
+    assertEquals(store.get(Set(one)), Map(one -> Value(4L, Some("1"))))
+  }
+
   test("keys with the same name or the same id are separate") {
     val store                            = open()()
     val (other, renamed)                 = (key("one", "b"), key("renamed"))
@@ -213,12 +228,12 @@ abstract class StoreSpec extends RuntimeSuite {
     assertEquals(takeSoon(take(store, short)()), Claim(short, Value(4L, Some("1"))))
   }
 
-  test("a write removes the keys with a name, which are then new, unless it conflicts") {
+  test("a write removes the keys with one name or with several, which are then new, unless it conflicts") {
     val store                                       = open()()
     val (other, before, after)                      = (key("other"), key("a"), key("z"))
     // More than a store may remove or change at once.
     val group                                       = (1 to 120).map(n => key("group", n.toString)).toSet
-    def write(remove: Key, changes: (Key, Change)*) = store.write(changes.toMap, remove = Some(remove.name))
+    def write(remove: Key, changes: (Key, Change)*) = store.write(changes.toMap, remove = Set(remove.name))
     def fill()                                      =
       assert(store.write((group + other).map(_ -> Change(expect = Some(0L), put = Some("1"), wake = Some(Wake.Start))).toMap))
     def left                                        = store.get(group).size
@@ -239,6 +254,13 @@ abstract class StoreSpec extends RuntimeSuite {
     assertEquals((left, store.get(Set(other)).size), (0, 1))
     assert(write(other, many*))
     assertEquals((store.get(Set(other)), store.get(many.map(_._1).toSet).size), (Map.empty, 120))
+    assert(store.write(Map(other -> Change(put = Some("1")))))
+    // Many of these names have no key.
+    val names                                       = group.map(_.id) + other.name + key("group").name + one.name
+    assert(!store.write(Map(before -> Change(expect = Some(2L))), remove = names))
+    assertEquals(store.get(Set(other)).size, 1)
+    assert(store.write(Map(before -> Change(expect = Some(1L))), remove = names))
+    assertEquals(store.get(group ++ many.map(_._1) + other + before).keySet, Set(before))
   }
 
   test("a key is taken once its wake time has come, which starting it keeps and which can be made sooner, replaced or removed") {
@@ -319,7 +341,7 @@ abstract class StoreSpec extends RuntimeSuite {
     isRecent(one)
     assert(lag(one) >= 100.millis)
     assert(store.write(Map(one -> Change(put = Some("1")))))
-    assert(store.write(Map.empty, remove = Some(one.name)))
+    assert(store.write(Map.empty, remove = Set(one.name)))
     isOnTime(one)
   }
 }

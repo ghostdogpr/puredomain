@@ -71,7 +71,7 @@ final private[runtime] class Leases(
     Map(claim.key -> Change(expect = Some(claim.value.version), put = text, wake = Some(Wake.Postpone(delay))))
 
   // `start` is a time before the store started the lease, so the lease never seems to end later than it does.
-  final class Lease(work: Work, private var current: Claim, private var start: Long) {
+  final class Lease(work: Work, private var current: Claim, private var start: Long) extends Running {
     val key: Key          = current.key
     private var thread    = Option.empty[Thread]
     private var isStopped = false

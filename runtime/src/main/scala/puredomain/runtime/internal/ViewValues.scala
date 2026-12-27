@@ -35,21 +35,15 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
       new Task(view, List("events", name, source.name), Task.Most, history)(
         id => s"Folding the events of ${source.name} $id into ${formats.name}",
         text => Records.batch.decode(text).time
-      )(turn => finish(turn): Unit)
+      )((turn, _) => finish(turn): Unit)
 
-    if (history.nonEmpty) rebuilds ::= new Rebuild(store, source.name, name)(foldHistory)
+    if (history.nonEmpty) rebuilds ::= new Rebuild(store, source.name, name)(foldAll)
 
     def matches(event: (I, Ev), time: Instant): Boolean = folds.exists(_(event)(time).isDefined)
 
-    // Folds the rest of the history of the instance `id` without taking the task. Another runtime can fold the same
-    // events at the same time, and one of the two then conflicts.
-    @tailrec private def foldHistory(id: String, lease: Leases#Lease): Unit = {
-      val key     = Key(task.name, id)
-      val current = store.get(Set(key)).getOrElse(key, Value(0L, None))
-      task.turn(store, Claim(key, current), lease) match {
-        case Some(turn) if turn.entries.nonEmpty => if (!finish(turn) || !turn.isLast) foldHistory(id, lease)
-        case _                                   => ()
-      }
+    @tailrec def foldAll(id: String, running: Running): Unit = {
+      val turn = task.peek(store, id, Task.Most, running)
+      if (turn.entries.nonEmpty && !(finish(turn) && turn.isLast)) foldAll(id, running)
     }
 
     // The instances that change the same value take turns, so that they only conflict with those of other runtimes. If
@@ -58,7 +52,7 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
       val changes = fold(turn.id, turn.entries)
       val isDone  = queues.run(changes.keySet) {
         // The runtime may have been closed while this waited.
-        turn.lease.proceed()
+        turn.running.proceed()
         turn.finish(others = changesOf(changes))
       }
       if (!isDone) turn.release(): Unit

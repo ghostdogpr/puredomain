@@ -98,13 +98,13 @@ The runtime stores the outcome of each identified command on that instance. Orde
 
 On a retry, PureDomain compares the command and context with the saved ones. Each matches if it's equal with Scala's `==` or has the same JSON. When both match, the runtime returns the original reply or rejection without applying the command again.
 
-Each store decides how long to keep the outcome. `Store.inMemory()` and `TestRuntime` keep it indefinitely. By default, `PostgresStore` keeps it for 7 days from the first send. It removes expired outcomes about once a minute while a runtime uses it.
+Each store decides when outcomes expire. They never expire in `Store.inMemory()` or `TestRuntime`. By default, `PostgresStore` keeps them for 7 days from the first send. It removes expired outcomes about once a minute while a runtime uses it. [Deleting an instance](#deleting-an-instance) removes its command outcomes even if they haven't expired.
 
 Once the store removes the outcome, PureDomain treats the id as new and decides the command against the current state. The same command can take effect twice, and a different command or context no longer causes `IdReuse`.
 
 With `import scala.concurrent.duration.*`, use `PostgresStore(pool, keepOutcomes = 30.days)` for 30 days. Each outcome keeps the limit set when it was saved. Setting `keepOutcomes = Duration.Inf` stops cleanup on that server and gives new outcomes no time limit.
 
-`keepOutcomes` doesn't apply to commands a policy sends. The runtime keeps their outcomes while the policy retries the event and while you can replay it as a [dead letter](./policies.md#dead-letters). It removes them when the policy finishes handling the event or you drop the dead letter.
+`keepOutcomes` doesn't apply to commands a policy sends. The runtime keeps their outcomes while the policy retries the event and while you can replay it as a [dead letter](./policies.md#dead-letters). It removes them when the policy finishes handling the event, you drop the dead letter or you delete the instance that emitted the event.
 
 ## Concurrent commands
 
@@ -131,6 +131,35 @@ val sales = shop.read(Sales(Sku("tea")))
 ```
 
 `Order.status` rejects Ann's request if she asks about Bob's order. `Inventory.stock` needs no context and has `Nothing` as its rejection type, so it returns an `Int` without `Abort`. `read` also returns its value directly, though the view may still be processing recent sales.
+
+## Deleting an instance
+
+Suppose the shop adds a `Profile` aggregate for customers' contact details. To delete Ann's profile, call `shop.delete(Profile, ann)` from the application. Commands, policies and transactions can't delete instances.
+
+`delete` removes the instance's state or history, its scheduled commands, its [dead letters](./policies.md#dead-letters) and the outcomes of commands the application sent to it with an id. The next use of the instance starts from `initial`.
+
+`Runtime` and [`TestRuntime`](./testing.md#testing-a-retry) return once deletion is complete. On [`ZioRuntime`](#zio), the effect succeeds at that point. If deletion fails, call `delete` again.
+
+**The instance id stays in the store.** Keep personal data such as email addresses out of ids and [events](./events-and-views.md#what-belongs-in-an-event). Transaction outcomes stay until they expire. Other instances' dead letters can still contain events or commands about Ann.
+
+Views handle the instance's last events before deletion and keep the resulting values. If you later [rebuild a view](./events-and-views.md#adding-or-changing-a-view), events from a deleted history no longer count.
+
+To clear Ann's entry in a view, have a `Close` command emit `Closed` and add this case to the view's `from(Profile)` block.
+
+```scala ignore
+case (customer, Profile.Event.Closed) => at(customer)(_ => initial)
+```
+
+The application can then delete the profile as soon as `Close` succeeds.
+
+```scala ignore
+shop.send(Profile(ann, Profile.Command.Close))
+shop.delete(Profile, ann)
+```
+
+The runtime drops events that policies still have to handle. If a policy sends a confirmation email on `Closed`, deleting the profile right away can skip the email. A policy that's already running can still make its external call.
+
+During a [rolling deployment](./deploying-changes.md#background-work-during-a-rollout), `delete` only handles work for the views and policies in the server's own version of the model.
 
 ## Handling failures
 
@@ -237,6 +266,8 @@ The table holds the only copy of the counts. Your application creates it and is 
 `read` must return exactly what `write` was given. For example, if you store the items of a `Map` as rows, their order is lost unless a column keeps it.
 
 You can do the same for an `Aggregate` or a `StateMachine`. An `EventSourced` aggregate has no stored state, so define a view with the data you want to query. When you [raise the version of a view](./events-and-views.md#adding-or-changing-a-view), give the new version another table.
+
+When you [delete an instance](#deleting-an-instance), `Table.delete` writes `initial` to its row. Override it with a SQL `DELETE` if you need to remove the row.
 
 ::: warning Adding a table to an existing store
 If PureDomain has already saved states or values as JSON, they stay as JSON until they next change, so joins miss them. It's best to add the table before PureDomain saves any data for this aggregate or view. Stop every server that runs without the table first, since it can't read what the table holds. For the same reason, you can't remove the table from the store later without losing access to its data.

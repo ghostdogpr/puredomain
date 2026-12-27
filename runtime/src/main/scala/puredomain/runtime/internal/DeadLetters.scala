@@ -7,15 +7,21 @@ import puredomain.runtime.internal.Records.Letter
 // Each dead letter has its own key, and each policy has a stream with the ids of all those that it ever had.
 final private[runtime] class DeadLetters(store: Store, policies: List[String], clock: () -> Long) {
 
+  def all: List[DeadLetter] = entries.map(_.letter.deadLetter)
+
+  def of(aggregate: String, id: String): List[(letter: Letter, removal: (Key, Change))] =
+    entries.filter(entry => entry.letter.deadLetter.aggregate == aggregate && entry.letter.task.id == id)
+
   // It reads twice for each policy, however many letters there are.
-  def all: List[DeadLetter] =
+  private def entries: List[(letter: Letter, removal: (Key, Change))] =
     for {
       policy <- policies
       keys    = store.read(idsOf(policy), 0L, Int.MaxValue).map(entry => keyOf(entry.text))
       values  = store.get(keys.toSet)
       key    <- keys
-      letter <- letterIn(values.get(key))
-    } yield letter.deadLetter
+      value  <- values.get(key)
+      text   <- value.text
+    } yield (Records.letter.decode(text), removal(key, value.version))
 
   // Completes `turn` in the same write, so that the failed event is either still to handle or a dead letter.
   def add(letter: Letter, turn: Task.Turn): Unit = {
@@ -23,7 +29,7 @@ final private[runtime] class DeadLetters(store: Store, policies: List[String], c
     turn.finish(others =
       Map(
         idsOf(letter.deadLetter.policy) -> Change(append = Vector(id)),
-        keyOf(id)                       -> Change(put = Some(Records.letter.encode(Some(letter))))
+        keyOf(id)                       -> Change(put = Some(Records.letter.encode(letter)))
       )
     ): Unit
   }
@@ -35,18 +41,18 @@ final private[runtime] class DeadLetters(store: Store, policies: List[String], c
     }
 
   def drop(letter: DeadLetter): Boolean = remove(letter) { (kept, removal) =>
-    store.write(removal, remove = Some(Records.receiptsOf(kept.job)))
+    store.write(removal, remove = Set(Records.receiptsOf(kept.job)))
   }
 
   // A letter only changes when it is removed, so a conflict means that another call has just removed it.
   private def remove(letter: DeadLetter)(write: (Letter, Map[Key, Change]) => Boolean): Boolean = {
     val key = keyOf(Records.name(letter.id))
     store.get(Set(key)).get(key).exists { value =>
-      letterIn(Some(value)).exists(write(_, Map(key -> Change(expect = Some(value.version), put = Some(Records.letter.encode(None))))))
+      value.text.exists(text => write(Records.letter.decode(text), Map(removal(key, value.version))))
     }
   }
 
-  private def letterIn(value: Option[Value]): Option[Letter] = value.flatMap(_.text).flatMap(Records.letter.decode)
+  private def removal(key: Key, version: Long): (Key, Change) = key -> Change(expect = Some(version), clear = true)
 
   private def idsOf(policy: String): Key = Key(Records.name("dead letter ids"), Records.name(policy))
 
