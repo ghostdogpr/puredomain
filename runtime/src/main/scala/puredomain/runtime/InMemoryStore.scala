@@ -24,11 +24,15 @@ final private[puredomain] class InMemoryStore(clock: () -> Long) extends Store {
   }
 
   // Writes and takes run one at a time, since a take that tried again after each write could go on forever.
-  def write(changes: Map[Key, Change]): Boolean = synchronized {
+  def write(changes: Map[Key, Change], remove: Option[String]): Boolean = synchronized {
     val isExpected = changes.forall((key, change) => change.expect.forall(_ == data.cell(key).value.version))
     if (isExpected) {
-      val now = clock()
-      data = changes.foldLeft(data) {
+      val now  = clock()
+      val rest = remove.fold(data) { name =>
+        val keys = list(name, None, Int.MaxValue).map(Key(name, _))
+        Data(data.cells -- keys, data.wakes -- keys)
+      }
+      data = changes.foldLeft(rest) {
         case (current, (key, change)) =>
           val time = current.wakes.get(key)
           val next = change.wake match {

@@ -43,6 +43,7 @@ final private[runtime] class Jobs[I, Ev](
       if (giveUp.isEmpty) (on, policy.retries, "on") else (onFailure, Retries.default, "onFailure")
     private val attempt                        = progress.failures + 1
     private val isLast                         = attempt >= retries.attempts
+    private val receiptsName                   = Records.receiptsOf(job)
     private var receipts                       = Set.empty[Key]
     // Empty once the run is over, since a case can keep a function that calls or sends later.
     @volatile private var sender               = Option.empty[Task.Turn]
@@ -53,7 +54,7 @@ final private[runtime] class Jobs[I, Ev](
 
     def run(turn: Task.Turn): Unit =
       if (giveUp.nonEmpty || !isLast) handle(turn)
-      else if (Decider.attempt(matches((id, event))) == Success(false)) turn.finish(): Unit
+      else if (Decider.attempt(matches((id, event))) == Success(false)) complete(turn)
       // It gives up before its last attempt, so that this attempt never runs twice, even after a crash.
       else turn.giveUp(attempt, "The last attempt was interrupted.").foreach(handle)
 
@@ -70,10 +71,12 @@ final private[runtime] class Jobs[I, Ev](
         case (_, Failure(error: AssertionError)) if isTest     => throw error
         case (Some(error: (AssertionError | StoreFailure)), _) => throw error
         case (Some(error: IllegalStateException), _)           => fail(turn, error, isLast = true)
-        case (None, Success(isMatched))                        => giveUp.filterNot(_ => isMatched).fold(turn.finish(): Unit)(bury(turn, _))
+        case (None, Success(isMatched))                        => giveUp.filterNot(_ => isMatched).fold(complete(turn))(bury(turn, _))
         case (None, Failure(error))                            => fail(turn, error, isLast)
       }
     }
+
+    private def complete(turn: Task.Turn): Unit = turn.finish(remove = Some(receiptsName)): Unit
 
     private def fail(turn: Task.Turn, error: Throwable, isLast: Boolean): Unit = {
       val stage = if (giveUp.isEmpty) "" else " of onFailure"
@@ -103,7 +106,6 @@ final private[runtime] class Jobs[I, Ev](
     def send[E, A](request: Request[?, E, A], context: request.aggregate.Context, key: CallKey): Either[E, A] = {
       val claim                           = checkRunning().claim
       val recipient                       = engine.recipientOf(request.aggregate)
-      val receipt                         = recipient.receiptOf(request.id, key.key)
       // A transaction has no instance.
       def target                          = s"${recipient.name} ${recipient.show(request.id)}".stripTrailing
       def refuse(reuse: IdReuse): Nothing = stop(
@@ -112,6 +114,8 @@ final private[runtime] class Jobs[I, Ev](
             "send the same command with the same key each time that it handles an event."
         )
       )
+      val as                              = CommandId(key.key, refuse, Some(Sender(claim, receiptsName)))
+      val receipt                         = recipient.receiptOf(request.id, as)
       if (receipts.contains(receipt))
         stop(
           new IllegalStateException(
@@ -120,7 +124,7 @@ final private[runtime] class Jobs[I, Ev](
           )
         )
       receipts += receipt
-      try recipient.send(request, context, Some(CommandId(key.key, refuse, Some(claim))))
+      try recipient.send(request, context, Some(as))
       catch {
         case error: AssertionError if !isTest       => throw error
         case error: (StoreFailure | AssertionError) => stop(error)

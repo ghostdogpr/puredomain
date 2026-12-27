@@ -36,9 +36,10 @@ abstract private[puredomain] class Recipient(store: Store, queues: Queues) exten
     new Sending(id, request, context, as).settle(keysOf(id))
   }
 
-  final def receiptOf(id: aggregate.Id, as: String): Key = receipt(formats.id.encode(id), as)
+  final def receiptOf(id: aggregate.Id, as: CommandId[?]): Key = receipt(formats.id.encode(id), as)
 
-  private def receipt(id: String, as: String): Key = Key(Records.name("receipt", name, as), id)
+  private def receipt(id: String, as: CommandId[?]): Key =
+    Key(as.sender.fold(Records.receipts)(_.receipts), Records.name(name, id, as.text))
 
   // Sends one request, and keeps a receipt if it has an id.
   final protected class Sending[E, A](id: String, request: Sent[E, A], context: aggregate.Context, as: Option[CommandId[E]]) {
@@ -93,7 +94,7 @@ abstract private[puredomain] class Recipient(store: Store, queues: Queues) exten
       else
         SeqMap.from(
           attempt.changes ++
-            as.map(as => receipt(id, as.text) -> Change(expect = Some(0L), put = Some(encodeReceipt(attempt.outcome)))) ++
+            as.map(as => receipt(id, as) -> Change(expect = Some(0L), put = Some(encodeReceipt(attempt.outcome)), isTemporary = as.sender.isEmpty)) ++
             sender.map(claim => claim.key -> Change(expect = Some(claim.value.version))) ++
             others
         )
@@ -105,7 +106,7 @@ abstract private[puredomain] class Recipient(store: Store, queues: Queues) exten
         members.forall(member => latest.get(member.key).fold(0L)(_.version) == member.version)
       }
 
-    private def sender: Option[Claim] = as.flatMap(_.sender)
+    private def sender: Option[Claim] = as.flatMap(_.sender).map(_.claim)
 
     private def checkSender(): Unit = sender.foreach { claim =>
       if (!store.get(Set(claim.key)).get(claim.key).exists(_.version == claim.value.version))
@@ -118,7 +119,7 @@ abstract private[puredomain] class Recipient(store: Store, queues: Queues) exten
     }
 
     private def readReceipt(): Option[(CommandId[E], String)] = as.flatMap { as =>
-      val key = receipt(id, as.text)
+      val key = receipt(id, as)
       store.get(Set(key)).get(key).flatMap(_.text).map((as, _))
     }
 

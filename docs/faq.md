@@ -32,7 +32,7 @@ In tests, [`TestRuntime.send`](./testing.md#following-a-command-through-the-mode
 
 ## Does a command id prevent duplicate payments?
 
-A command id alone can't prevent duplicate charges. If a client [retries checkout](./runtime.md#retrying-a-request) with the same command, customer, order and id, PureDomain returns the original result without placing the order again.
+A command id alone can't prevent duplicate charges. While the store [keeps the outcome](./runtime.md#retrying-a-request), a client can retry checkout with the same command, customer, order and id. PureDomain returns the original result without placing the order again.
 
 The runtime can also [retry the payment policy](./policies.md#retries). If the bank charged the card but its reply never arrived, the policy may call the bank again.
 

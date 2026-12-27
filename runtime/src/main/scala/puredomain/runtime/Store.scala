@@ -16,6 +16,9 @@ import scala.concurrent.duration.FiniteDuration
   * A key also has a version, which starts at 0. Each value that is put, each entry that is appended and each take adds
   * 1 to it, and nothing else changes it. The version of a stream is therefore the position of its last entry.
   *
+  * A key that is removed is as if it had never been written: its version is 0 again, and it has no value and no wake
+  * time. Only keys with a value are removed, and never streams.
+  *
   * Each operation is atomic, blocks until it is done and sees every write that was done before it. An operation that
   * fails throws a [[StoreFailure]]. It may have been done all the same, such as when the connection is lost before the
   * answer. If the store refuses a value for good, `write` throws a [[CodecFailure]] instead, and nothing is written.
@@ -46,13 +49,14 @@ trait Store {
   def list(name: String, after: Option[String], limit: Int): Vector[String]
 
   /**
-    * Makes all of `changes` and returns `true`. If a key doesn't have the version that its change expects, it makes
-    * none of them and returns `false`.
+    * Makes all of `changes`, removes all the keys called `remove` if it is given, and returns `true`. If a key doesn't
+    * have the version that its change expects, it does nothing and returns `false`. None of `changes` is for a key called
+    * `remove`.
     *
     * It never returns `false` for another reason. When another write at the same time prevents this one, such as in a
     * deadlock, the store must try again.
     */
-  def write(changes: Map[Key, Change]): Boolean
+  def write(changes: Map[Key, Change], remove: Option[String] = None): Boolean
 
   /**
     * Finds at most `limit` keys with one of `names` whose wake time has come, each of them once, and moves this time to
@@ -104,13 +108,17 @@ object Store {
     * What to write to a key. If `expect` is given, the key must have this version. `put` sets the value, and `append`
     * adds entries at the end of the stream. Then `trim` removes the entry at the given position and those before it,
     * which changes neither the version nor the positions of the others. What isn't given stays as it is.
+    *
+    * If it `isTemporary`, the key only prevents a command that is sent again from being applied twice. The store can
+    * remove it once it is so old that nobody sends the command again, such as after 7 days, or never.
     */
   final case class Change(
     expect: Option[Long] = None,
     put: Option[String] = None,
     append: Vector[String] = Vector.empty,
     trim: Option[Long] = None,
-    wake: Option[Wake] = None
+    wake: Option[Wake] = None,
+    isTemporary: Boolean = false
   )
 
   /**

@@ -43,6 +43,10 @@ private[runtime] object Records {
   // Joined as a JSON array, so that the names `a` and `b` can't be confused with the name `a,b`.
   def name(first: String, others: String*): String = names.encode(first :: others.toList)
 
+  // The names of the receipts of the commands that a policy sends for `job`, and of those that the application sends.
+  def receiptsOf(job: Job): String = name("receipt", job.id)
+  val receipts: String             = name("receipt")
+
   def states(aggregate: String): String = name("latest state", aggregate)
 
   def values(view: String): String = name("view", view)
