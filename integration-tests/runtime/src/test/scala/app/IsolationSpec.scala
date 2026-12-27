@@ -137,7 +137,9 @@ abstract class IsolationSpec extends RuntimeSuite {
         end.waitUntilReached()
         look.waitUntilReached()
         node.endLeases()
+        val takes = node.calls { case Call.Take => }
         look.open()
+        eventually(node.calls { case Call.Take => } > takes, true)
         send(sender, "b")
         eventually(sender.read(Tracking("b")), List("Sent", "Delayed"))
         assertEquals(carrier.parcels, List("a"))
