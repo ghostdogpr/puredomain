@@ -84,7 +84,7 @@ val Shop = Model(Inventory, Order, Delivery)(Sales, Fulfillment)
 
 Call `shop.read(Sales(tea))` on the runtime with `tea` set to `Sku("tea")`. `read` takes no context and returns the value directly. For tea, that's `Sales.Item(reserved = 0, sold = 3)` once the view processes the sale. For a key that no event has changed, it's `initial`.
 
-The runtime updates views in the background. A read just after a command can still show the previous counts. Keep decisions that need current information in the aggregate. `Inventory` checks the stock in the same command that reserves it.
+The runtime updates views in the background, so use them for lists and totals that can be a moment behind. Right after a command, show the reply that `send` returns or ask a [query](./aggregates.md#queries), which sees every command that has already returned. After checkout, for example, show the customer the receipt or the result of `Order.status`. Keep decisions that need current information in the aggregate. `Inventory` checks the stock in the same command that reserves it.
 
 PureDomain saves the new counts and the view's progress together. If the runtime crashes and retries an update, the same sale still counts only once.
 
