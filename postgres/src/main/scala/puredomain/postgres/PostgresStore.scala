@@ -4,10 +4,11 @@ import java.nio.charset.StandardCharsets.UTF_8
 import java.security.MessageDigest
 import java.sql.SQLException
 import java.util.HexFormat
+import java.util.concurrent.atomic.AtomicReference
 import javax.sql.DataSource
 
 import scala.annotation.tailrec
-import scala.concurrent.duration.{Duration, FiniteDuration}
+import scala.concurrent.duration.{Deadline, Duration, DurationInt, FiniteDuration}
 import scala.util.{boundary, Failure, Random, Success, Try}
 import scala.util.boundary.break
 import scala.util.control.NonFatal
@@ -30,7 +31,8 @@ final class PostgresStore private (
   transactor: Transactor,
   tables: Tables,
   appTables: List[Table[?]],
-  appRows: Map[String, Rows[?]]
+  appRows: Map[String, Rows[?]],
+  keepOutcomes: Option[FiniteDuration]
 ) extends Store {
   import PostgresStore.{*, given}
 
@@ -38,8 +40,10 @@ final class PostgresStore private (
   // auto-commit off by default.
   private val single = transactor.withConnectionConfig(_.setAutoCommit(true))
 
+  private val nextRemoval = new AtomicReference(Deadline.now)
+
   override def withFormats(formats: Formats[?, ?]): PostgresStore =
-    new PostgresStore(transactor, tables, appTables, appTables.flatMap(Rows.find(_, formats)).toMap)
+    new PostgresStore(transactor, tables, appTables, appTables.flatMap(Rows.find(_, formats)).toMap, keepOutcomes)
 
   def get(keys: Set[Key]): Map[Key, Value] = attempt {
     if (!keys.exists(key => appRows.contains(key.name))) single.connect(select(keys))
@@ -74,18 +78,13 @@ final class PostgresStore private (
     }
   }
 
-  // Reads a range of the primary key. The CASE hides the name from the planner, which can otherwise expect so few keys
-  // that it reads all of them and sorts them for each page.
   def list(name: String, after: Option[String], limit: Int): Vector[String] = attempt {
     single.connect {
-      sql"""SELECT id FROM ${tables.keys}
-            WHERE place > ${after.fold(prefix(name))(id => place(Key(name, id)))} AND place < ${prefix(name) + "g"}
-              AND CASE WHEN name = $name THEN version > 0 ELSE false END
-            ORDER BY place LIMIT $limit""".query[String].run()
+      sql"SELECT id FROM ${tables.keys} WHERE ${isNamed(name, after)} AND version > 0 ORDER BY place LIMIT $limit".query[String].run()
     }
   }
 
-  def write(changes: Map[Key, Change]): Boolean = attempt {
+  def write(changes: Map[Key, Change], remove: Option[String]): Boolean = attempt {
     // Every write locks its keys in the same order, so that two of them don't deadlock.
     val keys          = changes.toList.sortBy((key, _) => (key.name, key.id))
     val puts          = for {
@@ -93,16 +92,15 @@ final class PostgresStore private (
       rows          <- appRows.get(key.name)
       text          <- change.put
     } yield (rows = rows, id = key.id, text = text)
-    val statements    = keys.grouped(MostParts).toList
     // A single statement can commit by itself if a conflict leaves nothing to roll back, which saves a round trip. This
     // is the case when no key that expects a version comes after one that changes. A trim doesn't count as a change
-    // here, since it waits for the last key.
-    val commitsItself =
-      puts.isEmpty && statements.size <= 1 && keys.dropWhile(_._2.copy(expect = None, trim = None) == Change()).drop(1).forall(_._2.expect.isEmpty)
-    if (commitsItself) single.connect(statements.forall(run))
+    // here, and a removal doesn't either, since they wait for the last key.
+    def later         = keys.dropWhile(_._2.copy(expect = None, trim = None) == Change()).drop(1)
+    val commitsItself = puts.isEmpty && keys.sizeIs <= MostParts && later.forall(_._2.expect.isEmpty)
+    if (commitsItself) single.connect(run(keys, remove))
     else
       boundary(transactor.transact {
-        if (!statements.forall(run)) break(false)
+        if (!(keys.grouped(MostParts).forall(run(_)) && run(Nil, remove))) break(false)
         puts.foreach { put =>
           try put.rows.write(put.id, put.text)
           catch { case NonFatal(error) if hasState(error)(state => RefusalClasses(state.take(2))) => throw CodecFailure(error) }
@@ -111,16 +109,16 @@ final class PostgresStore private (
       })
   }
 
-  // Changes `keys` in one statement. Returns false if one of them doesn't have the expected version.
-  private def run(keys: List[(Key, Change)])(using DbCon): Boolean = {
-    val last = upsertOf(keys.size - 1)
-    keys.zipWithIndex
-      .map { case ((key, change), i) => part(key, change, i, last) }
+  // Changes `keys` and removes those called `remove` in one statement. Returns false if one of `keys` doesn't have the
+  // expected version.
+  private def run(keys: List[(Key, Change)], remove: Option[String] = None)(using DbCon): Boolean = {
+    val last    = upsertOf(keys.size - 1)
+    val isDone  = if (keys.isEmpty) sql"true" else sql"EXISTS (SELECT FROM $last)"
+    val removal = remove.map(name => sql"removal AS (DELETE FROM ${tables.keys} WHERE $isDone AND ${isNamed(name)})")
+    (keys.zipWithIndex.map { case ((key, change), i) => part(key, change, i, last) } ++ removal)
       .reduceOption((before, next) => sql"$before, $next")
       // RECURSIVE lets a part read one that comes after it.
-      .forall(parts =>
-        sql"WITH RECURSIVE $parts SELECT CASE WHEN EXISTS (SELECT FROM $last) THEN true ELSE $SkipSync END".query[Boolean].run().contains(true)
-      )
+      .forall(parts => sql"WITH RECURSIVE $parts SELECT CASE WHEN $isDone THEN true ELSE $SkipSync END".query[Boolean].run().contains(true))
   }
 
   // The part of a statement that changes `key`, the key number `i` of the statement, if this key and those before it
@@ -136,12 +134,13 @@ final class PostgresStore private (
       case Some(Wake.Advance(delay)) => (delay = Some(delay), time = sql"least(keys.wake, EXCLUDED.wake)")
       case Some(Wake.Set(delay))     => (delay = delay, time = sql"EXCLUDED.wake")
     }
+    val expiry  = keepOutcomes.filter(_ => change.isTemporary).map(_.toMillis)
     val value   = change.put.map(text => if (appRows.contains(key.name)) InTable else text)
     val follows = if (i == 0) sql"" else sql" AND EXISTS (SELECT FROM ${upsertOf(i - 1)})"
     // A key without a row has the version 0.
-    val upsert  = sql"""INSERT INTO ${tables.keys} AS keys (place, name, id, version, value, wake)
+    val upsert  = sql"""INSERT INTO ${tables.keys} AS keys (place, name, id, version, value, wake, expiry)
           SELECT $at, ${key.name}, ${key.id}, ${change.put.size + change.append.size}, $value,
-            $Now + ${wake.delay.map(_.toMillis)}
+            $Now + ${wake.delay.map(_.toMillis)}, $Now + $expiry
           WHERE (${change.expect.forall(_ == 0)} OR EXISTS (SELECT FROM ${tables.keys} WHERE place = $at))$follows
           ON CONFLICT (place) DO UPDATE SET
             version = keys.version + EXCLUDED.version,
@@ -167,10 +166,17 @@ final class PostgresStore private (
     sql"${upsertOf(i)} AS ($upsert)$insert$delete"
   }
 
+  // Reads a range of the primary key. The CASE hides the name from the planner, which can otherwise expect so few keys
+  // that it reads all of them and sorts them for each page of `list`.
+  private def isNamed(name: String, after: Option[String] = None): Frag =
+    sql"""place > ${after.fold(prefix(name))(id => place(Key(name, id)))} AND place < ${prefix(name) + "g"}
+          AND CASE WHEN name = $name THEN true ELSE false END"""
+
   // Looks for the names in a random order and stops once it has enough keys, so that each key is found in the end.
   // Looking for one name at a time lets the index skip the keys of the others. ARRAY makes Postgres run the subquery only
   // once, since it would lock other keys each time.
   def take(names: Set[String], lease: FiniteDuration, limit: Int): Vector[Claim] = attempt {
+    removeOld()
     single.connect {
       sql"""UPDATE ${tables.keys} SET wake = $Now + ${lease.toMillis}, version = version + 1
             WHERE place = ANY (ARRAY(
@@ -184,6 +190,20 @@ final class PostgresStore private (
             RETURNING name, id, version, value""".query[(Key, Value)].run().map(Claim(_, _))
     }
   }
+
+  // Removes the old outcomes once a minute, or again at once if there may be others. It sets the next time first, so that
+  // the takes go on until then if it fails.
+  private def removeOld(): Unit = {
+    val next = nextRemoval.get
+    if (keepOutcomes.nonEmpty && next.isOverdue() && nextRemoval.compareAndSet(next, 1.minute.fromNow)) {
+      val count = single.connect {
+        sql"""DELETE FROM ${tables.keys} WHERE place = ANY (ARRAY(
+                SELECT place FROM ${tables.keys} WHERE expiry <= $Now ORDER BY expiry LIMIT $MostOutcomes FOR UPDATE SKIP LOCKED
+              ))""".update.run()
+      }
+      if (count == MostOutcomes) nextRemoval.set(next)
+    }
+  }
 }
 
 object PostgresStore {
@@ -194,17 +214,21 @@ object PostgresStore {
     *
     * `keys` and `entries` are the names of the two tables, used exactly as given, case included. Other names make new,
     * empty tables. To keep the data of an application when its names change, first stop its nodes, then rename
-    * the tables and the index, which has the name of the `keys` table with `_wake` added.
+    * the tables and the two indexes, which have the name of the `keys` table with `_wake` and `_expiry` added.
     *
     * `tables` are those of the application, for the aggregates and the views that it keeps in its own ones. What the
     * store has already saved as JSON moves there when it next changes. Stop the nodes that run without a table before
     * you add it, since they can't read what it holds.
+    *
+    * `keepOutcomes` is how long the outcomes of the commands that the application sends with an id are kept, or
+    * `Duration.Inf` to never remove them.
     */
   def apply(
     dataSource: DataSource,
     keys: String = "puredomain_keys",
     entries: String = "puredomain_stream_entries",
-    tables: List[Table[?]] = Nil
+    tables: List[Table[?]] = Nil,
+    keepOutcomes: Duration = 7.days
   ): PostgresStore = {
     val transactor = Transactor(dataSource)
     val own        = Tables(keys, entries)
@@ -212,7 +236,8 @@ object PostgresStore {
     // When several nodes create the tables at the same time, all but one can fail. The second attempt finds the tables.
     try create()
     catch { case NonFatal(_) => create() }
-    new PostgresStore(transactor, own, tables, Map.empty)
+    val keep       = Some(keepOutcomes).collect { case duration: FiniteDuration => duration }
+    new PostgresStore(transactor, own, tables, Map.empty, keep)
   }
 
   // The time of the database in milliseconds, so that the nodes agree on it. Unlike `clock_timestamp()`, it doesn't
@@ -225,6 +250,8 @@ object PostgresStore {
 
   // How many keys a statement changes at most. Postgres takes disproportionately longer with more of them.
   private val MostParts = 50
+
+  private val MostOutcomes = 1000
 
   // The value of a key whose value is in a table of the application. It isn't JSON, so a node that doesn't know this
   // table fails to decode it instead of using the initial state.

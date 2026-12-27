@@ -78,6 +78,47 @@ abstract class PoliciesSpec extends RuntimeSuite {
     }
   }
 
+  test("the outcomes of the commands of a policy are kept while it tries again, and removed by the write that completes its job") {
+    val (store, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
+    val kept                        = new CopyOnWriteArrayList[Int]
+    notices.before = () => {
+      kept.add(store.outcomes): Unit
+      if (notices.told.size < 3) throw new IOException("no mail")
+    }
+    val refunding                   = Runtime(Quick.Refunding, store, transfers, notices)
+    useRuntimes(refunding) {
+      refunding.send(Refund("ann", Ask(10)))
+      eventually((notices.told.size, store.outcomes), (3, 0))
+      assertEquals(kept.asScala.toList, List(1, 1, 1))
+      assertEquals(refunding.query(Refund.transfers("ann")), List("t-ann-10"))
+      // The command of the test, then a send for each attempt, two retries, the start of the last attempt and its end.
+      assertEquals(store.keysOfWrites.size, 8)
+    }
+  }
+
+  test("the outcomes of a policy that matches no case on its last attempt are removed") {
+    val (shared, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
+    val first                        = shared.node()
+    crash(first, Runtime(Refunding, first, transfers, notices))(_.send(Refund("ann", Ask(5))))
+    assertEquals(first.outcomes, 1)
+    useRuntimes(Runtime(Unsure.Refunding, shared.node(), transfers))(eventually(first.outcomes, 0))
+  }
+
+  test("the outcomes of the commands of a dead letter are kept until its replay completes") {
+    val (store, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
+    notices.before = () => throw new IOException("no mail")
+    val refunding                   = Runtime(Quick.Refunding, store, transfers, notices)
+    useRuntimes(refunding) {
+      refunding.send(Refund("ann", Ask(10)))
+      eventually(refunding.deadLetters.size, 1)
+      assertEquals(store.outcomes, 1)
+      notices.before = () => ()
+      assertEquals(refunding.deadLetters.map(refunding.replay), List(true))
+      eventually((notices.told.size, store.outcomes), (4, 0))
+      assertEquals(refunding.query(Refund.transfers("ann")), List("t-ann-10"))
+    }
+  }
+
   test("a capability that keeps its thread's interruption doesn't stop the commands that the policy sends after it") {
     val (transfers, notices) = (FakeTransfers(), FakeNotices())
     transfers.before = (_, _) => Thread.currentThread().interrupt()
@@ -544,16 +585,24 @@ abstract class PoliciesSpec extends RuntimeSuite {
     }
   }
 
-  test("a dead letter whose aggregate its policy doesn't read any more isn't replayed, and stays") {
+  test(
+    "a dead letter whose aggregate its policy doesn't read any more isn't replayed, and stays with the outcomes of its commands until it is dropped"
+  ) {
     val (shared, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
-    transfers.before = (_, _) => throw new IOException("the bank is down")
+    notices.before = () => throw new IOException("no mail")
     val before                       = Runtime(Quick.Refunding, shared, transfers, notices)
-    val after                        = Runtime(Moved.Refunding, shared.node())
-    useRuntimes(before, after) {
+    useRuntimes(before) {
       before.send(Refund("ann", Ask(10)))
-      eventually(after.deadLetters.map(_.aggregate), List("Refund"))
-      assertEquals(after.deadLetters.map(after.replay), List(false))
-      assertEquals(after.deadLetters.map(after.drop), List(true))
+      eventually(before.deadLetters.size, 1)
+      val node  = shared.node()
+      val after = Runtime(Moved.Refunding, node)
+      useRuntimes(after) {
+        eventually(node.calls { case Call.Take => } > 1, true)
+        assertEquals(after.deadLetters.map(after.replay), List(false))
+        assertEquals((after.deadLetters.map(_.aggregate), shared.outcomes), (List("Refund"), 1))
+        assertEquals(after.deadLetters.map(after.drop), List(true))
+        assertEquals(shared.outcomes, 0)
+      }
     }
   }
 

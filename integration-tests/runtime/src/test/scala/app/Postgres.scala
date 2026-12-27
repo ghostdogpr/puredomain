@@ -23,25 +23,26 @@ trait Postgres extends munit.FunSuite with Stores {
 
   def open(): () => PostgresStore = {
     val schema = Postgres.schema()
-    () => connect(Postgres.pool(schema, isolation))
+    () => newStore(newPool(schema))
   }
 
   // A store whose tables exist, for a role that can only read and write them.
   protected def openAsWriter(): PostgresStore = {
     val schema = Postgres.schema()
-    connect(Postgres.pool(schema, isolation)): Unit
-    connect(Postgres.pool(schema, isolation, options = Some(s"-c role=${Postgres.writer(schema)}")))
+    newStore(newPool(schema)): Unit
+    newStore(newPool(schema, options = Some(s"-c role=${Postgres.writer(schema)}")))
   }
 
   // Two stores. The connections of the second one search its own schema, then that of the first one.
   protected def openInFrontOfAnother(): (PostgresStore, PostgresStore) = {
     val (first, second) = (Postgres.schema(), Postgres.schema())
-    (connect(Postgres.pool(first, isolation)), connect(Postgres.pool(s"$second,$first", isolation)))
+    (newStore(newPool(first)), newStore(newPool(s"$second,$first")))
   }
 
-  private def connect(pool: HikariDataSource): PostgresStore = {
+  protected def newPool(schema: String = Postgres.schema(), options: Option[String] = None): DataSource = {
+    val pool = Postgres.pool(schema, isolation, options)
     pools.add(pool): Unit
-    newStore(pool)
+    pool
   }
 
   // The value of `synchronous_commit` when each write of `run` that changes a key commits. They share a connection, on

@@ -46,6 +46,7 @@ class CommandsSpec extends munit.FunSuite {
     assertEquals(runtime.send(Account(alice, Command.Withdraw(5)), id = "1"), Left(Insufficient(alice, 0)))
     assertEquals(runtime.send(Account(alice, Command.Deposit(10)), id = "2"), Right(10))
     assertEquals(runtime.send(Account(alice, Command.Deposit(10)), id = "2"), Right(10))
+    runtime.advance(1000.days)
     assertEquals(runtime.send(Account(alice, Command.Withdraw(5)), id = "1"), Left(Insufficient(alice, 0)))
     assertEquals(runtime.state(Account, alice), Account.State(10, open = true))
   }

@@ -72,7 +72,7 @@ object Transfer extends Transaction(Account) {
 val Bank = Model(Account, Transfer)
 ```
 
-Pass the fields of `Command` to `Transfer`. If Alice has 10, `Abort { bank.send(Transfer(alice, AccountId("bob"), 4), id = "req-7") }` returns `Right(6)`, her remaining balance. You can [retry](#retrying-a-request) with the same id without paying Bob twice.
+Pass the fields of `Command` to `Transfer`. If Alice has 10, `Abort { bank.send(Transfer(alice, AccountId("bob"), 4), id = "req-7") }` returns `Right(6)`, her remaining balance. While the store keeps the outcome, you can [retry](#retrying-a-request) with the same id without paying Bob twice.
 
 Only the account's own commands can change it. You can read the updated balance with `payer.state.balance` and check an [aggregate rule](./aggregates.md#reusable-rules) with `payer.ensure(rule)`. Pass the [context](./aggregates.md#identity-and-context) to `handle` or `ensure` as a second argument if needed.
 
@@ -94,9 +94,17 @@ Suppose Ann tried to check out an empty order, then added tea. What happens if t
 | Ann sends `CheckOut` with a fresh id | The shop decides the command against the current order. |
 | Bob uses `req-7`, or Ann uses it for a different command | The runtime rejects the request with `IdReuse`. |
 
-The runtime stores the outcome of each identified command on that instance. These records don't expire. Order 43 can use `req-7` independently of order 42. Without a command id, every call is a new request.
+The runtime stores the outcome of each identified command on that instance. Order 43 can use `req-7` independently of order 42. Without a command id, every call is a new request.
 
 On a retry, PureDomain compares the command and context with the saved ones. Each matches if it's equal with Scala's `==` or has the same JSON. When both match, the runtime returns the original reply or rejection without applying the command again.
+
+Each store decides how long to keep the outcome. `Store.inMemory()` and `TestRuntime` keep it indefinitely. By default, `PostgresStore` keeps it for 7 days from the first send. It removes expired outcomes about once a minute while a runtime uses it.
+
+Once the store removes the outcome, PureDomain treats the id as new and decides the command against the current state. The same command can take effect twice, and a different command or context no longer causes `IdReuse`.
+
+With `import scala.concurrent.duration.*`, use `PostgresStore(pool, keepOutcomes = 30.days)` for 30 days. Each outcome keeps the limit set when it was saved. Setting `keepOutcomes = Duration.Inf` stops cleanup on that server and gives new outcomes no time limit.
+
+`keepOutcomes` doesn't apply to commands a policy sends. The runtime keeps their outcomes while the policy retries the event and while you can replay it as a [dead letter](./policies.md#dead-letters). It removes them when the policy finishes handling the event or you drop the dead letter.
 
 ## Concurrent commands
 
@@ -135,7 +143,7 @@ The direct runtime throws a `RuntimeFailure` when it can't complete an operation
 | `RebuildInProgress` | [The view is being built](./events-and-views.md#while-the-view-is-being-built). Retry the read later. |
 
 ::: warning Retrying after a store failure
-The store may have saved the command before the connection failed. If you supplied an id, retry with the same command, context and id. Without an id, retrying `AddItem` can add the same boxes twice.
+The store may have saved the command before the connection failed. If you supplied an id, retry with the same command, context and id [while the store keeps the outcome](#retrying-a-request). Without an id, retrying `AddItem` can add the same boxes twice.
 :::
 
 A `send` whose thread is interrupted while it waits for [its turn](#concurrent-commands) throws an `InterruptedException`, and the command isn't applied.
@@ -168,10 +176,12 @@ By default, `PostgresStore` uses `puredomain_keys` and `puredomain_stream_entrie
 PostgresStore(pool, keys = "tbl_key", entries = "tbl_stream_entry")
 ```
 
-The store preserves case. Set the schema on the JDBC connection. Passing `keys = "shop.tbl_key"` creates a table named `shop.tbl_key` in the current schema, including the dot. The index on the keys table takes its name from that table with `_wake` appended, so this example creates `tbl_key_wake`.
+The two indexes take the name of the keys table with `_wake` and `_expiry` appended. This example creates `tbl_key_wake` and `tbl_key_expiry`.
+
+The store preserves case. Set the schema on the JDBC connection. Passing `keys = "shop.tbl_key"` creates a table named `shop.tbl_key` in the current schema, including the dot.
 
 ::: warning Renaming an existing store
-Changing these arguments doesn't move any data. The store creates empty tables for names it can't find. To keep your data, stop every server, rename the tables and the index in Postgres, then restart all servers with the new names.
+Changing these arguments doesn't move any data. The store creates empty tables for names it can't find. To keep your data, stop every server, rename the tables and both indexes in Postgres, then restart all servers with the new names.
 :::
 
 ### Using your own tables

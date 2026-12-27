@@ -213,6 +213,34 @@ abstract class StoreSpec extends RuntimeSuite {
     assertEquals(takeSoon(take(store, short)()), Claim(short, Value(4L, Some("1"))))
   }
 
+  test("a write removes the keys with a name, which are then new, unless it conflicts") {
+    val store                                       = open()()
+    val (other, before, after)                      = (key("other"), key("a"), key("z"))
+    // More than a store may remove or change at once.
+    val group                                       = (1 to 120).map(n => key("group", n.toString)).toSet
+    def write(remove: Key, changes: (Key, Change)*) = store.write(changes.toMap, remove = Some(remove.name))
+    def fill()                                      =
+      assert(store.write((group + other).map(_ -> Change(expect = Some(0L), put = Some("1"), wake = Some(Wake.Start))).toMap))
+    def left                                        = store.get(group).size
+    fill()
+    List(before, after).foreach(at => assert(!write(key("group"), at -> Change(expect = Some(1L)), one -> Change(put = Some("1")))))
+    assert(!write(key("group"), before -> Change(put = Some("1")), after -> Change(expect = Some(1L))))
+    val many                                        = (1 to 120).map(n => key("one", n.toString) -> Change(expect = Some(0L), put = Some("1")))
+    List(before, after).foreach(at => assert(!write(key("group"), (at -> Change(expect = Some(1L))) +: many*)))
+    assertEquals((left, store.get(Set(one, before))), (120, Map.empty))
+    assert(write(key("group"), before -> Change(expect = Some(0L), put = Some("1")), after -> Change(expect = Some(0L))))
+    assertEquals((left, store.get(Set(before)).size, store.list(key("group").name, None, 10)), (0, 1, Vector.empty))
+    assertEquals(take(store, key("group"))(), None)
+    assertEquals(store.get(Set(other)), Map(other -> Value(1L, Some("1"))))
+    assert(write(other))
+    fill()
+    assert(write(key("group")))
+    assert(write(key("group")))
+    assertEquals((left, store.get(Set(other)).size), (0, 1))
+    assert(write(other, many*))
+    assertEquals((store.get(Set(other)), store.get(many.map(_._1).toSet).size), (Map.empty, 120))
+  }
+
   test("a key is taken once its wake time has come, which starting it keeps and which can be made sooner, replaced or removed") {
     val store            = open()()
     def takeOne          = take(store, one)()

@@ -72,10 +72,15 @@ private[runtime] object Task {
 
     // If entries were added meanwhile, it continues at once with them. Returns false if another runtime has taken the
     // task, or if a key of `others` doesn't have the expected version.
-    def finish(deadlines: Vector[Deadline] = Vector.empty, delay: Option[FiniteDuration] = None, others: Map[Key, Change] = Map.empty): Boolean =
-      store.write(others ++ completion(deadlines, delay)) || {
+    def finish(
+      deadlines: Vector[Deadline] = Vector.empty,
+      delay: Option[FiniteDuration] = None,
+      others: Map[Key, Change] = Map.empty,
+      remove: Option[String] = None
+    ): Boolean =
+      store.write(others ++ completion(deadlines, delay), remove) || {
         lease.proceed()
-        store.write(others ++ completion(deadlines, delay, isLast = false))
+        store.write(others ++ completion(deadlines, delay, isLast = false), remove)
       }
 
     def giveUp(attempts: Int, error: String): Option[Turn] = {

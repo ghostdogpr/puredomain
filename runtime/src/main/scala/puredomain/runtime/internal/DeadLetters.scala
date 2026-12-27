@@ -29,17 +29,19 @@ final private[runtime] class DeadLetters(store: Store, policies: List[String]) {
   }
 
   def replay(letter: DeadLetter, tasks: Map[String, Task]): Boolean =
-    remove(letter)(kept => tasks.get(kept.task.name).map(_.delivery(kept.task.id, Vector(Records.job.encode(kept.job)))))
+    remove(letter) { (kept, removal) =>
+      tasks.get(kept.task.name).exists(task => store.write(removal ++ task.delivery(kept.task.id, Vector(Records.job.encode(kept.job)))))
+    }
 
-  def drop(letter: DeadLetter): Boolean = remove(letter)(_ => Some(Map.empty))
+  def drop(letter: DeadLetter): Boolean = remove(letter) { (kept, removal) =>
+    store.write(removal, remove = Some(Records.receiptsOf(kept.job)))
+  }
 
   // A letter only changes when it is removed, so a conflict means that another call has just removed it.
-  private def remove(letter: DeadLetter)(others: Letter => Option[Map[Key, Change]]): Boolean = {
+  private def remove(letter: DeadLetter)(write: (Letter, Map[Key, Change]) => Boolean): Boolean = {
     val key = keyOf(Records.name(letter.id))
     store.get(Set(key)).get(key).exists { value =>
-      letterIn(Some(value)).flatMap(others).exists { others =>
-        store.write(others + (key -> Change(expect = Some(value.version), put = Some(Records.letter.encode(None)))))
-      }
+      letterIn(Some(value)).exists(write(_, Map(key -> Change(expect = Some(value.version), put = Some(Records.letter.encode(None))))))
     }
   }
 

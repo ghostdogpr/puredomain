@@ -71,6 +71,9 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
   private def wake(keys: java.util.Set[Key]): Unit =
     shared.write(keys.asScala.map(_ -> Change(wake = Some(Wake.Set(Some(Duration.Zero))))).toMap): Unit
 
+  // How many of the outcomes that this node saved, or found already saved, still exist.
+  def outcomes: Int = shared.get(keysOfWrites.flatten.filter(_.name.startsWith("[\"receipt\"")).toSet).size
+
   override def withFormats(formats: Formats[?, ?]): Store = {
     shared = shared.withFormats(formats)
     this
@@ -85,12 +88,12 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
 
   def list(name: String, after: Option[String], limit: Int): Vector[String] = reach(Call.Rebuild)(shared.list(name, after, limit))
 
-  def write(changes: Map[Key, Change]): Boolean =
+  def write(changes: Map[Key, Change], remove: Option[String]): Boolean =
     try {
       writes.add(changes.keySet): Unit
       val call = callOf(changes)
       reach(callOn(changes.keySet, call)) {
-        val isDone = shared.write(changes)
+        val isDone = shared.write(changes, remove)
         if (isDone)
           changes.foreach {
             case (key, Change(wake = Some(Wake.Set(delay)))) if !isKept(key, delay) =>

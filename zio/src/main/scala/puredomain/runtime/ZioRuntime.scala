@@ -77,7 +77,7 @@ object ZioRuntime {
     /**
       * Sends `request` once. If it is sent again to the same instance with the same `id` and the same context, it isn't
       * applied again and has the same outcome. If the `id` was used for another command or with another context, it
-      * fails with an [[IdReuse]].
+      * fails with an [[IdReuse]]. The `id` is new again once the store removes the outcome.
       */
     def send[D <: Handler, E, A, C](request: Request[D, E, A], context: C, id: String)(
       using @unused listed: Model.Lists[G, D],
