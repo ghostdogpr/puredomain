@@ -49,7 +49,7 @@ Look beyond the types the application reads on startup. A customer might retry a
 | A [command sent with an id](./runtime.md#retrying-a-request) | Retry both an accepted request and a rejected one. The runtime looks up the saved rejection by type name, so removing or renaming that type breaks the retry. |
 | A view's values | Check that you can still read existing values or [rebuild the view](./events-and-views.md#adding-or-changing-a-view). Rebuilding requires a history for every source. |
 | A [deadline](./time-and-deadlines.md#when-the-deadline-arrives) | The stored command and context must still decode. The rules in the version that runs the command decide what happens. |
-| A policy waiting to retry, or a [dead letter](./policies.md#dead-letters) | Check that the policy can still handle the old event. Keep the [suffixes of its keys](./policies.md#keeping-keys-stable) and the commands that it sends with each key. |
+| A policy waiting to retry, or a [dead letter](./policies.md#dead-letters) | Check that the policy can still handle the old event. Keep [keys for capability calls](./policies.md#keeping-keys-stable) stable. For each instance or transaction, repeat earlier commands in the same order with their original contexts. If a command or context still differs on replay, the runtime refuses the send again. |
 
 ## Rolling out a change
 

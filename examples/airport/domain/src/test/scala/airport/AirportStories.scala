@@ -23,7 +23,7 @@ final class FakeNotifications extends Notifications {
   def push(to: Passenger, flight: FlightNumber, notice: Notice)(using call: CallKey): Unit = {
     calls += 1
     if (unreachable(to)) throw new IllegalStateException(s"${to.name} can't be reached")
-    deliveries.getOrElseUpdate(call.key, (to, notice)): Unit
+    deliveries.getOrElseUpdate(call(to.name).key, (to, notice)): Unit
   }
 
   def to(passenger: Passenger): List[Notice] = deliveries.values.collect { case (`passenger`, notice) => notice }.toList

@@ -109,12 +109,10 @@ class TransactionsSpec extends munit.FunSuite {
     assertEquals(runtime.state(Account, ann).balance, 4)
   }
 
-  test("a policy that sends the same transaction twice without a key of its own gives up at once") {
+  test("a policy that sends equal transactions applies each of them") {
     val runtime = TestRuntime(Model(Refund, Account, Share)(Twice))
     runtime.send(Refund("ann", Refund.Command.Ask(1)))
-    assertEquals(runtime.state(Account, ann).balance, 2)
-    assertEquals(runtime.deadLetters.map(_.attempts), List(1))
-    assert(runtime.deadLetters.forall(_.error.contains("Twice sends two commands to Share with the key Twice/")), runtime.deadLetters)
+    assertEquals((runtime.state(Account, ann).balance, runtime.deadLetters), (2, Nil))
   }
 
   test("a transaction can't run in a model that doesn't list one of its aggregates, nor a policy in one that doesn't list its transaction") {
@@ -180,7 +178,6 @@ private object Twice extends Policy(Share) {
     case (customer, Refund.Event.Asked(amount)) =>
       val share = Share(amount, List(AccountId(customer)))
       send(share)
-      send(share)(using key("second"))
       send(share)
   }
 }

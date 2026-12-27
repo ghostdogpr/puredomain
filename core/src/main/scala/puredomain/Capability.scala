@@ -19,8 +19,8 @@ import scala.reflect.ClassTag
   * An implementation returns the outcomes that the policy handles, such as a declined card, as values. When it throws,
   * the runtime tries the event again later, unless the policy catches the exception. The runtime waits for each call,
   * so an implementation must also throw when its provider takes too long. When a method is called again with the same
-  * [[CallKey]], it must return the original result. If its provider can't do this, call it from a policy with
-  * `Retries.none`.
+  * arguments and [[CallKey]], it must return the original result. If its provider can't do this, call it from a policy
+  * with `Retries.none`.
   */
 trait Capability[T](using tag: ClassTag[T]) extends caps.Pure {
   private[puredomain] def implementationClass: Class[?] = tag.runtimeClass

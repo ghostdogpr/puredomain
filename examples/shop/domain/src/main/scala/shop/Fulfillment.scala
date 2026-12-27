@@ -38,8 +38,7 @@ object Fulfillment extends Policy(Payments, Inventory, Order, Delivery) {
           Payments.charge(order, customer, total) match {
             case Payment.Charged(id)      =>
               // The order can be cancelled before the bank answers.
-              if (send(Order(order, Pay(id)), customer).isLeft)
-                Payments.refund(id)(using key("refund"))
+              if (send(Order(order, Pay(id)), customer).isLeft) Payments.refund(id)
             case Payment.Declined(reason) =>
               send(Order(order, Cancel(reason)), customer)
           }
