@@ -99,14 +99,14 @@ final class PostgresStore private (
     val commitsItself = puts.isEmpty && keys.sizeIs <= MostParts && later.forall(_._2.expect.isEmpty)
     if (commitsItself) single.connect(run(keys, remove))
     else
-      boundary(transactor.transact {
-        if (!(keys.grouped(MostParts).forall(run(_)) && run(Nil, remove))) break(false)
-        puts.foreach { put =>
-          try put.rows.write(put.id, put.text)
-          catch { case NonFatal(error) if hasState(error)(state => RefusalClasses(state.take(2))) => throw CodecFailure(error) }
-        }
-        true
-      })
+      // The commit is included, since it checks the deferred constraints.
+      try
+        boundary(transactor.transact {
+          if (!(keys.grouped(MostParts).forall(run(_)) && run(Nil, remove))) break(false)
+          puts.foreach(put => put.rows.write(put.id, put.text))
+          true
+        })
+      catch { case NonFatal(error) if hasState(error)(state => RefusalClasses(state.take(2))) => throw CodecFailure(error) }
   }
 
   // Changes `keys` and removes those called `remove` in one statement. Returns false if one of `keys` doesn't have the
