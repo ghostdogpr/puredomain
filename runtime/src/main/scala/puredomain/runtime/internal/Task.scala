@@ -6,10 +6,8 @@ import puredomain.runtime.Store
 import puredomain.runtime.Store.*
 import puredomain.runtime.internal.Records.{Deadline, GiveUp, Progress}
 
-// What a runtime does in the background for a key when its wake time comes. The work that can take long `runsApart`, on
-// its own thread.
+// What a runtime does in the background for a key when its wake time comes.
 private[runtime] trait Work {
-  def runsApart: Boolean
   def describe: String -> String
   def run(store: Store, lease: Leases#Lease): Unit
 }
@@ -17,9 +15,9 @@ private[runtime] trait Work {
 // The background work of a view, a policy or the deadlines, for one aggregate. Each instance has a stream of entries to
 // process, and a key with the progress in this stream, whose wake time says when to continue.
 //
-// A task that `runsApart` processes one entry at a time. A task that reads streams that it doesn't own, such as the
-// histories of the instances, gives their name as `shared`, and never adds or removes entries.
-private[runtime] class Task(names: List[String], val runsApart: Boolean, shared: Option[String] = None)(val describe: String -> String)(
+// A turn processes at most `limit` entries. A task that reads streams that it doesn't own, such as the histories of the
+// instances, gives their name as `shared`, and never adds or removes entries.
+private[runtime] class Task(names: List[String], private val limit: Int, shared: Option[String] = None)(val describe: String -> String)(
   body: Task.Turn -> Unit
 ) extends Work {
   // The names of its keys sort after those of the state and of the history, so that a store that writes keys in order
@@ -28,14 +26,12 @@ private[runtime] class Task(names: List[String], val runsApart: Boolean, shared:
   private val streams    = shared.getOrElse(Records.name("stream", names*))
   private val ownsStream = shared.isEmpty
 
-  private val limit = if (runsApart) 1 else Task.Most
-
   // The changes that wake the task for the instance `id`, and add `entries` to its stream unless it is a shared one. If
   // a turn is running, it sees the new entries when it ends.
   def delivery(id: String, entries: Vector[String], wake: Wake = Wake.Start): Map[Key, Change] =
     Map(Key(name, id) -> Change(wake = Some(wake))) ++ Option.when(ownsStream)(Key(streams, id) -> Change(append = entries))
 
-  def run(store: Store, lease: Leases#Lease): Unit = turn(store, lease.claim, lease).foreach(body)
+  def run(store: Store, lease: Leases#Lease): Unit = turn(store, lease.accept(), lease).foreach(body)
 
   // `lease` is the one of the work that runs, which isn't always this task.
   def turn(store: Store, claim: Claim, lease: Leases#Lease): Option[Task.Turn] = {
@@ -84,7 +80,7 @@ private[runtime] object Task {
 
     def giveUp(attempts: Int, error: String): Option[Turn] = {
       val nextProgress = progress.copy(failures = 0, giveUp = Some(GiveUp(attempts, error)))
-      lease.put(Records.progress.encode(nextProgress)).map(new Turn(task, store, _, lease, nextProgress, next))
+      lease.put(claim, Records.progress.encode(nextProgress)).map(new Turn(task, store, _, lease, nextProgress, next))
     }
 
     def retry(delay: FiniteDuration): Unit =

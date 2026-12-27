@@ -100,7 +100,7 @@ abstract class TransactionsSpec extends RuntimeSuite {
     }
   }
 
-  test("a transaction that waits for an instance doesn't hold back the scheduled commands of another one") {
+  test("a transaction that waits for an instance only holds back the scheduled commands of those that it uses") {
     val (store, gate) = (newStore(), new Gate)
     val (alarms, own) = (Runtime(AlarmPairs, store), Runtime(AlarmPairs, store.node()))
     val set           = Alarm.Command.Set(early = false, after = puredomain.hours(1))
@@ -111,12 +111,14 @@ abstract class TransactionsSpec extends RuntimeSuite {
       gate.waitUntilReached()
       val both  = start(alarms.send(BothAlarms("b", "a", "bob")))
       waitUntilParked(both.thread)
-      own.send(Alarm("a", Alarm.Command.Set(early = false)), "ann")
-      eventually(alarms.read(Rings("a")), List("ann"))
+      List("a", "c").foreach(id => own.send(Alarm(id, Alarm.Command.Set(early = false)), "ann"))
+      eventually(alarms.read(Rings("c")), List("ann"))
+      assertEquals(alarms.read(Rings("a")), Nil)
       assert(!both.result.isDone)
       gate.open()
       first.get(10, SECONDS)
       both.result.get(10, SECONDS)
+      eventually(alarms.read(Rings("a")), List("ann"))
     }
   }
 

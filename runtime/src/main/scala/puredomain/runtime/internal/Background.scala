@@ -5,22 +5,22 @@ import java.util.concurrent.TimeUnit.NANOSECONDS
 
 import scala.concurrent.duration.FiniteDuration
 
-// Runs the background work of a runtime until it is closed: its steps on one virtual thread, and what must not
-// wait for them on others, such as each handling of a policy.
+// Runs the background work of a runtime until it is closed: its steps on one virtual thread, and each task on
+// its own one.
 final private[runtime] class Background {
   import Background.*
 
   @volatile private var running = true
   private var threads           = Set.empty[Thread]
-  // Has a permit for each handling that ended since the last step started. A step can't use one up by accident while it
-  // waits for something else, as it could with `unpark`.
+  // Has a permit for each task that ended since the last step started. A step can't use one up by accident while it waits
+  // for something else, as it could with `unpark`.
   private val ends              = new Semaphore(0)
 
-  // Runs `step` until `close`, each time after the delay that the previous one returned, or sooner if a handling ends.
+  // Runs `step` until `close`, each time after the delay that the previous one returned, or sooner if a task ends.
   def start(step: () => FiniteDuration): Unit = repeat("puredomain-runtime", ends)(step)
 
-  // It checks `running` before it waits, since a store can swallow the interruption of `close`. Any other interruption,
-  // such as one that a view leaves, only ends the wait.
+  // It checks `running` before it waits, since a store can swallow the interruption of `close`. Any other interruption
+  // only ends the wait.
   def repeat(name: String, wakes: Semaphore = new Semaphore(0))(step: () => FiniteDuration): Unit = fork(name) { () =>
     while (running)
       try {
@@ -30,9 +30,9 @@ final private[runtime] class Background {
       } catch { case _: InterruptedException => () }
   }
 
-  // Wakes the steps at the end, since the next event of the same instance may wait for this one.
-  def startApart(handling: () => Unit): Unit = fork("puredomain-task") { () =>
-    try handling()
+  // Wakes the steps at the end, since other work may wait for the place of this task.
+  def startTask(task: () => Unit): Unit = fork("puredomain-task") { () =>
+    try task()
     finally ends.release()
   }
 
@@ -78,8 +78,9 @@ final private[runtime] class Background {
     if (!running) throw new InterruptedException("The runtime was closed.")
   }
 
-  // Work that fails because the runtime is closing isn't logged.
-  def log(message: => String, error: Throwable): Unit = if (running) logger.log(System.Logger.Level.ERROR, message, error)
+  // On its own thread, since a logger can block or throw. Work that fails because the runtime is closing isn't logged.
+  def log(message: => String, error: Throwable): Unit =
+    fork("puredomain-log")(() => logger.log(System.Logger.Level.ERROR, message, error))
 }
 
 private object Background {
