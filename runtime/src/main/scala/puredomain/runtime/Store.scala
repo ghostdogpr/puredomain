@@ -10,14 +10,15 @@ import scala.concurrent.duration.FiniteDuration
   * The rest of this documentation is for those who write a store.
   *
   * A store keeps keys. A key has a value or a stream of entries. A key without a stream can also have a wake time, even
-  * before it has a value, and `take` can find it from that time on. The names and the ids of the keys, the values and
-  * the entries are JSON texts. The store must give them back exactly as they were.
+  * before it has a value, and `take` can find it from that time on. It then also has a due time, since when its work
+  * waits, which `lag` reads. The names and the ids of the keys, the values and the entries are JSON texts. The store must
+  * give them back exactly as they were.
   *
   * A key also has a version, which starts at 0. Each value that is put, each entry that is appended and each take adds
   * 1 to it, and nothing else changes it. The version of a stream is therefore the position of its last entry.
   *
-  * A key that is removed is as if it had never been written: its version is 0 again, and it has no value and no wake
-  * time. Only keys with a value are removed, and never streams.
+  * A key that is removed is as if it had never been written: its version is 0 again, and it has no value, no wake
+  * time and no due time. Only keys with a value are removed, and never streams.
   *
   * Each operation is atomic, blocks until it is done and sees every write that was done before it. An operation that
   * fails throws a [[StoreFailure]]. It may have been done all the same, such as when the connection is lost before the
@@ -60,10 +61,17 @@ trait Store {
 
   /**
     * Finds at most `limit` keys with one of `names` whose wake time has come, each of them once, and moves this time to
-    * the end of `lease`, which starts now. It can choose any such keys, and find a key some time after its wake time. It
-    * can also return fewer keys than there are, or even none, as long as it finds each one in the end.
+    * the end of `lease`, which starts now. Their due time stays as it is. It can choose any such keys, and find a key
+    * some time after its wake time. It can also return fewer keys than there are, or even none, as long as it finds each
+    * one in the end.
     */
   def take(names: Set[String], lease: FiniteDuration, limit: Int): Vector[Claim]
+
+  /**
+    * How long ago the earliest due time of the keys with one of `names` was, by the clock of the store, or 0 if it hasn't
+    * come yet or if there is none. It never makes a write or a take wait.
+    */
+  def lag(names: Set[String]): FiniteDuration
 
   /**
     * The store that a runtime uses instead of this one, for a store that needs more than the texts of the values. The
@@ -122,23 +130,30 @@ object Store {
   )
 
   /**
-    * How to change a wake time. A delay starts now, by the clock of the store, and is never negative.
+    * How to change the wake time and the due time of a key. A delay starts now, by the clock of the store, and can be
+    * negative.
     */
   enum Wake {
 
     /**
-      * Sets the wake time to now, unless the key already has one.
+      * Sets both times to now, unless the key already has them.
       */
     case Start
 
     /**
-      * Sets the wake time to the end of `delay`, unless the key already has an earlier one.
+      * Sets each of the two times to the end of `delay`, unless the key already has an earlier one.
       */
     case Advance(delay: FiniteDuration)
 
     /**
-      * Sets the wake time to the end of `delay`, or removes it if there is no delay.
+      * Sets both times to the end of `delay`, or removes them if there is no delay. The wake time is never set before
+      * now. The due time is never set before the one that the key has, or before now if it has none.
       */
     case Set(delay: Option[FiniteDuration])
+
+    /**
+      * Sets the wake time to the end of `delay`, and the due time too if the key has none.
+      */
+    case Postpone(delay: FiniteDuration)
   }
 }

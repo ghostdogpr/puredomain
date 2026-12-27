@@ -25,7 +25,10 @@ final private[runtime] class Jobs[I, Ev](
   private val onFailure = source.handlers(policy.onFailure)
 
   val task: Task =
-    new Task(List("policy", name, source.name), limit = 1)(id => s"$name's handling of an event of ${source.name} $id")(handle)
+    new Task(policy, List("policy", name, source.name), limit = 1)(
+      id => s"$name's handling of an event of ${source.name} $id",
+      text => Records.job.decode(text).time
+    )(handle)
 
   def matches(event: (I, Ev)): Boolean = on.exists(_(event)(Jobs.Check))
 

@@ -1,7 +1,7 @@
 package puredomain.runtime
 
 import scala.collection.immutable.{TreeMap, TreeSeqMap}
-import scala.concurrent.duration.FiniteDuration
+import scala.concurrent.duration.{DurationLong, FiniteDuration}
 
 import puredomain.runtime.Store.*
 
@@ -34,13 +34,8 @@ final private[puredomain] class InMemoryStore(clock: () -> Long) extends Store {
       }
       data = changes.foldLeft(rest) {
         case (current, (key, change)) =>
-          val time = current.wakes.get(key)
-          val next = change.wake match {
-            case None                      => time
-            case Some(Wake.Start)          => time.orElse(Some(now))
-            case Some(Wake.Advance(delay)) => Some(time.fold(now + delay.toMillis)(_.min(now + delay.toMillis)))
-            case Some(Wake.Set(delay))     => delay.map(now + _.toMillis)
-          }
+          val times = current.wakes.get(key)
+          val next  = change.wake.fold(times)(Times.after(times, _, now))
           Data(current.cells.updated(key, current.cell(key).write(change)), next.fold(current.wakes - key)(current.wakes.updated(key, _)))
       }
     }
@@ -49,21 +44,26 @@ final private[puredomain] class InMemoryStore(clock: () -> Long) extends Store {
 
   def take(names: Set[String], lease: FiniteDuration, limit: Int): Vector[Claim] = synchronized {
     val now    = clock()
-    val due    = data.wakes.iterator.filter((key, time) => time <= now && names.contains(key.name)).toVector.sortBy(_._2)
-    val claims = due.take(limit).map { (key, _) =>
-      val value = data.cell(key).value
-      Claim(key, value.copy(version = value.version + 1))
+    val ready  = data.wakes.iterator.filter((key, times) => times.wake <= now && names.contains(key.name)).toVector.sortBy(_._2.wake)
+    var next   = data
+    val claims = ready.take(limit).map { (key, times) =>
+      val cell  = next.cell(key)
+      val value = cell.value.copy(version = cell.value.version + 1)
+      // Moves the key after those that are ready at the same time, so that one that is always ready doesn't hold them back.
+      next = Data(next.cells.updated(key, cell.copy(value = value)), (next.wakes - key).updated(key, times.copy(wake = now + lease.toMillis)))
+      Claim(key, value)
     }
-    data = claims.foldLeft(data) {
-      // Moves the key after those that are due at the same time, so that one that is always due doesn't hold them back.
-      case (current, Claim(key, value)) =>
-        Data(current.cells.updated(key, current.cell(key).copy(value = value)), (current.wakes - key).updated(key, now + lease.toMillis))
-    }
+    data = next
     claims
   }
 
+  def lag(names: Set[String]): FiniteDuration = {
+    val now = clock()
+    data.wakes.iterator.collect { case (key, times) if names.contains(key.name) => now - times.due }.foldLeft(0L)(_.max(_)).millis
+  }
+
   // The earliest wake time, which is in the past if a key can be taken now.
-  def nextWake: Option[Long] = data.wakes.valuesIterator.minOption
+  def nextWake: Option[Long] = data.wakes.valuesIterator.map(_.wake).minOption
 }
 
 private[puredomain] object InMemoryStore {
@@ -83,10 +83,27 @@ private[puredomain] object InMemoryStore {
       entries.drop(entries.headOption.fold(0L)(first => position - first.position + 1).max(0L).min(entries.size).toInt)
   }
 
+  final private case class Times(wake: Long, due: Long)
+
+  private object Times {
+    def after(current: Option[Times], change: Wake, now: Long): Option[Times] = {
+      def endOf(delay: FiniteDuration): Long = now + delay.toMillis
+      def orElse(time: Long): Times          = current.getOrElse(Times(time, time))
+      change match {
+        case Wake.Start           => Some(orElse(now))
+        case Wake.Advance(delay)  =>
+          val (end, times) = (endOf(delay), orElse(endOf(delay)))
+          Some(Times(times.wake.min(end), times.due.min(end)))
+        case Wake.Set(delay)      => delay.map(endOf).map(end => Times(end.max(now), end.max(orElse(now).due)))
+        case Wake.Postpone(delay) => Some(orElse(endOf(delay)).copy(wake = endOf(delay)))
+      }
+    }
+  }
+
   private given Ordering[Key] = Ordering.by(key => (key.name, key.id))
 
   // A TreeSeqMap keeps the keys in the order in which they were added, so that a test always runs in the same order.
-  final private case class Data(cells: TreeMap[Key, Cell], wakes: TreeSeqMap[Key, Long]) {
+  final private case class Data(cells: TreeMap[Key, Cell], wakes: TreeSeqMap[Key, Times]) {
     def cell(key: Key): Cell = cells.getOrElse(key, Cell.Empty)
   }
 }

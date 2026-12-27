@@ -38,14 +38,20 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
   // Sends the commands that the instances schedule. It takes its turn before it reads them, since the command that runs
   // can schedule others.
   private val firing: Task =
-    new Task(List("scheduled", name), Task.Most)(id => s"A command scheduled by $name $id")(fire) {
+    new Task(aggregate, List("scheduled", name), Task.Most)(
+      id => s"A command scheduled by $name $id",
+      // Any of the entries that aren't read may be the oldest, so this keeps the due time.
+      _ => 0L
+    )(fire) {
       override def run(store: Store, lease: Leases#Lease): Unit =
         queues.run(Set(Key(content, lease.key.id)))(super.run(store, lease))
     }
 
   // What to write for the commands that the instance `id` schedules, if there are any.
   private def deliver(id: String)(deadlines: Vector[Deadline]): Option[Map[Key, Change]] =
-    delayTo(deadlines).map(delay => firing.delivery(id, deadlines.map(Records.deadline.encode), Wake.Advance(delay)))
+    deadlines.minByOption(_.due).map { first =>
+      firing.delivery(id, deadlines.map(Records.deadline.encode), Wake.Advance(Task.delay(first.due - clock())))
+    }
 
   def tasks: List[Task] = firing :: folds.map(_.task) ++ jobs.map(_.task)
 
@@ -75,21 +81,16 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
           val request = aggregate.request(id, command)
           val attempt = decide(turn.id, request, context, last = None)
           val waiting = others ++ attempt.members.flatMap(_.deadlines)
-          if (new Sending(turn.id, request, context, None).save(attempt, turn.completion(waiting, delayTo(waiting))).isEmpty) turn.release(): Unit
+          if (new Sending(turn.id, request, context, None).save(attempt, turn.completion(waiting)).isEmpty) turn.release(): Unit
         } catch {
           case error: StoreFailure         => throw error
           case error: Throwable if !isTest =>
             turn.lease.proceed()
             background.log(s"The command ${first.command} scheduled by $name ${turn.id} failed. It is tried again in $lease.", error)
-            finish(turn, others :+ first.copy(due = clock() + lease.toMillis))
+            turn.finish(others :+ first.copy(due = clock() + lease.toMillis, isRetry = true)): Unit
         }
-      case deadlines                                              => finish(turn, deadlines)
+      case deadlines                                              => turn.finish(deadlines): Unit
     }
-
-  private def finish(turn: Task.Turn, deadlines: Vector[Deadline]): Unit = turn.finish(deadlines, delayTo(deadlines)): Unit
-
-  private def delayTo(deadlines: Vector[Deadline]): Option[FiniteDuration] =
-    deadlines.minByOption(_.due).map(first => Task.delay(first.due - clock()))
 
   def callOf(context: aggregate.Context, id: aggregate.Id): Call[aggregate.Context, aggregate.Id] =
     new Call(context, id, Instant.ofEpochMilli(clock()))
@@ -168,7 +169,8 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
         else
           folds.filter(view => textsFor(view.matches(_, now)).nonEmpty).map(_.task.delivery(key.id, batch)) ++
             jobs.flatMap { policy =>
-              val entries = textsFor(policy.matches).map(event => Records.job.encode(Job(UUID.randomUUID().toString, event))).toVector
+              val entries =
+                textsFor(policy.matches).map(event => Records.job.encode(Job(UUID.randomUUID().toString, now.toEpochMilli, event))).toVector
               Option.when(entries.nonEmpty)(policy.task.delivery(key.id, entries))
             }
       val change     = formats.state match {

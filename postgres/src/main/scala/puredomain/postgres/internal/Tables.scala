@@ -2,8 +2,9 @@ package puredomain.postgres.internal
 
 import com.augustnagro.magnum.{sql, DbTx, SqlLiteral}
 
-// A key has a row in the table `keys`, and the entries of its stream are in the table `entries`. `wake` and `expiry`
-// are in milliseconds, and `place` is a hash of the key, whose order doesn't depend on the language of the database.
+// A key has a row in the table `keys`, and the entries of its stream are in the table `entries`. `wake`, `due`
+// and `expiry` are in milliseconds, and `place` is a hash of the key, whose order doesn't depend on the language of the
+// database.
 final private[postgres] class Tables(keysName: String, entriesName: String) {
   val keys: SqlLiteral    = quote(keysName)
   val entries: SqlLiteral = quote(entriesName)
@@ -26,9 +27,11 @@ final private[postgres] class Tables(keysName: String, entriesName: String) {
             version bigint NOT NULL,
             value   text,
             wake    bigint,
+            due     bigint,
             expiry  bigint
           )""".update.run(): Unit
     sql"CREATE INDEX IF NOT EXISTS ${quote(s"${keysName}_wake")} ON $keys (name, wake) WHERE wake IS NOT NULL".update.run(): Unit
+    sql"CREATE INDEX IF NOT EXISTS ${quote(s"${keysName}_due")} ON $keys (name, due) WHERE due IS NOT NULL".update.run(): Unit
     sql"CREATE INDEX IF NOT EXISTS ${quote(s"${keysName}_expiry")} ON $keys (expiry) WHERE expiry IS NOT NULL".update.run(): Unit
     sql"""CREATE TABLE IF NOT EXISTS $entries (
             place    text   NOT NULL,

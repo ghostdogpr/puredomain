@@ -41,7 +41,7 @@ class PostgresStoreSpec extends StoreSpec with Postgres {
       PostgresStore(dataSource, keys = "Tbl.Key"): Unit
       PostgresStore(dataSource, entries = "Tbl\"StreamEntry"): Unit
     }
-    val keys    = Set("puredomain_keys", "Tbl.Key").flatMap(name => Set(name, s"${name}_pkey", s"${name}_wake", s"${name}_expiry"))
+    val keys    = Set("puredomain_keys", "Tbl.Key").flatMap(name => Set(name, s"${name}_pkey", s"${name}_wake", s"${name}_due", s"${name}_expiry"))
     val entries = Set("puredomain_stream_entries", "Tbl\"StreamEntry").flatMap(name => Set(name, s"${name}_pkey"))
     assertEquals(names, keys ++ entries)
   }
@@ -57,6 +57,7 @@ class PostgresConcurrencySpec  extends ConcurrencySpec with Postgres
 class PostgresTransactionsSpec extends TransactionsSpec with Postgres
 class PostgresBackgroundSpec   extends BackgroundSpec with Postgres
 class PostgresRebuildSpec      extends RebuildSpec with Postgres
+class PostgresLagSpec          extends LagSpec with Postgres
 class PostgresSendingSpec      extends SendingSpec with Postgres
 class PostgresIsolationSpec    extends IsolationSpec with Postgres
 

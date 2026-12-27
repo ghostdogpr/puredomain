@@ -26,7 +26,7 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
   private val store      = shared.withFormats(formats)
   private val policies   = model.policies.map(entryOf(formats.policies)(_.policy, _))
   private val background = new Background
-  private val letters    = new DeadLetters(store, policies.map(_.name))
+  private val letters    = new DeadLetters(store, policies.map(_.name), clock)
   private val queues     = new Queues
   private val values     = model.subscribers.collect {
     case view: View[?, ?] => new ViewValues(entryOf(formats.views)(_.view, view), store, queues)
@@ -46,7 +46,7 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
     new Transactions[one.transaction.type](one.transaction)(store, one, this, queues, clock)
 
   private val tasks: Map[String, Task] = instances.flatMap(_.tasks).map(task => task.name -> task).toMap
-  private val leases                   = new Leases(tasks ++ values.flatMap(_.passes), store, background, lease, isTest)
+  private val leases                   = new Leases(tasks ++ values.flatMap(_.passes), store, background, clock, lease, isTest)
 
   def send[E, A](request: Request[?, E, A], context: request.aggregate.Context): Either[E, A] =
     recipientOf(request.aggregate).send(request, context, None)
@@ -68,6 +68,8 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
 
   def read(entry: View.Entry[View[?, ?]]): entry.view.Value =
     entryOf(values)(_.view, entry.view).asInstanceOf[ViewValues[entry.view.Key, entry.view.Value]].read(entry.key)
+
+  def lag(part: Decider | Subscriber): FiniteDuration = store.lag(tasks.collect { case (name, task) if task.part eq part => name }.toSet)
 
   export letters.{all as deadLetters, drop}
 

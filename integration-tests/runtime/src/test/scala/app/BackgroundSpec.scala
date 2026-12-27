@@ -5,6 +5,7 @@ import java.util.concurrent.{CyclicBarrier, FutureTask}
 import java.util.concurrent.TimeUnit.SECONDS
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong}
 
+import scala.concurrent.duration.DurationInt
 import scala.util.Try
 import scala.util.chaining.*
 
@@ -280,7 +281,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
     }
   }
 
-  test("a command scheduled by an older version of the code, and that the newer one can't read, doesn't hold back the others") {
+  test("a command scheduled by an older version of the code, and that the newer one can't read, stays late and doesn't hold back the others") {
     val store  = newStore()
     val old    = Runtime(Before.Alarms, store.node()).tap(_.close())
     old.send(Before.Alarm("a", Before.Alarm.Command.Snooze), "ann")
@@ -288,6 +289,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
     useRuntimes(alarms) {
       alarms.send(Alarm("a", Alarm.Command.Set(early = false)), "bob")
       eventually(alarms.read(Rings("a")), List("bob"))
+      eventually(alarms.lag(Alarm) >= 500.millis, true, within = 5.seconds)
     }
   }
 

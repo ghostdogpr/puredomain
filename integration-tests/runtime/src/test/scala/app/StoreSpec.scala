@@ -260,4 +260,66 @@ abstract class StoreSpec extends RuntimeSuite {
     wake(store, two, Wake.Start)
     assertEquals(List.fill(2)(takeSoon(take(store, one, two)())).map(_.key).toSet, Set(one, two))
   }
+
+  test("the lag of some names is the time since their earliest due time, which each change of the wake time keeps, sets or removes") {
+    val store                                            = open()()
+    val fresh                                            = key("fresh")
+    def lag(keys: Key*)                                  = store.lag(keys.map(_.name).toSet)
+    def set(key: Key, wakes: Wake*)                      = wakes.foreach(wake(store, key, _))
+    // A lag only grows, so this looks again once, after twice the time.
+    def waitFor(delay: FiniteDuration, keys: Key*): Unit = eventually(keys.forall(lag(_) >= delay), true, within = delay * 2)
+    // Each lag that must be the shortest is read first, since it grows meanwhile.
+    def isRecent(key: Key): Unit                         = {
+      val (first, second) = (lag(key), lag(fresh))
+      assert(first <= second, (first, second))
+      waitFor(10.millis, key)
+    }
+    def isLate(key: Key): Unit                           = assert(lag(key) >= 200.millis && lag(key) < 1.hour)
+    def isOnTime(key: Key): Unit                         = assertEquals(lag(key), Duration.Zero)
+    // What each change does to a key that is late, and to one that has no wake time.
+    val changes                                          = List[(wake: Wake, late: Key => Unit, other: Key => Unit)](
+      (Wake.Start, isLate, isRecent),
+      (Wake.Advance(Duration.Zero), isLate, isRecent),
+      (Wake.Advance(1.hour), isLate, isOnTime),
+      (Wake.Postpone(Duration.Zero), isLate, isRecent),
+      (Wake.Postpone(1.hour), isLate, isOnTime),
+      (Wake.Set(Some((-1).hour)), isLate, isRecent),
+      (Wake.Set(Some(Duration.Zero)), isRecent, isRecent),
+      (Wake.Set(Some(1.hour)), isOnTime, isOnTime),
+      (Wake.Set(None), isOnTime, isOnTime)
+    ).zipWithIndex.map((change, i) => (change = change, late = key(s"late $i"), other = key(s"other $i")))
+    val late                                             = one :: changes.map(_.late)
+    assertEquals(lag(late*), Duration.Zero)
+    late.foreach(set(_, Wake.Start))
+    waitFor(200.millis, late*)
+    set(fresh, Wake.Start)
+    changes.foreach { (change, late, other) =>
+      List(late, other).foreach(set(_, change.wake))
+      change.late(late)
+      change.other(other)
+    }
+
+    assertEquals(takeSoon(take(store, one)()).key, one)
+    set(one, Wake.Start, Wake.Advance(1.hour), Wake.Postpone(1.hour))
+    assertEquals(take(store, one)(), None)
+    set(one, Wake.Set(Some((-1).hour)))
+    assertEquals(takeSoon(take(store, one)()).key, one)
+    isLate(one)
+    set(two, Wake.Advance(1.hour), Wake.Start, Wake.Postpone(Duration.Zero))
+    assertEquals(takeSoon(take(store, two)()).key, two)
+    isOnTime(two)
+    assert(lag(two, one, fresh) >= 200.millis)
+    set(two, Wake.Advance(Duration.Zero))
+    isRecent(two)
+    set(two, Wake.Advance((-1).hour))
+    assert(lag(two) >= 1.hour)
+
+    waitFor(200.millis, fresh)
+    set(one, Wake.Set(Some((-100).millis)))
+    isRecent(one)
+    assert(lag(one) >= 100.millis)
+    assert(store.write(Map(one -> Change(put = Some("1")))))
+    assert(store.write(Map.empty, remove = Some(one.name)))
+    isOnTime(one)
+  }
 }

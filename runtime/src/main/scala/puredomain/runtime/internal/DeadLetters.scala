@@ -5,7 +5,7 @@ import puredomain.runtime.Store.*
 import puredomain.runtime.internal.Records.Letter
 
 // Each dead letter has its own key, and each policy has a stream with the ids of all those that it ever had.
-final private[runtime] class DeadLetters(store: Store, policies: List[String]) {
+final private[runtime] class DeadLetters(store: Store, policies: List[String], clock: () -> Long) {
 
   // It reads twice for each policy, however many letters there are.
   def all: List[DeadLetter] =
@@ -30,7 +30,8 @@ final private[runtime] class DeadLetters(store: Store, policies: List[String]) {
 
   def replay(letter: DeadLetter, tasks: Map[String, Task]): Boolean =
     remove(letter) { (kept, removal) =>
-      tasks.get(kept.task.name).exists(task => store.write(removal ++ task.delivery(kept.task.id, Vector(Records.job.encode(kept.job)))))
+      val job = kept.job.copy(time = clock())
+      tasks.get(kept.task.name).exists(task => store.write(removal ++ task.delivery(kept.task.id, Vector(Records.job.encode(job)))))
     }
 
   def drop(letter: DeadLetter): Boolean = remove(letter) { (kept, removal) =>

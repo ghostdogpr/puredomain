@@ -1,6 +1,7 @@
 package puredomain.runtime
 
 import scala.annotation.unused
+import scala.concurrent.duration.FiniteDuration
 
 export purelogic.Abort
 
@@ -143,5 +144,12 @@ object Runtime {
       * is being filled.
       */
     def read[V <: View[?, ?]](entry: View.Entry[V])(using @unused listed: Model.Lists[W, V]): entry.view.Value = runtime.engine.read(entry)
+
+    /**
+      * How late a view, a policy or an aggregate is, or 0 if it is up to date: the age of the oldest event that the view
+      * or the policy hasn't finished, or how late the oldest scheduled command of the aggregate is. It covers all the
+      * runtimes that share the store.
+      */
+    def lag[P <: Decider | Subscriber](part: P)(using @unused listed: Model.Lists[G | W, P]): FiniteDuration = runtime.engine.lag(part)
   }
 }
