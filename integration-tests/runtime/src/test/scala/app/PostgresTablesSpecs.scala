@@ -112,6 +112,10 @@ class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
       assertEquals(deposit(bank, 1), Right(16))
       intercept[CodecFailure](Abort(bank.send(Account(alice, Deposit(1000)), id = "1"))): Unit
       assertEquals(rows, Vector(("alice", 16, true)))
+      // Postgres checks this constraint at the commit.
+      execute(sql"ALTER TABLE accounts ADD CONSTRAINT one_open UNIQUE (open) DEFERRABLE INITIALLY DEFERRED")
+      intercept[CodecFailure](Abort(bank.send(Account(AccountId("bob"), Deposit(1))))): Unit
+      assertEquals(rows, Vector(("alice", 16, true)))
       // The refused deposit has no receipt, so its id is free.
       assertEquals(Abort(bank.send(Account(alice, Deposit(1)), id = "1")), Right(17))
     }
