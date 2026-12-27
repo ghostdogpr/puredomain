@@ -35,7 +35,7 @@ If you've done event storming, you'll recognise the aggregates, commands, events
 
 PureDomain can [draw a diagram from your code](./policies.md#drawing-a-model) that shows how the parts of your business work together. Here's the shop.
 
-<img src="./images/shop.svg" width="562" style="margin: 1.5rem auto" alt="Inventory sends its events to the Sales view. Order and Delivery send theirs to the Fulfillment policy, which sends commands to Inventory, Order and Delivery, and calls the Payments capability." />
+<img src="./images/shop.svg" width="562" style="margin: 1.5rem auto" alt="Inventory sends its events to the Sales view, and Order to the Orders view. Order and Delivery send theirs to the Fulfillment policy, which sends commands to Inventory, Order and Delivery, and calls the Payments capability." />
 
 When an order is placed, the `Fulfillment` policy asks `Inventory` to reserve the items. If they're available, it charges the customer and tells `Order` that the customer has paid. You can follow the arrows to see which parts depend on each other.
 

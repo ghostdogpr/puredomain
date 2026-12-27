@@ -44,6 +44,18 @@ class EventsSpec extends CompileSuite {
     assertErrors(code, Error(lineOf(code, "time.getNano"), "time can only be read inside the cases of a view's from."))
   }
 
+  test("eventId is only read inside the cases of a view's from") {
+    val folded = view("at(counter + eventId.value)(_ + amount)")
+    assertCompiles(folded)
+    val code   = folded.replace("def initial = 0", "def initial = eventId.value.length")
+    assertErrors(code, Error(lineOf(code, "eventId.value.length"), "eventId can only be read inside the cases of a view's from."))
+  }
+
+  test("only a view whose keys are pairs has groups of keys") {
+    val code = view("at(counter)(_ + amount)") + "object Lists { def all = Totals.newest(1); def some = Totals.of(\"a\").newest(1) }"
+    assertErrors(code, Error(lineOf(code, "Totals.of("), "value of is not a member of object snippet.Totals - did you mean Totals.on?"))
+  }
+
   test("a fold can't keep at for later, such as in a view's value") {
     val code = view("at(counter)(_ => Some(() => at(counter)(_ => None)))", value = "Option[() -> Unit]", initial = "None")
     assertErrors(

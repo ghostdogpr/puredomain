@@ -51,7 +51,7 @@ object Fulfillment extends Policy(Payments, Inventory, Order, Delivery) {
         Delivery(order, Delivery.Command.Prepare(payment, customer)),
         Warehouse
       )
-    case (order, Order.Event.Cancelled(items, _))            =>
+    case (order, Order.Event.Cancelled(_, items, _))         =>
       items.keys.foreach { sku =>
         send(Inventory(sku, Release(order)))
       }

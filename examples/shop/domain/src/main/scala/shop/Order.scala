@@ -14,7 +14,7 @@ object Order extends Aggregate[OrderId, Customer] {
   enum Event {
     case Placed(customer: Customer, items: Map[Sku, Int], total: Money)
     case Paid(customer: Customer, items: Map[Sku, Int], payment: String)
-    case Cancelled(items: Map[Sku, Int], reason: String)
+    case Cancelled(customer: Customer, items: Map[Sku, Int], reason: String)
   }
 
   enum Status {
@@ -88,7 +88,7 @@ object Order extends Aggregate[OrderId, Customer] {
     case Command.Cancel(reason)                =>
       mustBeUnpaid
       update(_.cancel(reason))
-      emit(Event.Cancelled(state.quantities, reason))
+      emit(Event.Cancelled(context, state.quantities, reason))
   }
 
   override val invariants = List(

@@ -92,7 +92,8 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
 
   def read(stream: Key, after: Long, limit: Int): Vector[Entry] = reach(Call.Read)(shared.read(stream, after, limit))
 
-  def list(name: String, after: Option[String], limit: Int): Vector[String] = reach(Call.Rebuild)(shared.list(name, after, limit))
+  def list(name: String, group: Option[String], isReversed: Boolean, after: Option[String], limit: Int): Vector[Line] =
+    reach(Call.List)(shared.list(name, group, isReversed, after, limit))
 
   def write(changes: Map[Key, Change], remove: Set[String]): Boolean =
     try {
@@ -153,7 +154,7 @@ object WatchedStore {
   private val ofRebuilds = "[\"task\",\"rebuild\""
 
   enum Call {
-    case Get, Read, Take, Lag, Write
+    case Get, Read, List, Take, Lag, Write
 
     // An operation that only concerns a rebuild, besides a `Renew`.
     case Rebuild

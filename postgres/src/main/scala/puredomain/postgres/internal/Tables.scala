@@ -2,9 +2,8 @@ package puredomain.postgres.internal
 
 import com.augustnagro.magnum.{sql, DbTx, SqlLiteral}
 
-// A key has a row in the table `keys`, and the entries of its stream are in the table `entries`. `wake`, `due`
-// and `expiry` are in milliseconds, and `place` is a hash of the key, whose order doesn't depend on the language of the
-// database.
+// A key has a row in the table `keys`, and the entries of its stream are in the table `entries`. The collation "C" gives
+// an order that doesn't depend on the language of the database.
 final private[postgres] class Tables(keysName: String, entriesName: String) {
   val keys: SqlLiteral    = quote(keysName)
   val entries: SqlLiteral = quote(entriesName)
@@ -21,25 +20,32 @@ final private[postgres] class Tables(keysName: String, entriesName: String) {
 
   private def createAll()(using DbTx): Unit = {
     sql"""CREATE TABLE IF NOT EXISTS $keys (
-            place   text   COLLATE "C" PRIMARY KEY,
-            name    text   NOT NULL,
-            id      text   NOT NULL,
-            version bigint NOT NULL,
-            value   text,
-            wake    bigint,
-            due     bigint,
-            expiry  bigint
+            place       text   COLLATE "C" PRIMARY KEY, -- a hash of the name and the id
+            name        text   NOT NULL,
+            id          text   NOT NULL,
+            version     bigint NOT NULL,
+            value       text,
+            wake        bigint,                         -- in milliseconds
+            due         bigint,                         -- in milliseconds
+            expiry      bigint,                         -- in milliseconds
+            rank        text   COLLATE "C",
+            group_place text   COLLATE "C"              -- a hash of the name and the group
           )""".update.run(): Unit
-    sql"CREATE INDEX IF NOT EXISTS ${quote(s"${keysName}_wake")} ON $keys (name, wake) WHERE wake IS NOT NULL".update.run(): Unit
-    sql"CREATE INDEX IF NOT EXISTS ${quote(s"${keysName}_due")} ON $keys (name, due) WHERE due IS NOT NULL".update.run(): Unit
-    sql"CREATE INDEX IF NOT EXISTS ${quote(s"${keysName}_expiry")} ON $keys (expiry) WHERE expiry IS NOT NULL".update.run(): Unit
     sql"""CREATE TABLE IF NOT EXISTS $entries (
             place    text   NOT NULL,
             position bigint NOT NULL,
             entry    text   NOT NULL,
             PRIMARY KEY (place, position)
           )""".update.run(): Unit
+    createIndex("wake", "(name, wake) WHERE wake IS NOT NULL")
+    createIndex("due", "(name, due) WHERE due IS NOT NULL")
+    createIndex("expiry", "(expiry) WHERE expiry IS NOT NULL")
+    createIndex("rank", "(name, rank) WHERE rank IS NOT NULL")
+    createIndex("group", "(group_place, rank) WHERE group_place IS NOT NULL")
   }
+
+  private def createIndex(suffix: String, rows: String)(using DbTx): Unit =
+    sql"CREATE INDEX IF NOT EXISTS ${quote(s"${keysName}_$suffix")} ON $keys ${SqlLiteral(rows)}".update.run(): Unit
 
   private def quote(name: String): SqlLiteral = SqlLiteral(s"\"${name.replace("\"", "\"\"")}\"")
 }

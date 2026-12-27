@@ -132,9 +132,13 @@ abstract class DeletionSpec extends RuntimeSuite {
     List(1, 2, 3).foreach(earn)
     older.delete(Points, "ann")
     List(10, 20).foreach(earn)
+    // This one had no history when it was deleted.
+    older.delete(Points, "bob")
+    older.send(Points("bob", Earn(5))): Unit
     val newer             = Runtime(First, store)
     useRuntimes(newer) {
       eventually(scala.util.Try(newer.read(Earnings("ann"))).toOption, Some(30))
+      assertEquals(newer.read(Earnings("bob")), 5)
       List(100, 200).foreach(earn)
       // The older runtime doesn't know the view, which doesn't get these events.
       older.delete(Points, "ann")

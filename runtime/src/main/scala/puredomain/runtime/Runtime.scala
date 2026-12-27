@@ -5,8 +5,8 @@ import scala.concurrent.duration.FiniteDuration
 
 export purelogic.Abort
 
-import puredomain.{Decider, Model, Query, Request, Subscriber, View}
-import puredomain.internal.Handler
+import puredomain.{Decider, Model, Page, Query, Request, Subscriber, View}
+import puredomain.internal.{Handler, PageRequest}
 import puredomain.runtime.internal.Engine
 
 /**
@@ -144,6 +144,12 @@ object Runtime {
       * is being filled.
       */
     def read[V <: View[?, ?]](entry: View.Entry[V])(using @unused listed: Model.Lists[W, V]): entry.view.Value = runtime.engine.read(entry)
+
+    /**
+      * A page of the keys of a view, as in `read(Sales.newest(10))`. The keys can change from one page to the next. It
+      * throws a [[RebuildInProgress]] as for a single key.
+      */
+    def read[V <: View[?, ?], A](page: PageRequest[V, A])(using @unused listed: Model.Lists[W, V]): Page[A] = runtime.engine.read(page)
 
     /**
       * How late a view, a policy or an aggregate is, or 0 if it is up to date: the age of the oldest event that the view

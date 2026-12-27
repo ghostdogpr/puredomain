@@ -89,12 +89,13 @@ abstract class StoreSpec extends RuntimeSuite {
     def clear(v: Long) = store.write(Map(one -> Change(expect = Some(v), clear = true), two -> Change(put = Some("2"))))
     assert(clear(0))
     assertEquals(store.get(Set(one, two)), Map(one -> Value(1L, None), two -> Value(1L, Some("2"))))
-    assert(store.write(Map(one -> Change(expect = Some(1L), put = Some("1"), wake = Some(Wake.Set(Some(1.hour)))))))
+    val put            = Change(expect = Some(1L), put = Some("1"), wake = Some(Wake.Set(Some(1.hour))), rank = Some(Rank("1", None)))
+    assert(store.write(Map(one -> put)))
     assert(!clear(1))
     assertEquals(store.get(Set(one, two)), Map(one -> Value(2L, Some("1")), two -> Value(1L, Some("2"))))
     assert(clear(2))
     assertEquals(store.get(Set(one, two)), Map(one -> Value(3L, None), two -> Value(2L, Some("2"))))
-    assertEquals(store.list(one.name, None, 10), Vector(one.id))
+    assertEquals(store.list(one.name, None, isReversed = false, None, 10), Vector(Line(one.id, "1", None)))
     assert(store.write(Map(one -> Change(expect = Some(3L), put = Some("1")))))
     assertEquals(store.get(Set(one)), Map(one -> Value(4L, Some("1"))))
   }
@@ -119,35 +120,36 @@ abstract class StoreSpec extends RuntimeSuite {
     assertEquals(take(store, one)(), None)
   }
 
-  test("the keys with a name are listed a page at a time, always in the same order, even when others are added meanwhile") {
-    val store                                   = open()()
-    def ids(keys: Range)                        = keys.map(n => key("one", n.toString).id).toList
-    def add(name: String, ids: Seq[String])     =
-      ids.zipWithIndex.foreach { (id, n) =>
-        val change = if (n % 2 == 0) Change(put = Some("1")) else Change(append = Vector("1"))
-        assert(store.write(Map(Key(key(name).name, id) -> change)))
-      }
-    def pages(meanwhile: => Unit): List[String] = List
-      .unfold(Option.empty[String]) { after =>
-        val page = store.list(one.name, after, 10)
-        assert(page.size <= 10, page)
-        meanwhile
-        page.lastOption.map(last => (page, Some(last)))
-      }
-      .flatten
-    add("one", ids(1 to 25))
-    add("two", ids(1 to 50))
-    // This key still has the version 0.
-    wake(store, key("one", "waiting"), Wake.Start)
-    val first                                   = pages(())
-    assertEquals(first.sorted, ids(1 to 25).sorted)
-    val more                                    = Iterator.from(26)
-    val second                                  = pages {
-      val n = more.next()
-      add("one", ids(1 to 5) ++ ids(n to n))
-    }
-    assertEquals(second.filter(first.toSet), first)
-    assertEquals(store.list(key("three").name, None, 10), Vector.empty)
+  test("the keys with a rank are listed a page at a time in both orders, all of them or those of a group, and keep their least rank") {
+    val store                                                              = open()()
+    val group                                                              = Some("[ \"\\u0000b\" ]")
+    // Too long for an index.
+    val long                                                               = Some(new scala.util.Random(1).alphanumeric.take(10000).mkString("\"", "", "\""))
+    def put(name: String, id: String, rank: String, group: Option[String]) =
+      key(name, id) -> Change(put = Some(s"$id "), rank = Some(Rank(rank, group)))
+    def page(group: Option[String], isReversed: Boolean, after: Option[String] = None, limit: Int = 10) =
+      store.list(one.name, group, isReversed, after, limit).map(line => (line.rank, line.value.getOrElse("")))
+    assert(store.write(Map(put("one", "a", "3", group), put("one", "b", "1", None), put("one", "c", "2a", group), put("one", "d", "4", long))))
+    assert(store.write(Map(put("two", "e", "1", group), put("many", "f", "2", None), key("one", "g") -> Change(put = Some("g ")))))
+    assertEquals(store.list(one.name, group, isReversed = false, None, 1), Vector(Line(key("one", "c").id, "2a", Some("c "))))
+    assertEquals(page(None, isReversed = false), Vector("1" -> "b ", "2a" -> "c ", "3" -> "a ", "4" -> "d "))
+    assertEquals(page(None, isReversed = false, after = Some("2"), limit = 2), Vector("2a" -> "c ", "3" -> "a "))
+    assertEquals(page(None, isReversed = true, after = Some("4"), limit = 2), Vector("3" -> "a ", "2a" -> "c "))
+    assertEquals(page(group, isReversed = true), Vector("3" -> "a ", "2a" -> "c "))
+    assertEquals(page(group, isReversed = true, after = Some("3")), Vector("2a" -> "c "))
+    assertEquals(page(long, isReversed = false), Vector("4" -> "d "))
+    // A later rank doesn't move a key, an earlier one does, and a write that conflicts doesn't.
+    assert(store.write(Map(put("one", "b", "5", None), put("one", "a", "0", group), key("one", "c") -> Change(wake = Some(Wake.Set(None))))))
+    assert(!store.write(Map(put("one", "d", "0a", long), key("z") -> Change(expect = Some(1L)))))
+    assertEquals(page(None, isReversed = false), Vector("0" -> "a ", "1" -> "b ", "2a" -> "c ", "4" -> "d "))
+    assertEquals(page(group, isReversed = true), Vector("2a" -> "c ", "0" -> "a "))
+    // A stream can get its rank after a check of its version, and keeps it when it gets other entries.
+    assert(store.write(Map(key("stream") -> Change(expect = Some(0L)))))
+    assert(store.write(Map(key("stream") -> Change(append = Vector("1"), rank = Some(Rank("1", None))))))
+    assert(store.write(Map(key("stream") -> Change(append = Vector("2")), key("stream", "b") -> Change(append = Vector("1")))))
+    assertEquals(store.list(key("stream").name, None, isReversed = false, None, 10), Vector(Line(key("stream").id, "1", None)))
+    assert(store.write(Map.empty, remove = Set(one.name)))
+    assertEquals(page(None, isReversed = false) ++ page(group, isReversed = false), Vector.empty)
   }
 
   test("the names and the ids can be long, even when they can't be compressed") {
@@ -244,7 +246,7 @@ abstract class StoreSpec extends RuntimeSuite {
     List(before, after).foreach(at => assert(!write(key("group"), (at -> Change(expect = Some(1L))) +: many*)))
     assertEquals((left, store.get(Set(one, before))), (120, Map.empty))
     assert(write(key("group"), before -> Change(expect = Some(0L), put = Some("1")), after -> Change(expect = Some(0L))))
-    assertEquals((left, store.get(Set(before)).size, store.list(key("group").name, None, 10)), (0, 1, Vector.empty))
+    assertEquals((left, store.get(Set(before)).size), (0, 1))
     assertEquals(take(store, key("group"))(), None)
     assertEquals(store.get(Set(other)), Map(other -> Value(1L, Some("1"))))
     assert(write(other))

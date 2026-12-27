@@ -4,7 +4,8 @@ import java.time.Instant
 
 import scala.annotation.tailrec
 
-import puredomain.View
+import puredomain.{EventId, Page, View}
+import puredomain.internal.{First, PageRequest}
 import puredomain.runtime.{Formats, RebuildInProgress, Store}
 import puredomain.runtime.Store.*
 
@@ -18,10 +19,24 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
   private var rebuilds     = List.empty[Rebuild]
 
   def read(key: K): A = {
-    if (!rebuilds.forall(_.isOver)) throw RebuildInProgress(formats.name)
+    checkFilled()
     val at = keyOf(key)
-    valueIn(store.get(Set(at)).get(at))
+    valueIn(store.get(Set(at)).get(at).flatMap(_.text))
   }
+
+  def read[B](page: PageRequest[?, B], group: Option[First[K]], entry: (K, A) -> B): Page[B] = {
+    checkFilled()
+    val size  = page.count.max(0).min(Int.MaxValue - 1)
+    // Reads one more, to know whether there are others.
+    val all   = store.list(Records.values(name), group.map(formats.group.encode), page.isNewestFirst, page.after.filter(Ranks.isOfValue), size + 1)
+    val lines = all.take(size)
+    Page(
+      lines.map(line => entry(formats.key.decode(line.id), valueIn(line.value))),
+      lines.lastOption.filter(_ => all.sizeIs > size).map(_.rank)
+    )
+  }
+
+  private def checkFilled(): Unit = if (!rebuilds.forall(_.isOver)) throw RebuildInProgress(formats.name)
 
   def passes: List[(String, Work)] = rebuilds.flatMap(_.passes)
 
@@ -39,7 +54,8 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
 
     if (history.nonEmpty) rebuilds ::= new Rebuild(store, source.name, name)(foldAll)
 
-    def matches(event: (I, Ev), time: Instant): Boolean = folds.exists(_(event)(time).isDefined)
+    // An event only has its id once it is saved.
+    def matches(event: (I, Ev), time: Instant): Boolean = folds.exists(_(event)(EventId(time, "")).isDefined)
 
     @tailrec def foldAll(id: String, running: Running): Unit = {
       val turn = task.peek(store, id, Task.Most, running)
@@ -60,30 +76,41 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
     }
 
     // What `entries` of the instance `id` do to each value. Each event is folded by the first fold that matches it.
-    private def fold(id: String, entries: Vector[Entry]): Map[Key, Vector[A -> A]] = {
+    private def fold(id: String, entries: Vector[Entry]): Map[Key, Vector[(rank: Rank, change: A -> A)]] = {
       val instance = source.id.decode(id)
-      val events   = entries.flatMap { entry =>
+      // Instances of two aggregates can have the same id.
+      val origin   = Hash(Records.name(source.name, id)).take(32)
+      val changes  = entries.flatMap { entry =>
         val batch = Records.batch.decode(entry.text)
-        batch.events.map(event => (Instant.ofEpochMilli(batch.time), source.event.decode(event)))
+        batch.events.zipWithIndex.flatMap { (text, index) =>
+          val event                        = (instance, source.event.decode(text))
+          val eventId                      = EventId(Instant.ofEpochMilli(batch.time), s"$origin-${entry.position}-$index")
+          val matches: Vector[(K, A -> A)] = folds.iterator.flatMap(_(event)(eventId)).nextOption().getOrElse(Vector.empty)
+          matches.map { (key, change) =>
+            val at   = keyOf(key)
+            val rank = Rank(Ranks.ofValue(batch.time, entry.position, index, at.id), formats.first(key).map(formats.group.encode))
+            (key = at, value = (rank = rank, change = change))
+          }
+        }
       }
-      val changes  = events.flatMap { (time, event) =>
-        val matches = folds.iterator.flatMap(_((instance, event))(time))
-        matches.take(1).flatMap(_.map((key, change) => (key = keyOf(key), change = change)))
-      }
-      changes.groupMap(_.key)(_.change)
+      changes.groupMap(_.key)(_.value)
     }
 
-    private def changesOf(folds: Map[Key, Vector[A -> A]]): Map[Key, Change] = {
+    private def changesOf(folds: Map[Key, Vector[(rank: Rank, change: A -> A)]]): Map[Key, Change] = {
       val current = store.get(folds.keySet)
       folds.map { (key, changes) =>
         val before = current.get(key)
-        val after  = changes.foldLeft(valueIn(before))((value, change) => change(value))
-        key -> Change(expect = Some(before.fold(0L)(_.version)), put = Some(formats.value.encode(after)))
+        val after  = changes.foldLeft(valueIn(before.flatMap(_.text)))((value, one) => one.change(value))
+        key -> Change(
+          expect = Some(before.fold(0L)(_.version)),
+          put = Some(formats.value.encode(after)),
+          rank = changes.minByOption(_.rank.text).map(_.rank)
+        )
       }
     }
   }
 
   private def keyOf(key: K): Key = Key(Records.values(name), formats.key.encode(key))
 
-  private def valueIn(current: Option[Value]): A = current.flatMap(_.text).fold(view.initial)(formats.value.decode)
+  private def valueIn(text: Option[String]): A = text.fold(view.initial)(formats.value.decode)
 }

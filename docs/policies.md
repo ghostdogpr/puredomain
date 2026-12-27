@@ -107,7 +107,7 @@ case (order, Order.Event.Paid(customer, items, payment)) =>
     Delivery(order, Delivery.Command.Prepare(payment, customer)),
     Warehouse
   )
-case (order, Order.Event.Cancelled(items, _))            =>
+case (order, Order.Event.Cancelled(_, items, _))         =>
   items.keys.foreach { sku =>
     send(Inventory(sku, Release(order)))
   }
@@ -129,7 +129,7 @@ In tests, [replace the bank with a fake](./testing.md#setting-up-a-test) to simu
 
 `Shop.mermaid` returns a [Mermaid](https://mermaid.js.org) diagram of the whole model as text. It shows what each view and policy listens to, and what the header of each policy or transaction names. The [shop README](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/README.md#shop-diagram) shows how GitHub renders it.
 
-<img src="./images/shop.svg" width="562" style="margin: 1.5rem auto" alt="Inventory sends its events to the Sales view. Order and Delivery send theirs to the Fulfillment policy, which sends commands to Inventory, Order and Delivery, and calls the Payments capability." />
+<img src="./images/shop.svg" width="562" style="margin: 1.5rem auto" alt="Inventory sends its events to the Sales view, and Order to the Orders view. Order and Delivery send theirs to the Fulfillment policy, which sends commands to Inventory, Order and Delivery, and calls the Payments capability." />
 
 ## Retries
 

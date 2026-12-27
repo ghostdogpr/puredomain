@@ -122,8 +122,7 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
     val policyJobs  = handlings.flatMap(_.entries).map(entry => Records.job.decode(entry.text)) ++ deadLetters.map(_.letter.job)
     // The key stays with its version, since other runtimes can have an older state in their caches.
     val deletion    = formats.state match {
-      case Left(_)  =>
-        Change(expect = Some(version), append = Vector(Records.batch.encode(Batch(clock(), Vector.empty))), trim = Some(version))
+      case Left(_)  => append(key, version, Vector(Records.batch.encode(Batch(clock(), Vector.empty)))).copy(trim = Some(version))
       case Right(_) => Change(expect = Some(version), clear = true)
     }
     val receipts    = Records.receiptsOf(name, key.id) :: policyJobs.map(Records.receiptsOf(_))
@@ -131,6 +130,10 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
       cache.put(key.id, Snapshot(version + 1, aggregate.initial)): Unit
     else deleteAll(key)
   }
+
+  // The first entry of a history gives it its rank, with which a rebuild finds it.
+  private def append(history: Key, version: Long, batch: Vector[String]): Change =
+    Change(expect = Some(version), append = batch, rank = Option.when(version == 0)(Rank(Ranks.ofHistory(history.id), None)))
 
   // Only decodes the stored state if it isn't the cached one.
   private def readLatest(key: Key): Current = {
@@ -212,7 +215,7 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
               Option.when(entries.nonEmpty)(policy.task.delivery(key.id, entries))
             }
       val change     = formats.state match {
-        case Left(_)       => Change(expect = Some(version), append = if (events.isEmpty) Vector.empty else batch)
+        case Left(_)       => if (events.isEmpty) Change(expect = Some(version)) else append(key, version, batch)
         case Right(format) => Change(expect = Some(version), put = Option.when(isChanged)(format.encode(state)))
       }
       // Tests run the tasks in this order.

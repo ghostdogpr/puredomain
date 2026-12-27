@@ -7,6 +7,8 @@ import scala.language.experimental.safe
 
 import purelogic.Writer
 
+import puredomain.internal.{Listing, PageRequest}
+
 /**
   * A read model, which folds events into a value of type `V` for each key of type `K`:
   * {{{
@@ -38,7 +40,7 @@ import purelogic.Writer
 trait View[K, V] extends Subscriber {
   final type Key    = K
   final type Value  = V
-  final type Source = Subscriber.Source[Instant -> Option[Vector[(K, V -> V)]]]
+  final type Source = Subscriber.Source[EventId -> Option[Vector[(K, V -> V)]]]
 
   /**
     * The value of a key that no event has changed.
@@ -61,12 +63,25 @@ trait View[K, V] extends Subscriber {
   final def apply(key: K): View.Entry[this.type] = new View.Entry[this.type](this)(key)
 
   /**
+    * The first `count` keys with their values, from the newest one, as in `shop.read(Sales.newest(10))`. Keys are
+    * sorted by the first event that changed them. For the next page, pass the `next` of this one as `after`.
+    */
+  final def newest(count: Int, after: Option[String] = None): PageRequest[this.type, (K, V)] = entries.newest(count, after)
+
+  /**
+    * The same as `newest`, from the oldest key.
+    */
+  final def oldest(count: Int, after: Option[String] = None): PageRequest[this.type, (K, V)] = entries.oldest(count, after)
+
+  private def entries: Listing[this.type, (K, V)] = new Listing[this.type, (K, V)](this)(None, (_, _))
+
+  /**
     * Folds the events of `aggregate` that `fold` matches, each with the id of its instance.
     */
   final protected def from(aggregate: Decider)(
-    fold: (changes: View.Changes[K, V], time: Instant) ?-> PartialFunction[(aggregate.Id, aggregate.Event), Unit]^{changes}
-  ): Subscriber.Sources[Source] = new Subscriber.Sources[Source](List(new Subscriber.Source(aggregate)({ event => time =>
-    given Instant          = time
+    fold: (changes: View.Changes[K, V], event: EventId) ?-> PartialFunction[(aggregate.Id, aggregate.Event), Unit]^{changes}
+  ): Subscriber.Sources[Source] = new Subscriber.Sources[Source](List(new Subscriber.Source(aggregate)({ event => id =>
+    given EventId          = id
     val (changes, matched) = Writer[(K, V -> V), Option[Unit]](fold.lift(event))
     matched.map(_ => changes)
   })))
@@ -79,10 +94,22 @@ trait View[K, V] extends Subscriber {
   /**
     * The time at which the event was emitted, which is the `now` of the command that emitted it.
     */
-  final protected def time(using @implicitNotFound("time can only be read inside the cases of a view's from.") time: Instant): Instant = time
+  final protected def time(using @implicitNotFound("time can only be read inside the cases of a view's from.") event: EventId): Instant = event.time
+
+  /**
+    * The id of the event, which gives each event its own key, as in `at((account, eventId))(_ + amount)`.
+    */
+  final protected def eventId(using @implicitNotFound("eventId can only be read inside the cases of a view's from.") event: EventId): EventId = event
 }
 
 object View {
+  extension [A, B, V](view: View[(A, B), V]) {
+
+    /**
+      * The keys whose first part is `first`, as in `shop.read(Orders.of(ann).newest(10))`.
+      */
+    def of(first: A): Listing[view.type, (B, V)] = new Listing[view.type, (B, V)](view)(Some(first), (key, value) => (key._2, value))
+  }
 
   /**
     * The changes that a fold makes to the values of keys.

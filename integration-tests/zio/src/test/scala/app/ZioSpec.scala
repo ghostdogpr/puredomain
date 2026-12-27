@@ -4,6 +4,7 @@ import fixtures.*
 import fixtures.Account.{Closed, Command, Insufficient}
 import zio.ZIO
 
+import puredomain.Page
 import puredomain.runtime.{IdReuse, RuntimeFailure, StoreFailure, ZioRuntime}
 
 // Only covers what depends on ZIO. The tests of the runtime cover the rest.
@@ -65,6 +66,22 @@ class ZioSpec extends munit.ZSuite with InMemory {
                  _       <- ZIO.succeed { store.before = WatchedStore.down }
                  failed  <- bank.delete(Account, alice).either
                } yield assertEquals((balance, failed.left.map(_.isInstanceOf[StoreFailure])), (0, Left(true)))).provide(ZioRuntime.layer(Bank, store))
+    } yield ()
+  }
+
+  testZ("a page of a view is a value, or a failure of the runtime") {
+    val page: ZIO[ZioRuntime[Loyalty.type], RuntimeFailure, Page[(String, Int)]] =
+      ZIO.serviceWithZIO[ZioRuntime[Loyalty.type]](_.read(Earnings.newest(10)))
+    for {
+      store <- ZIO.attemptBlocking(newStore())
+      _     <- (for {
+                 empty  <- page
+                 _      <- ZIO.succeed { store.before = WatchedStore.down }
+                 failed <- page.either
+               } yield {
+                 assertEquals(empty, Page(Vector.empty, None))
+                 assert(failed.left.exists(_.isInstanceOf[StoreFailure]), failed)
+               }).provide(ZioRuntime.layer(Loyalty, store))
     } yield ()
   }
 

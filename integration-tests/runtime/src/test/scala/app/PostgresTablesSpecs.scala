@@ -228,6 +228,16 @@ class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
       }
     }
 
+  test("the keys of a view are listed with the values that the table of the application has") {
+    val loyalty = Runtime(Loyalty, newStore())
+    useRuntimes(loyalty) {
+      List("alice" -> 1, "bob" -> 2, "alice" -> 3).foreach((member, points) => loyalty.send(Points(member, Points.Command.Earn(points))): Unit)
+      eventually(loyalty.read(Earnings.oldest(10)).values.toSet, Set("alice" -> 4, "bob" -> 2))
+      execute(sql"UPDATE earnings SET points = 5 WHERE member = 'bob'")
+      assertEquals(loyalty.read(Earnings.oldest(10)).values.toSet, Set("alice" -> 4, "bob" -> 5))
+    }
+  }
+
   test("a view doesn't start from a row that the application had before") {
     val store   = newStore()
     execute(sql"INSERT INTO earnings (member, points) VALUES ('alice', 50)")
