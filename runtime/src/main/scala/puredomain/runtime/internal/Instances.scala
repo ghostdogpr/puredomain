@@ -15,12 +15,12 @@ import puredomain.runtime.internal.Recipient.{Attempt, Members}
 import puredomain.runtime.internal.Records.{Batch, Deadline, Job}
 
 // Decides the commands and answers the queries of one aggregate, on states that it caches or loads. `folds` and `jobs`
-// are the tasks of the views and of the policies that read its events.
+// do the work of the views and of the policies that read its events.
 final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
   store: Store,
   protected val formats: Formats.Aggregate[aggregate.Context, aggregate.Id, aggregate.State, aggregate.Event, aggregate.AnyCommand],
   folds: List[ViewValues[?, ?]#Reader[aggregate.Id, aggregate.Event]],
-  jobs: List[Task],
+  jobs: List[Jobs[aggregate.Id, aggregate.Event]],
   background: Background,
   queues: Queues,
   clock: () -> Long,
@@ -36,18 +36,18 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
   private val content: String = if (formats.state.isLeft) Records.history(formats.name) else Records.states(formats.name)
 
   // Sends the commands that the instances schedule. It takes its turn before it reads them, since the command that runs
-  // can schedule others. It doesn't wait in line, which would hold back the steps of the runtime.
+  // can schedule others.
   private val firing: Task =
-    new Task(List("scheduled", name), runsApart = false)(id => s"A command scheduled by $name $id")(fire) {
+    new Task(List("scheduled", name), Task.Most)(id => s"A command scheduled by $name $id")(fire) {
       override def run(store: Store, lease: Leases#Lease): Unit =
-        queues.runNext(Key(content, lease.claim.key.id))(super.run(store, lease))
+        queues.run(Set(Key(content, lease.key.id)))(super.run(store, lease))
     }
 
   // What to write for the commands that the instance `id` schedules, if there are any.
   private def deliver(id: String)(deadlines: Vector[Deadline]): Option[Map[Key, Change]] =
     delayTo(deadlines).map(delay => firing.delivery(id, deadlines.map(Records.deadline.encode), Wake.Advance(delay)))
 
-  def tasks: List[Task] = firing :: folds.map(_.task) ++ jobs
+  def tasks: List[Task] = firing :: folds.map(_.task) ++ jobs.map(_.task)
 
   def keyOf(id: aggregate.Id): Key = Key(content, formats.id.encode(id))
 
@@ -154,18 +154,24 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
       val eventTexts   = events.map(formats.event.encode)
       // Lazy, since it is only needed for a history or a view, and then shared by all of them.
       lazy val batch   = Vector(Records.batch.encode(Batch(now.toEpochMilli, eventTexts)))
-      // Decoded again, since a codec can read an event back as a different one, and a view gets the decoded one. If
-      // this fails, the view gets the events all the same, so that the failure is logged in the background.
-      lazy val decoded = {
-        val id = formats.id.decode(key.id)
-        eventTexts.map(text => (id, formats.event.decode(text)))
+      // Decoded again, since a codec can read an event back as a different one, and the views and the policies get the
+      // decoded one.
+      lazy val decoded = eventTexts.map(text => (text, Decider.attempt((formats.id.decode(key.id), formats.event.decode(text)))))
+
+      // If the check fails, the event is delivered all the same, so that the failure is logged in the background.
+      def textsFor(matches: ((aggregate.Id, aggregate.Event)) => Boolean): Iterator[String]^{matches} = decoded.iterator.collect {
+        case (text, event) if event.flatMap(event => Decider.attempt(matches(event))).getOrElse(true) => text
       }
-      val deliveries   =
+
+      val deliveries =
         if (events.isEmpty) Nil
         else
-          folds.filter(view => Decider.attempt(decoded.exists(view.matches(_, now))).getOrElse(true)).map(_.task.delivery(key.id, batch)) ++
-            jobs.map(_.delivery(key.id, eventTexts.map(event => Records.job.encode(Job(UUID.randomUUID().toString, event)))))
-      val change       = formats.state match {
+          folds.filter(view => textsFor(view.matches(_, now)).nonEmpty).map(_.task.delivery(key.id, batch)) ++
+            jobs.flatMap { policy =>
+              val entries = textsFor(policy.matches).map(event => Records.job.encode(Job(UUID.randomUUID().toString, event))).toVector
+              Option.when(entries.nonEmpty)(policy.task.delivery(key.id, entries))
+            }
+      val change     = formats.state match {
         case Left(_)       => Change(expect = Some(version), append = if (events.isEmpty) Vector.empty else batch)
         case Right(format) => Change(expect = Some(version), put = Option.when(isChanged)(format.encode(state)))
       }

@@ -19,8 +19,6 @@ final private[runtime] class Rebuild(store: Store, aggregate: String, view: Stri
 
   val passes: List[(String, Work)] = List(first.name -> this, second.name -> this)
 
-  def runsApart: Boolean = true
-
   def describe: String -> String = _ => s"Rebuilding $view from the history of $aggregate"
 
   // The view can be read once the first pass is over.
@@ -30,7 +28,7 @@ final private[runtime] class Rebuild(store: Store, aggregate: String, view: Stri
   }
 
   def run(store: Store, lease: Leases#Lease): Unit = {
-    val claim = lease.claim
+    val claim = lease.accept()
     val ids   = store.list(history, progressIn(claim.value).last, Task.Most)
     lease.proceed()
     ids.foreach { id =>

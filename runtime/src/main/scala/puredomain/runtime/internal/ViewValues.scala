@@ -10,7 +10,7 @@ import puredomain.runtime.Store.*
 
 // Reads and folds the values of one version of a view, which has its own values and tasks. The values are written with
 // the progress of the task that folds them, so each event is folded once.
-final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store: Store) {
+final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store: Store, queues: Queues) {
   val view: View[K, A] = formats.view
 
   private val name: String = formats.versionName
@@ -32,8 +32,8 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
     private val history = Option.when(source.state.isLeft)(Records.history(source.name))
 
     val task: Task =
-      new Task(List("events", name, source.name), runsApart = false, history)(id => s"Folding the events of ${source.name} $id into ${formats.name}")(
-        turn => finish(turn): Unit
+      new Task(List("events", name, source.name), Task.Most, history)(id => s"Folding the events of ${source.name} $id into ${formats.name}")(turn =>
+        finish(turn): Unit
       )
 
     if (history.nonEmpty) rebuilds ::= new Rebuild(store, source.name, name)(foldHistory)
@@ -51,14 +51,21 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
       }
     }
 
-    // If a value has changed meanwhile, it releases the task, which runs again at once.
-    private def finish(turn: Task.Turn): Boolean = turn.finish(others = fold(turn.id, turn.entries)) || {
-      turn.release()
-      false
+    // The instances that change the same value take turns, so that they only conflict with those of other runtimes. If
+    // a value has changed meanwhile, it releases the task, which runs again at once.
+    private def finish(turn: Task.Turn): Boolean = {
+      val changes = fold(turn.id, turn.entries)
+      val isDone  = queues.run(changes.keySet) {
+        // The runtime may have been closed while this waited.
+        turn.lease.proceed()
+        turn.finish(others = changesOf(changes))
+      }
+      if (!isDone) turn.release(): Unit
+      isDone
     }
 
-    // The changes that fold `entries` of the instance `id`. Each event is folded by the first fold that matches it.
-    private def fold(id: String, entries: Vector[Entry]): Map[Key, Change] = {
+    // What `entries` of the instance `id` do to each value. Each event is folded by the first fold that matches it.
+    private def fold(id: String, entries: Vector[Entry]): Map[Key, Vector[A -> A]] = {
       val instance = source.id.decode(id)
       val events   = entries.flatMap { entry =>
         val batch = Records.batch.decode(entry.text)
@@ -68,10 +75,14 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
         val matches = folds.iterator.flatMap(_((instance, event))(time))
         matches.take(1).flatMap(_.map((key, change) => (key = keyOf(key), change = change)))
       }
-      val current  = store.get(changes.map(_.key).toSet)
-      changes.groupBy(_.key).map { (key, changes) =>
+      changes.groupMap(_.key)(_.change)
+    }
+
+    private def changesOf(folds: Map[Key, Vector[A -> A]]): Map[Key, Change] = {
+      val current = store.get(folds.keySet)
+      folds.map { (key, changes) =>
         val before = current.get(key)
-        val after  = changes.foldLeft(valueIn(before))((value, c) => c.change(value))
+        val after  = changes.foldLeft(valueIn(before))((value, change) => change(value))
         key -> Change(expect = Some(before.fold(0L)(_.version)), put = Some(formats.value.encode(after)))
       }
     }

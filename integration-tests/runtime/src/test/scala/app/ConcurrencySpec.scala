@@ -4,6 +4,8 @@ import java.util.concurrent.{ExecutionException, FutureTask}
 import java.util.concurrent.TimeUnit.SECONDS
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong}
 
+import scala.util.chaining.*
+
 import fixtures.*
 import fixtures.Account.Command
 
@@ -59,8 +61,7 @@ abstract class ConcurrencySpec extends RuntimeSuite {
 
   test("the first commands of two instances have no key in common in what they write") {
     val store   = newStore()
-    val loyalty = Runtime(Loyalty, store)
-    loyalty.close()
+    val loyalty = Runtime(Loyalty, store).tap(_.close())
     val before  = store.keysOfWrites.size
     List("ann", "bob").foreach(member => Abort(loyalty.send(Points(member, Points.Command.Earn(1)), id = "1")): Unit)
     store.keysOfWrites.drop(before) match {

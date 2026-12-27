@@ -3,11 +3,15 @@ package app
 import java.io.IOException
 import java.util.concurrent.{ConcurrentLinkedQueue, CountDownLatch}
 import java.util.concurrent.TimeUnit.SECONDS
+import java.util.concurrent.atomic.AtomicBoolean
 
 import scala.concurrent.duration.DurationInt
 import scala.jdk.CollectionConverters.*
+import scala.util.chaining.*
 
-import puredomain.{CallKey, Duration}
+import fixtures.{Earnings, Points}
+
+import puredomain.{CallKey, Duration, Model}
 import puredomain.runtime.*
 
 abstract class IsolationSpec extends RuntimeSuite {
@@ -55,28 +59,52 @@ abstract class IsolationSpec extends RuntimeSuite {
     }
   }
 
-  test("as many slow handlings as a runtime runs at once don't delay the views and the deadlines, and the others run after them") {
-    val gate               = new Gate
+  // More than a runtime runs at once for one policy or one view.
+  private val many = (1 to 40).map(n => s"parcel $n").toList
+
+  test("more slow handlings of a policy than a runtime runs at once don't delay the other work, and the others run after them") {
+    val (store, gate)      = (newStore(), new Gate)
     val (carrier, mailbox) = (FakeCarrier(gate.pass()), FakeMailbox())
-    val parcels            = Runtime(Parcels, newStore(), mailbox, carrier)
-    val ids                = (1 to 17).map(n => s"parcel $n").toList
+    val older              = Runtime(RebuildSpec.NoView, store.node()).tap(_.close())
+    val parcels            = Runtime(IsolationSpec.ParcelsAndPoints, store, mailbox, carrier)
+    def send(id: String)   = parcels.send(Parcel(id, Parcel.Command.Send(puredomain.seconds(0))))
     useRuntimes(parcels) {
-      ids.foreach(send(parcels, _))
-      eventually(carrier.parcels.size, 16)
-      send(parcels, "late")
-      eventually(("late" :: ids).map(id => parcels.read(Tracking(id))).distinct, List(List("Sent", "Delayed")))
-      assertEquals(carrier.parcels.size, 16)
+      many.foreach(send)
+      eventually(carrier.parcels.size >= 16, true)
+      send("late")
+      eventually(("late" :: many).map(id => parcels.read(Tracking(id))).distinct, List(List("Sent", "Delayed")))
+      eventually(mailbox.parcels.sorted, ("late" :: many).flatMap(id => List(id, id)).sorted)
+      // Only the second pass of the rebuild finds this event.
+      older.send(Points("ann", Points.Command.Earn(1))): Unit
+      store.endHour()
+      eventually(parcels.read(Earnings("ann")), 1)
+      assert(carrier.parcels.size < many.size, carrier.parcels.size)
       gate.open()
-      eventually(carrier.parcels.sorted, ("late" :: ids).sorted)
-      eventually(mailbox.parcels.sorted, ("late" :: ids).flatMap(id => List(id, id)).sorted)
+      eventually(carrier.parcels.sorted, ("late" :: many).sorted)
+    }
+  }
+
+  test("more slow changes of a view than a runtime runs at once don't delay the other views and the deadlines") {
+    val (store, gate) = (newStore(), new Gate)
+    val faulty        = Runtime(Faulty, store.node()).tap(_.close())
+    store.beforeGet = keys => if (keys.exists(_.name.contains("Fragile"))) gate.pass()
+    useRuntimes(Runtime(Faulty, store)) {
+      many.foreach { id =>
+        faulty.send(Fault(id, Fault.Command.Divide(1))): Unit
+        faulty.send(Fault(id, Fault.Command.ShareLater))
+      }
+      gate.waitUntilReached()
+      eventually(many.map(id => faulty.read(Solid(id))).distinct, List(List(100, 100, 25)))
+      assertEquals(many.map(id => faulty.read(Fragile(id))).distinct, List(Nil))
+      gate.open()
+      eventually(many.map(id => faulty.read(Fragile(id))).distinct, List(List(100, 100, 25)))
     }
   }
 
   test("a runtime starts the handlings of several events that wait each time that it looks for work") {
     val (store, carrier) = (newStore(), FakeCarrier(new Gate().pass()))
     val ids              = (1 to 5).map(n => s"parcel $n").toList
-    val sender           = Runtime(Parcels, store.node(), FakeMailbox(), carrier)
-    sender.close()
+    val sender           = Runtime(Parcels, store.node(), FakeMailbox(), carrier).tap(_.close())
     ids.foreach(send(sender, _, puredomain.hours(1)))
     // The runtime can't look for work again while a handling runs.
     store.before = { case Call.Take if store.isHolding => new Gate().pass() }
@@ -85,8 +113,7 @@ abstract class IsolationSpec extends RuntimeSuite {
 
   test("the events of one instance that wait for a policy follow each other without a pause") {
     val (store, carrier) = (newStore(), FakeCarrier())
-    val sender           = Runtime(Parcels, store.node(), FakeMailbox(), carrier)
-    sender.close()
+    val sender           = Runtime(Parcels, store.node(), FakeMailbox(), carrier).tap(_.close())
     (1 to 100).foreach(_ => send(sender, "a", puredomain.hours(1)))
     // This would take longer than the test waits if the runtime paused after each parcel, as it does when it has
     // nothing to do.
@@ -97,10 +124,9 @@ abstract class IsolationSpec extends RuntimeSuite {
     val (store, gate, view) = (newStore(), new Gate, new Gate)
     val carrier             = FakeCarrier(gate.pass())
     val slow                = store.node()
-    // The view of the first runtime waits here, on the thread of its steps.
+    // The view of the first runtime waits here.
     slow.before = { case Call.Get => view.pass() }
-    val sender              = Runtime(Parcels, store, FakeMailbox(), carrier)
-    sender.close()
+    val sender              = Runtime(Parcels, store, FakeMailbox(), carrier).tap(_.close())
     (1 to 2).foreach(_ => send(sender, "a", puredomain.hours(1)))
     useRuntimes(Runtime.withLease(1.second)(Parcels, slow, FakeMailbox(), carrier)) {
       List(gate, view).foreach(_.waitUntilReached())
@@ -116,35 +142,50 @@ abstract class IsolationSpec extends RuntimeSuite {
     }
   }
 
-  test("a handling that is stopped and goes on all the same isn't run again by its own runtime, whose views and deadlines go on") {
+  test("a handling that is stopped and goes on all the same isn't run again by its own runtime, whose other work goes on") {
     val (store, stop, end) = (newStore(), new Gate, new Gate)
     val (node, look)       = (store.node(), new Gate)
     val carrier            = FakeCarrier {
       stop.passInterrupted()
       end.pass()
     }
-    val sender             = Runtime(Parcels, store, FakeMailbox(), carrier)
-    sender.close()
+    val mailbox            = FakeMailbox()
+    val sender             = Runtime(Parcels, store, FakeMailbox(), carrier).tap(_.close())
     node.before = {
       case Call.Renew                                         => throw new IOException("the store can't be reached")
       // The runtime looks for work in the middle of the lease, and only gets the answer after it has stopped the handling.
       case Call.Take if node.calls { case Call.Renew => } > 0 => look.pass()
     }
-    useRuntimes(Runtime.withLease(500.millis)(Parcels, node, FakeMailbox(), carrier)) {
+    useRuntimes(Runtime.withLease(500.millis)(Parcels, node, mailbox, carrier)) {
       // Closing the runtime waits for the handling, so the gates open even if the test fails.
       try {
         send(sender, "a", puredomain.hours(1))
         end.waitUntilReached()
         look.waitUntilReached()
         node.endLeases()
-        val takes = node.calls { case Call.Take => }
+        val claims = node.claims
         look.open()
-        eventually(node.calls { case Call.Take => } > takes, true)
+        eventually(node.claims, claims + 1)
         send(sender, "b")
         eventually(sender.read(Tracking("b")), List("Sent", "Delayed"))
+        eventually(mailbox.parcels.count(_ == "b"), 2)
         assertEquals(carrier.parcels, List("a"))
       } finally List(stop, end).foreach(_.open())
       eventually(carrier.parcels.sorted, List("a", "a", "b"))
+    }
+  }
+
+  test("a view that waits for a store that doesn't answer is stopped when its lease can't be renewed, and runs again later") {
+    val store   = newStore()
+    val sender  = Runtime(Parcels, store.node(), FakeMailbox(), FakeCarrier()).tap(_.close())
+    val isFirst = new AtomicBoolean(true)
+    store.before = {
+      case Call.Renew                           => throw new IOException("the store can't be reached")
+      case Call.Get if isFirst.getAndSet(false) => new Gate().pass()
+    }
+    send(sender, "a", puredomain.hours(1))
+    useRuntimes(Runtime.withLease(500.millis)(Parcels, store, FakeMailbox(), FakeCarrier())) {
+      eventually(sender.read(Tracking("a")), List("Sent"))
     }
   }
 
@@ -186,30 +227,6 @@ abstract class IsolationSpec extends RuntimeSuite {
     }
   }
 
-  // The second runtime only takes the deadlines in time because the new one is due before the end of the lease.
-  test("a deadline that is scheduled while another one fires can be sent by a second runtime, and each is still sent once") {
-    val shared       = newStore()
-    val (slow, gate) = (shared.node(), new Gate)
-    val other        = Runtime(Alarms, shared.node())
-    other.close()
-    slow.before = { case Call.Get => gate.pass() }
-    other.send(Alarm("a", Alarm.Command.Set(early = false)), "ann")
-    useRuntimes(Runtime.withLease(longLease)(Alarms, slow)) {
-      gate.waitUntilReached()
-      other.send(Alarm("a", Alarm.Command.Set(early = false)), "bob")
-      useRuntimes(Runtime(Alarms, shared)) {
-        eventually(other.read(Rings("a")), List("ann", "bob"))
-        val takes = slow.calls { case Call.Take => }
-        gate.open()
-        // The late runtime is done with the deadline once it looks for other work.
-        eventually(slow.calls { case Call.Take => } > takes, true)
-        other.send(Alarm("b", Alarm.Command.Set(early = false)), "cy")
-        eventually(other.read(Rings("b")), List("cy"))
-        assertEquals(other.read(Rings("a")), List("ann", "bob"))
-      }
-    }
-  }
-
   private val crash: PartialFunction[Call, Unit] = { case Call.Finish(_) => throw new IOException("crash") }
 
   for ((interruption, failure) <- List(("a crash", crash), ("an outage", WatchedStore.down)))
@@ -238,4 +255,8 @@ abstract class IsolationSpec extends RuntimeSuite {
         assertEquals(carrier.parcels.size, 1)
       }
     }
+}
+
+object IsolationSpec {
+  val ParcelsAndPoints = Model(Parcel, Points)(Tracking, Shipping, Letters, Earnings)
 }

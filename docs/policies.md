@@ -148,6 +148,8 @@ The default schedule allows up to ten attempts, including the first. It waits on
 
 While the policy retries, later events from the same instance wait. The policy can still handle events from other instances.
 
+For each policy, a server handles about 16 events of an aggregate at once. A slow service can therefore delay the other events of the policy that calls it, but not the other policies. If some work must go on when a service is down, put it in another policy.
+
 ### Keeping keys stable
 
 When a policy handles an event, all its calls and commands share one key. The key stays the same on every attempt, including after a deployment, so you can add, remove or reorder other calls and commands.

@@ -4,7 +4,7 @@ import java.nio.charset.StandardCharsets.UTF_8
 import java.util.UUID
 
 import scala.concurrent.duration.*
-import scala.util.{Failure, Success, Try}
+import scala.util.{Failure, Success}
 
 import puredomain.{CallKey, Capability, Decider, Policy, Request, Retries}
 import puredomain.runtime.{DeadLetter, Formats, IdReuse, StoreFailure}
@@ -26,7 +26,9 @@ final private[runtime] class Jobs[I, Ev](
   private val onFailure = source.handlers(policy.onFailure)
 
   val task: Task =
-    new Task(List("policy", name, source.name), runsApart = true)(id => s"$name's handling of an event of ${source.name} $id")(handle)
+    new Task(List("policy", name, source.name), limit = 1)(id => s"$name's handling of an event of ${source.name} $id")(handle)
+
+  def matches(event: (I, Ev)): Boolean = on.exists(_(event)(Jobs.Check))
 
   private def handle(turn: Task.Turn): Unit =
     // There is none if another runtime has just done the last job.
@@ -47,20 +49,13 @@ final private[runtime] class Jobs[I, Ev](
     // The failure of a send, which fails the run even if the policy catches it.
     private var unsent                         = Option.empty[IllegalStateException | StoreFailure | AssertionError]
 
-    private[puredomain] def isOpen: Boolean = sender.nonEmpty
+    private[puredomain] def isOpen: Boolean = true
 
     def run(turn: Task.Turn): Unit =
       if (giveUp.nonEmpty || !isLast) handle(turn)
-      else if (tryCases(turn) == Success(false)) turn.finish(): Unit
+      else if (Decider.attempt(matches((id, event))) == Success(false)) turn.finish(): Unit
       // It gives up before its last attempt, so that this attempt never runs twice, even after a crash.
       else turn.giveUp(attempt, "The last attempt was interrupted.").foreach(handle)
-
-    private def tryCases(turn: Task.Turn): Try[Boolean] = {
-      val isMatched = Decider.attempt(handlers.exists(_((id, event))(this)))
-      sender = None
-      turn.lease.proceed()
-      isMatched
-    }
 
     // When the store fails, the exception leaves the job to its lease, and it is taken again. When a send is refused
     // because another command has its key, the policy gives up at once, since trying again changes nothing. In
@@ -68,7 +63,9 @@ final private[runtime] class Jobs[I, Ev](
     // events of the instance would wait forever.
     private def handle(turn: Task.Turn): Unit = {
       sender = Some(turn)
-      val handling = tryCases(turn)
+      val handling = Decider.attempt(handlers.exists(_((id, event))(this)))
+      sender = None
+      turn.lease.proceed()
       (unsent, handling) match {
         case (_, Failure(error: AssertionError)) if isTest     => throw error
         case (Some(error: (AssertionError | StoreFailure)), _) => throw error
@@ -97,8 +94,7 @@ final private[runtime] class Jobs[I, Ev](
     }
 
     def implementation[T](capability: Capability[T]): T = {
-      // A guard can call a capability while the policy only looks for the case that matches.
-      if (isOpen) checkRunning(): Unit
+      checkRunning(): Unit
       capability.find(engine.capabilities).getOrElse {
         throw new IllegalStateException(s"$name can only call the capabilities that its header names.")
       }
@@ -159,5 +155,20 @@ final private[runtime] class Jobs[I, Ev](
 
     // A Double, since a Long could overflow before the maximum applies.
     private def delay: FiniteDuration = Task.delay((retries.first.millis * math.pow(2, attempt - 1)).min(retries.max.millis.toDouble).toLong)
+  }
+}
+
+private object Jobs {
+  // Looks for the case that matches an event on the thread of the command that emits it, so nothing can block there.
+  private object Check extends Policy.Job[Any] {
+    private[puredomain] def isOpen: Boolean = false
+
+    def send[E, A](request: Request[?, E, A], context: request.aggregate.Context, key: CallKey): Either[E, A] = refuse
+
+    def key: CallKey = refuse
+
+    def implementation[T](capability: Capability[T]): T = refuse
+
+    private def refuse: Nothing = throw new IllegalStateException("A guard can't call a capability or send a command.")
   }
 }

@@ -7,45 +7,52 @@ import puredomain.Decider
 import puredomain.runtime.Store
 import puredomain.runtime.Store.*
 
-// The tasks that this runtime has taken, each until it has run. Meanwhile it renews their leases, and stops a policy's
-// handling or a rebuild whose lease it can't renew, before another runtime can take it.
-final private[runtime] class Leases(store: Store, background: Background, duration: FiniteDuration, isTest: Boolean) {
+// The tasks that this runtime has taken, each until it has run. Meanwhile it renews their leases, and stops a task whose
+// lease it can't renew, before another runtime can take it.
+final private[runtime] class Leases(works: Map[String, Work], store: Store, background: Background, duration: FiniteDuration, isTest: Boolean) {
   private val renewAfter = duration.toNanos / 3
   private val stopAfter  = duration.toNanos * 9 / 10
   private val tick       = duration / 50
-  private var leases     = Set.empty[Lease]
+  private var leases     = Map.empty[Key, Lease]
 
   // Time doesn't pass in a test, which can wait in a debugger.
   private def now: Long = if (isTest) 0L else System.nanoTime()
 
-  private def all: Set[Lease] = synchronized(leases)
+  private def all: Iterable[Lease] = synchronized(leases).values
 
-  // While a task that was stopped still runs, this runtime leaves it to the others.
-  def places(most: Int): Int = if (all.exists(_.isLost)) 0 else most - all.size
+  // While a task that was stopped still runs, this runtime leaves its name to the others.
+  private def freeNames: Set[String] = {
+    val running = all.groupBy(_.key.name)
+    works.keySet.filter(name => running.get(name).forall(tasks => tasks.size < Leases.Places && !tasks.exists(_.isLost)))
+  }
 
-  def take(works: Map[String, Work], limit: Int): Vector[Lease] =
-    if (works.isEmpty || limit == 0) Vector.empty
+  // Returns the tasks to start. A key that already runs here gets its new claim instead, unless its lease ended while the
+  // store was slow to answer.
+  def take(limit: Int = Leases.Places): Vector[Lease] = {
+    val names = freeNames
+    if (names.isEmpty) Vector.empty
     else {
       val start  = now
-      val claims = store.take(works.keySet, duration, limit)
+      val claims = store.take(names, duration, limit)
       synchronized {
-        for {
-          claim <- claims
-          work  <- works.get(claim.key.name)
-          // Another task with this key has done its work and is about to leave, unless its lease ended while the store
-          // was slow to answer. It then still runs here, so it isn't started again.
-          if !leases.exists(lease => lease.key == claim.key && lease.isOver)
-        } yield {
-          val lease = new Lease(work, claim, start)
-          leases += lease
-          lease
+        claims.flatMap { claim =>
+          leases.get(claim.key) match {
+            case Some(lease) =>
+              if (!lease.isOver) lease.offer(claim, start)
+              None
+            case None        =>
+              val lease = works.get(claim.key.name).map(new Lease(_, claim, start))
+              leases ++= lease.map(claim.key -> _)
+              lease
+          }
         }
       }
     }
+  }
 
   // It never waits for the store, so that a call that blocks delays neither the end of a task nor the other renewals.
   def start(): Unit = background.repeat("puredomain-leases") { () =>
-    Decider.attempt(all.foreach(_.keep())): Unit
+    Decider.attempt(all.foreach(_.renewIfDue())): Unit
     tick
   }
 
@@ -61,22 +68,46 @@ final private[runtime] class Leases(store: Store, background: Background, durati
     val key: Key          = current.key
     private var thread    = Option.empty[Thread]
     private var isStopped = false
+    private var newer     = Option.empty[Claim]
     // The claim that a renewal is writing.
     private var pending   = Option.empty[Claim]
     private var failure   = Option.empty[Throwable]
 
-    def claim: Claim = synchronized(current)
+    def claim: Claim = synchronized(newer.getOrElse(current))
+
+    def accept(): Claim = synchronized {
+      current = claim
+      newer = None
+      current
+    }
+
+    def offer(claim: Claim, time: Long): Unit = synchronized {
+      newer = Some(claim)
+      restart(time)
+    }
 
     def isLost: Boolean = synchronized(isStopped)
 
-    def describe: String = work.describe(key.id)
+    private def describe: String = work.describe(key.id)
 
-    // A task that `close` interrupts stays, to be given back.
-    def run(): Unit =
-      try {
-        synchronized { thread = Some(Thread.currentThread()) }
-        work.run(store, this)
-      } finally if (background.isRunning) Leases.this.synchronized(leases -= this)
+    // Runs until no other claim has come. A task that `close` interrupts stays, to be given back.
+    def run(): Unit = {
+      synchronized { thread = Some(Thread.currentThread()) }
+      var isAgain = true
+      while (isAgain)
+        try {
+          // Clears an interruption that a previous run may have left.
+          proceed()
+          work.run(store, this)
+        } catch {
+          case error: Throwable if !isTest =>
+            if (!isLost) background.log(s"$describe failed. It is taken again in $duration.", error)
+        } finally
+          Leases.this.synchronized {
+            isAgain = background.isRunning && synchronized(!isStopped && newer.nonEmpty)
+            if (!isAgain && background.isRunning) leases -= key
+          }
+    }
 
     // Throws if the runtime is closing or if the task was stopped, even if user code or a store has swallowed the
     // interruption. It looks at the time too, since the process may have been frozen.
@@ -85,8 +116,8 @@ final private[runtime] class Leases(store: Store, background: Background, durati
       if (isOver) throw ended
     }
 
-    def keep(): Unit = synchronized {
-      val claim = current
+    def renewIfDue(): Unit = synchronized {
+      val claim = this.claim
       if (!isOver && !pending.contains(claim) && now - start >= renewAfter) {
         background.fork("puredomain-renewal")(() => renew(claim))
         pending = Some(claim)
@@ -104,7 +135,8 @@ final private[runtime] class Leases(store: Store, background: Background, durati
     }
 
     // Puts `text` and starts a new lease, since a renewal of the current one can conflict with this write.
-    def put(text: String): Option[Claim] = {
+    def put(claim: Claim, text: String): Option[Claim] = {
+      proceed()
       val time = now
       Option.when(store.write(renewal(claim, duration, Some(text)))) {
         val next = Claim(key, Value(claim.value.version + 1, Some(text)))
@@ -118,20 +150,21 @@ final private[runtime] class Leases(store: Store, background: Background, durati
 
     private def restart(time: Long): Unit = if (time - start > 0) start = time
 
-    // The other tasks aren't stopped, since their writes conflict once another runtime has taken them.
     def isOver: Boolean = synchronized {
-      if (!isStopped && work.runsApart && now - start >= stopAfter) {
+      if (!isStopped && now - start >= stopAfter) {
         isStopped = true
         thread.foreach(_.interrupt())
         val error = failure.getOrElse(ended)
-        // On its own thread, since a logger can block.
-        background.fork("puredomain-log") { () =>
-          background.log(s"$describe is stopped, since its lease couldn't be renewed. It is taken again later.", error)
-        }
+        background.log(s"$describe is stopped, since its lease couldn't be renewed. It is taken again later.", error)
       }
       isStopped
     }
 
     private def ended = new InterruptedException("The lease has ended.")
   }
+}
+
+private object Leases {
+  // How many tasks of one name run at once, and how many a step takes. A name can go over it by one step.
+  private val Places = 16
 }

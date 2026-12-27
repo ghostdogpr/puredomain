@@ -19,6 +19,7 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
   private var shared = open()
   private val made   = new ConcurrentLinkedQueue[Call]
   private val active = new AtomicInteger
+  private val count  = new AtomicInteger
 
   private val writes = new ConcurrentLinkedQueue[Set[Key]]
 
@@ -31,8 +32,13 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
 
   def isIdle: Boolean = active.get == 0
 
+  def claims: Int = count.get
+
   // Runs before each operation. An exception that it throws makes the operation fail with a StoreFailure.
   @volatile var before: PartialFunction[Call, Unit] = PartialFunction.empty
+
+  // Runs before each `get`, with its keys.
+  @volatile var beforeGet: Set[Key] => Unit = _ => ()
 
   // Makes the next write that completes a job fail, as when its runtime crashes before it, and sets `crashed`.
   def crashBeforeNextFinish(crashed: AtomicBoolean): Unit =
@@ -70,7 +76,10 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
     this
   }
 
-  def get(keys: Set[Key]): Map[Key, Value] = reach(callOn(keys, Call.Get))(shared.get(keys))
+  def get(keys: Set[Key]): Map[Key, Value] = reach(callOn(keys, Call.Get)) {
+    beforeGet(keys)
+    shared.get(keys)
+  }
 
   def read(stream: Key, after: Long, limit: Int): Vector[Entry] = reach(Call.Read)(shared.read(stream, after, limit))
 
@@ -98,6 +107,7 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
       reach(Call.Take) {
         val claims = shared.take(names, lease, limit)
         claims.foreach(claim => leases.put(claim.key, lease): Unit)
+        count.addAndGet(claims.size): Unit
         claims
       }
     finally activity.release()

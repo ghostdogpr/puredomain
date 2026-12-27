@@ -4,6 +4,8 @@ A runtime connects a [model](./project-setup.md#where-to-declare-the-model) to a
 
 Open a runtime when the application starts and share it across requests. Several runtimes can share a store, even on different servers.
 
+A slow external service delays only the [policy that calls it](./policies.md#retries). The views, the scheduled commands and the other policies go on.
+
 ## Opening and closing a runtime
 
 Pass the store and the [capabilities](./policies.md#running-a-policy) your policies need to `Runtime`. The shop needs an implementation of `Payments`. Here `serve` handles requests until the server shuts down.

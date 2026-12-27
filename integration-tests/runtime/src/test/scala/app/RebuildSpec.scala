@@ -4,6 +4,8 @@ import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit.SECONDS
 
+import scala.util.chaining.*
+
 import fixtures.*
 
 import puredomain.{Model, Subscriber, View}
@@ -43,8 +45,7 @@ abstract class RebuildSpec extends RuntimeSuite {
 
   test("a rebuild that a runtime leaves in the middle goes on from there in another one, and folds each event once") {
     val store   = newStore()
-    val before  = Runtime(NoView, store)
-    before.close()
+    val before  = Runtime(NoView, store).tap(_.close())
     // A rebuild goes through 100 instances at a time.
     val members = (1 to 150).map(n => s"member $n")
     members.foreach(earn(before, _, 1 to 2))
@@ -68,8 +69,7 @@ abstract class RebuildSpec extends RuntimeSuite {
 
   test("commands that are sent during a rebuild are folded once, in order") {
     val store   = newStore()
-    val before  = Runtime(NoView, store)
-    before.close()
+    val before  = Runtime(NoView, store).tap(_.close())
     val members = (1 to 3).map(n => s"member $n").toList
     val quiet   = members.map(member => s"quiet $member")
     quiet.zip(members).foreach { (one, other) =>
@@ -97,10 +97,12 @@ abstract class RebuildSpec extends RuntimeSuite {
 
   test("an event that comes after a rebuild has folded those that another runtime holds is folded at once") {
     val shared       = newStore()
-    val sender       = Runtime(First, shared)
-    sender.close()
+    val sender       = Runtime(First, shared).tap(_.close())
     val (slow, gate) = (shared.node(), new Gate)
-    slow.before = { case Call.Finish(_) => gate.pass() }
+    slow.before = {
+      case Call.Finish(_)              => gate.pass()
+      case Call.Take if slow.isHolding => gate.pass()
+    }
     useRuntimes(Runtime.withLease(longLease)(First, slow)) {
       earn(sender, "ann", 1 to 1)
       gate.waitUntilReached()

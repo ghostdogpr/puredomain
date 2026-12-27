@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicReferenc
 
 import scala.concurrent.duration.DurationInt
 import scala.jdk.CollectionConverters.*
+import scala.util.chaining.*
 
 import fixtures.*
 import fixtures.Refund.Command.Ask
@@ -359,8 +360,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
       }
       // The first runtime could still save what it does.
       first.before = { case Call.Renew | Call.Take if first.isHolding => if (isStuck) answer.pass() else throw new IOException("connection refused") }
-      val sender                       = Runtime(Careful.Refunding, shared, transfers, notices)
-      sender.close()
+      val sender                       = Runtime(Careful.Refunding, shared, transfers, notices).tap(_.close())
       sender.send(Refund("ann", Ask(10)))
       useRuntimes(Runtime.withLease(3.seconds)(Careful.Refunding, first, transfers, notices)) {
         gate.waitUntilReached()
@@ -447,14 +447,38 @@ abstract class PoliciesSpec extends RuntimeSuite {
     val (store, transfers) = (newStore(), FakeTransfers())
     val crashed            = new AtomicBoolean(false)
     store.crashBeforeNextFinish(crashed)
+    // An older version of the policy, which handles this event.
+    val before             = Runtime(Refunding, store.node(), transfers, FakeNotices()).tap(_.close())
+    before.send(Refund("ann", Ask(5)))
     val refunding          = Runtime(Unsure.Refunding, store, transfers)
     useRuntimes(refunding) {
-      refunding.send(Refund("ann", Ask(5)))
       eventually(crashed.get, true)
       store.endLeases()
       refunding.send(Refund("ann", Ask(10)))
       eventually(refunding.query(Refund.transfers("ann")), List("t-ann-10"))
       assertEquals(refunding.deadLetters, Nil)
+    }
+  }
+
+  test("an event that no case of on matches gives no work to a policy") {
+    val (store, transfers) = (newStore(), FakeTransfers())
+    val refunding          = Runtime(Unsure.Refunding, store, transfers)
+    useRuntimes(refunding) {
+      refunding.send(Refund("ann", Ask(5)))
+      assertEquals(store.keysOfWrites.flatten.filter(_.name.contains("Refunds")), Nil)
+      refunding.send(Refund("ann", Ask(10)))
+      eventually(refunding.query(Refund.transfers("ann")), List("t-ann-10"))
+    }
+  }
+
+  test("a guard that calls a capability doesn't call it on the thread of the command") {
+    val (transfers, threads) = (FakeTransfers(), new CopyOnWriteArrayList[Thread])
+    transfers.before = (_, _) => threads.add(Thread.currentThread()): Unit
+    val refunding            = Runtime(Guarded.Refunding, newStore(), transfers)
+    useRuntimes(refunding) {
+      refunding.send(Refund("ann", Ask(10)))
+      eventually(refunding.query(Refund.transfers("ann")), List("10"))
+      assertEquals((threads.size, threads.contains(Thread.currentThread())), (1, false))
     }
   }
 
@@ -480,8 +504,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
       // Keeps the late runtime from taking the job again itself.
       case Call.Take if slow.isHolding => steps.pass()
     }
-    val sender                       = Runtime(PayingOnce, shared, transfers, notices)
-    sender.close()
+    val sender                       = Runtime(PayingOnce, shared, transfers, notices).tap(_.close())
     useRuntimes(Runtime(PayingOnce, slow, transfers, notices)) {
       sender.send(Refund("ann", Ask(10)))
       gate.waitUntilReached()
@@ -691,6 +714,16 @@ object Unsure {
         send(Refund(refund, Refund.Command.Settle(Transfers.transfer(refund, amount))))
     }
     override val onFailure = from(Refund) { case (refund, _) => send(Refund(refund, Refund.Command.Settle("unknown"))) }
+  }
+  val Refunding = puredomain.Model(Refund)(Refunds)
+}
+
+object Guarded {
+  object Refunds extends puredomain.Policy(Transfers, Refund) {
+    val on = from(Refund) {
+      case (refund, Refund.Event.Asked(amount)) if Transfers.transfer(refund, amount).nonEmpty =>
+        send(Refund(refund, Refund.Command.Settle(amount.toString)))
+    }
   }
   val Refunding = puredomain.Model(Refund)(Refunds)
 }
