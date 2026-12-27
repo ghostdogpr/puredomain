@@ -27,6 +27,9 @@ developers   := List(Developer("ghostdogpr", "Pierre Ricadat", "ghostdogpr@gmail
 addCommandAlias("fmt", "all scalafmtSbt scalafmt Test/scalafmt")
 addCommandAlias("check", "all scalafmtSbtCheck scalafmtCheck Test/scalafmtCheck")
 
+// The platforms of core share their files, and one that is read while another task writes it would be emptied.
+Global / concurrentRestrictions += Tags.limit(org.scalafmt.sbt.ConcurrentRestrictionTags.Scalafmt, 1)
+
 // sbt-ci-release uses these keys, but sbt 2's lintUnused check flags them as unused.
 Global / excludeLintKeys += scmInfo
 
