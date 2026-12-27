@@ -15,7 +15,7 @@ final case class Graph(initial: String, states: List[String], transitions: List[
   /**
     * The transitions that change the state, as a Mermaid state diagram. The label of a transition has its command, and
     * its conditions in brackets. When a command has several transitions from a state, the one without conditions is
-    * labelled `[otherwise]`. The final states are green.
+    * labelled `[otherwise]`. The states that the machine never leaves are green.
     */
   def mermaid: String = {
     def label(t: Graph.Transition)                  = {
@@ -26,14 +26,16 @@ final case class Graph(initial: String, states: List[String], transitions: List[
     val ids                                         = states.zip(Graph.ids(states)).toMap
     def id(state: String)                           = ids.getOrElse(state, state)
     def members(states: List[String], kind: String) = Option.when(states.nonEmpty)(s"  class ${states.map(id).mkString(", ")} $kind")
+    val moves                                       = transitions.flatMap(t => t.to.filter(_ != t.from).map(t -> _))
+    val ends                                        = states.diff(moves.map(_._1.from))
     val lines                                       = List("stateDiagram-v2", "  direction LR") ++
       states.filterNot(Graph.isPlain).map(state => s"""  state "${Graph.escape(state)}" as ${id(state)}""") ++
       List(s"  [*] --> ${id(initial)}") ++
-      transitions.flatMap(t => t.to.filter(_ != t.from).map(to => s"  ${id(t.from)} --> ${id(to)} : ${label(t)}")) ++
-      finalStates.map(state => s"  ${id(state)} --> [*]") ++
+      moves.map((t, to) => s"  ${id(t.from)} --> ${id(to)} : ${label(t)}") ++
+      ends.map(state => s"  ${id(state)} --> [*]") ++
       List(Graph.style("active", "#cfe2f7", "#4a7fb5"), Graph.style("final", "#bfe3b4", "#4a8b35")) ++
-      members(states.diff(finalStates), "active") ++
-      members(finalStates, "final")
+      members(states.diff(ends), "active") ++
+      members(ends, "final")
     lines.mkString("\n")
   }
 }

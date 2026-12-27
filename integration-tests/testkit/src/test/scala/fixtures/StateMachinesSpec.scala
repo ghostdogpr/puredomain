@@ -160,6 +160,16 @@ class StateMachinesSpec extends munit.FunSuite {
     assertEquals(lines.filter(_.startsWith("  class ")), List("  class Done final"))
   }
 
+  test("a diagram ends at a state that the machine never leaves, even if it still accepts commands") {
+    val runtime = TestRuntime(Model(Parking))
+    List(Parking.Command.Pay, Parking.Command.Refund(5)).foreach(command => assertEquals(runtime.send(Parking("a", command)), Right(())))
+    assertEquals(runtime.state(Parking, "a"), Parking.State.Paid(refunded = 5))
+    assertEquals(
+      Parking.mermaid.linesIterator.filter(line => line.contains("-->") || line.startsWith("  class ")).toList,
+      List("  [*] --> Open", "  Open --> Paid : Pay", "  Paid --> [*]", "  class Open active", "  class Paid final")
+    )
+  }
+
   test("the graph has the targets of each transition, and none for one that always rejects") {
     assertEquals(
       Order.machine.graph.transitions.map(t => (t.from, t.command, t.to)),
@@ -298,5 +308,20 @@ class StateMachinesSpec extends munit.FunSuite {
     // The samples of tracks are 0, 1, 2, -1 and the smallest Int.
     assertEquals(explorePlayer(tracks = 0), "Player a: reached 5 states with the supplied samples. No new states after 2 commands.")
     assertEquals(explorePlayer(tracks = 2), "Player a: reached 7 states with the supplied samples. No new states after 2 commands.")
+  }
+}
+
+object Parking extends StateMachine[String, Unit] {
+  enum State   {
+    case Open
+    case Paid(refunded: Int)
+  }
+  enum Command {
+    case Pay
+    case Refund(amount: Int)
+  }
+  val machine = states(State.Open) {
+    case State.Open           => { case Command.Pay => State.Paid(refunded = 0) }
+    case State.Paid(refunded) => { case Command.Refund(amount) => State.Paid(refunded + amount) }
   }
 }
