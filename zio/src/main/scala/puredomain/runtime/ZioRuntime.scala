@@ -13,7 +13,8 @@ import puredomain.runtime.internal.Engine
   * {{{
   * ZIO.serviceWithZIO[ZioRuntime[Shop.type]](_.send(Order(order, CheckOut), customer))
   * }}}
-  * Its effects wait for the store on ZIO's blocking threads, and fail with a [[RuntimeFailure]] when the store fails.
+  * Its effects wait for the store on ZIO's blocking threads, and fail with a [[RuntimeFailure]] when they can't do
+  * their work, such as when the store fails.
   */
 final class ZioRuntime[M <: Model[?, ?]] private (private val engine: Engine.ForModel[M]) {
 
@@ -82,7 +83,7 @@ object ZioRuntime {
     def send[D <: Handler, E, A, C](request: Request[D, E, A], context: C, id: String)(
       using @unused listed: Model.Lists[G, D],
       reads: Model.Reads[request.aggregate.Context, C]
-    ): IO[E | IdReuse | RuntimeFailure, A] =
+    ): IO[E | RuntimeFailure, A] =
       reply(runtime.engine.send(request, reads.context(context), id))
 
     /**
@@ -99,7 +100,7 @@ object ZioRuntime {
       */
     def send[D <: Handler { type Context = Unit }, E, A](request: Request[D, E, A], id: String)(
       using @unused listed: Model.Lists[G, D]
-    ): IO[E | IdReuse | RuntimeFailure, A] =
+    ): IO[E | RuntimeFailure, A] =
       runtime.send(request, (), id)
 
     /**

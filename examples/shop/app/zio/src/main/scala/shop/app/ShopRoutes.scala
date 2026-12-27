@@ -6,7 +6,7 @@ import sttp.tapir.PublicEndpoint
 import sttp.tapir.ztapir.*
 import zio.{IO, ZIO}
 
-import puredomain.runtime.{RuntimeFailure, ZioRuntime}
+import puredomain.runtime.{IdReuse, RuntimeFailure, ZioRuntime}
 
 object ShopRoutes {
   import Body.{amount, nameOf}
@@ -55,8 +55,8 @@ object ShopRoutes {
   extension [I, O](endpoint: PublicEndpoint[I, (StatusCode, String), O, Any]) {
     private def answer(logic: I => IO[Rejection | RuntimeFailure, O]): ZServerEndpoint[Any, Any] =
       endpoint.zServerLogic(logic(_).catchAll {
-        case failure: RuntimeFailure => ZIO.die(failure)
-        case rejection: Rejection    => ZIO.fail(explain(rejection))
+        case problem: (Rejection | IdReuse) => ZIO.fail(explain(problem))
+        case failure: RuntimeFailure        => ZIO.die(failure)
       })
   }
 }

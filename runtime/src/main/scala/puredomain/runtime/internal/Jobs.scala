@@ -114,7 +114,7 @@ final private[runtime] class Jobs[I, Ev](
             "send the same command with the same key each time that it handles an event."
         )
       )
-      val as                              = CommandId(key.key, refuse, Some(Sender(claim, receiptsName)))
+      val as                              = CommandId(key.key, Some(Sender(claim, receiptsName)))
       val receipt                         = recipient.receiptOf(request.id, as)
       if (receipts.contains(receipt))
         stop(
@@ -126,6 +126,7 @@ final private[runtime] class Jobs[I, Ev](
       receipts += receipt
       try recipient.send(request, context, Some(as))
       catch {
+        case reuse: IdReuse                         => refuse(reuse)
         case error: AssertionError if !isTest       => throw error
         case error: (StoreFailure | AssertionError) => stop(error)
         case error: InterruptedException            => stop(StoreFailure(error))

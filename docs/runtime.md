@@ -35,13 +35,13 @@ The direct runtime blocks the calling thread while it waits for the store. Call 
 val order = OrderId("42")
 val ann = Customer("ann")
 
-val result: Either[Order.CheckoutError | IdReuse, Order.Receipt] =
+val result: Either[Order.CheckoutError, Order.Receipt] =
   Abort {
     shop.send(Order(order, Order.Command.CheckOut), ann, id = "req-7")
   }
 ```
 
-Inside `Abort`, `send` returns the reply directly. A rejection ends the block with `Left(reason)`. If every call succeeds, the block returns `Right` with its last value. Scala checks that the error type covers every possible rejection, including `IdReuse` when you supply a command id.
+Inside `Abort`, `send` returns the reply directly. A rejection ends the block with `Left(reason)`. If every call succeeds, the block returns `Right` with its last value. Scala checks that the error type covers every possible rejection.
 
 Each command commits independently. If a second command in the block fails, the first one still stands. A successful checkout gives Ann a receipt as soon as the order and the work it triggered are saved. The [payment policy](./policies.md) may still be waiting for the bank.
 
@@ -92,7 +92,7 @@ Suppose Ann tried to check out an empty order, then added tea. What happens if t
 | --- | --- |
 | Ann retries `CheckOut` with `req-7` | She gets the original `EmptyOrder` rejection, even though the order now contains tea. |
 | Ann sends `CheckOut` with a fresh id | The shop decides the command against the current order. |
-| Bob uses `req-7`, or Ann uses it for a different command | The runtime rejects the request with `IdReuse`. |
+| Bob uses `req-7`, or Ann uses it for a different command | The runtime throws `IdReuse` and doesn't apply the command. |
 
 The runtime stores the outcome of each identified command on that instance. Order 43 can use `req-7` independently of order 42. Without a command id, every call is a new request.
 
@@ -140,6 +140,7 @@ The direct runtime throws a `RuntimeFailure` when it can't complete an operation
 | --- | --- |
 | `StoreFailure` | The store couldn't confirm the operation. Only retry a command automatically if you sent it with an id. |
 | `CodecFailure` | Check the value and its [JSON format](./deploying-changes.md#testing-stored-values). The runtime couldn't write or read it, or the store refused it. |
+| `IdReuse` | The command id [was already used](#retrying-a-request) for another command or context. If your server takes the id from its clients, answer with HTTP status 422. |
 | `RebuildInProgress` | [The view is being built](./events-and-views.md#while-the-view-is-being-built). Retry the read later. |
 
 ::: warning Retrying after a store failure
@@ -260,6 +261,6 @@ val checkout = ZIO.serviceWithZIO[ZioRuntime[Shop]] { shop =>
 }
 ```
 
-The effect's error channel includes `Order.CheckoutError`, `IdReuse` and `RuntimeFailure`. The [ZIO shop server](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/app/zio/src/main/scala/shop/app/ShopApp.scala) provides the layer for the lifetime of the server.
+The effect's error channel includes `Order.CheckoutError` and `RuntimeFailure`. The [ZIO shop server](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/app/zio/src/main/scala/shop/app/ShopApp.scala) provides the layer for the lifetime of the server.
 
 Inside a capability called by a ZIO policy, import `puredomain.runtime.await` and use `.await` to run a `Task`. The [shop's payment adapter](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/app/zio/src/main/scala/shop/app/Bank.scala) uses it to wait for the bank's answer.

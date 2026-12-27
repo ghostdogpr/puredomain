@@ -6,7 +6,7 @@ import scala.annotation.{tailrec, unused}
 
 import puredomain.{Decider, Duration, Model, Query, Request, Subscriber, View}
 import puredomain.internal.Handler
-import puredomain.runtime.{DeadLetter, Formats, IdReuse, InMemoryStore, Store}
+import puredomain.runtime.{DeadLetter, Formats, InMemoryStore, Store}
 import puredomain.runtime.internal.Engine
 
 /**
@@ -115,13 +115,13 @@ object TestRuntime {
 
     /**
       * Sends `request` once. If it is sent again to the same instance with the same `id` and the same context, it isn't
-      * applied again and has the same outcome. If the `id` was used for another command or with another context, it is
-      * rejected with an [[puredomain.runtime.IdReuse]].
+      * applied again and has the same outcome. If the `id` was used for another command or with another context, it
+      * throws an [[puredomain.runtime.IdReuse]].
       */
     def send[D <: Handler, E, A, C](request: Request[D, E, A], context: C, id: String)(
       using @unused listed: Model.Lists[G, D],
       reads: Model.Reads[request.aggregate.Context, C]
-    ): Either[E | IdReuse, A] =
+    ): Either[E, A] =
       runtime.settle(runtime.engine.send(request, reads.context(context), id))
 
     /**
@@ -138,7 +138,7 @@ object TestRuntime {
       */
     def send[D <: Handler { type Context = Unit }, E, A](request: Request[D, E, A], id: String)(
       using @unused listed: Model.Lists[G, D]
-    ): Either[E | IdReuse, A] =
+    ): Either[E, A] =
       runtime.send(request, (), id)
 
     /**

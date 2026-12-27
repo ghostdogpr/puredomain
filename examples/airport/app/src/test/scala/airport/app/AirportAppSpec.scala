@@ -60,6 +60,10 @@ class AirportAppSpec extends munit.FunSuite {
     assertEquals(status, 200)
     assert(flight.contains(""""booking":{"state":"Reservation","seat":{"row":4,"letter":"C"}}"""), flight)
     assertEquals(airport.post("/flights/103/booking", """{"row":4,"letter":"C"}""", key = "book-4C"), (200, flight))
+    assertEquals(
+      airport.post("/flights/103/booking", """{"row":5,"letter":"C"}""", key = "book-4C"),
+      (422, """{"error":"The idempotency key book-4C was used for another request."}""")
+    )
     eventually(airport.get("/board")._2.contains(""""free":39"""))
 
     assertEquals(airport.post("/flights/103/boarding", ""), (409, """{"error":"Boarding hasn't started yet."}"""))

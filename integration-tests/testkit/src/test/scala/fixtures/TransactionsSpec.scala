@@ -74,14 +74,16 @@ class TransactionsSpec extends munit.FunSuite {
     assertEquals(runtime.state(Stock, "tea"), Stock.State(0))
   }
 
-  test("a transaction sent again with its id isn't applied again and has the same outcome, and another one with this id is rejected") {
+  test("a transaction sent again with its id isn't applied again and has the same outcome, and another one with this id is refused") {
     val runtime = newBank(balance = 10)
     assertEquals(runtime.send(Transfer(ann, bob, 11), id = "1"), Left(Account.Insufficient(ann, 10)))
     assertEquals(runtime.send(Transfer(ann, bob, 4), id = "2"), Right(6))
     runtime.send(Account(ann, Account.Command.Deposit(100)))
     assertEquals(runtime.send(Transfer(ann, bob, 11), id = "1"), Left(Account.Insufficient(ann, 10)))
     assertEquals(runtime.send(Transfer(ann, bob, 4), id = "2"), Right(6))
-    assertEquals(runtime.send(Transfer(ann, bob, 5), id = "2"), Left(IdReuse("Transfer", "", "2")))
+    val reuse   = intercept[IdReuse](runtime.send(Transfer(ann, bob, 5), id = "2"))
+    assertEquals(reuse, IdReuse("Transfer", "", "2"))
+    assertEquals(reuse.getMessage, "The id 2 was already used on Transfer, for another command or with another context.")
     // An id is only that of one transaction or instance.
     assertEquals(runtime.send(Share(1, List(ann)), id = "2"), Right(List(107)))
     assertEquals(runtime.state(Account, bob).balance, 4)

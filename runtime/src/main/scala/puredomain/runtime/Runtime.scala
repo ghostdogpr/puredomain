@@ -14,14 +14,14 @@ import puredomain.runtime.internal.Engine
   * import puredomain.runtime.*
   *
   * def serve(shop: Runtime[Shop.type]): Unit = {
-  *   val status: Either[NotYourOrder | CheckedOut | EmptyOrder | IdReuse, Order.Status] = Abort {
+  *   val status: Either[NotYourOrder | CheckedOut | EmptyOrder, Order.Status] = Abort {
   *     shop.send(Order(order, CheckOut), customer, id = requestId)
   *     shop.query(Order.status(order), customer)
   *   }
   * }
   * }}}
   * Its methods block the calling thread until the store answers, so call them from virtual threads. They throw a
-  * [[RuntimeFailure]] when the store fails.
+  * [[RuntimeFailure]] when they can't do their work, such as when the store fails.
   */
 final class Runtime[M <: Model[?, ?]] private[puredomain] (private val engine: Engine.ForModel[M]) extends AutoCloseable {
 
@@ -87,13 +87,13 @@ object Runtime {
 
     /**
       * Sends `request` once. If it is sent again to the same instance with the same `id` and the same context, it isn't
-      * applied again and has the same outcome. If the `id` was used for another command or with another context, it is
-      * rejected with an [[IdReuse]]. The `id` is new again once the store removes the outcome.
+      * applied again and has the same outcome. If the `id` was used for another command or with another context, it
+      * throws an [[IdReuse]]. The `id` is new again once the store removes the outcome.
       */
     def send[D <: Handler, E, A, C](request: Request[D, E, A], context: C, id: String)(
       using @unused listed: Model.Lists[G, D],
       reads: Model.Reads[request.aggregate.Context, C],
-      covers: Covers[E | IdReuse]
+      covers: Covers[E]
     ): A =
       covers(runtime.engine.send(request, reads.context(context), id))
 
@@ -112,7 +112,7 @@ object Runtime {
       */
     def send[D <: Handler { type Context = Unit }, E, A](request: Request[D, E, A], id: String)(
       using @unused listed: Model.Lists[G, D],
-      covers: Covers[E | IdReuse]
+      covers: Covers[E]
     ): A =
       runtime.send(request, (), id)
 
