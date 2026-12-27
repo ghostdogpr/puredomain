@@ -69,7 +69,7 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
   def endLeases(): Unit = wake(leases.keySet)
 
   private def wake(keys: java.util.Set[Key]): Unit =
-    shared.write(keys.asScala.map(_ -> Change(wake = Some(Wake.Set(Some(Duration.Zero))))).toMap): Unit
+    shared.write(keys.asScala.map(_ -> Change(wake = Some(Wake.Postpone(Duration.Zero)))).toMap): Unit
 
   // How many of the outcomes that this node saved, or found already saved, still exist.
   def outcomes: Int = shared.get(keysOfWrites.flatten.filter(_.name.startsWith("[\"receipt\"")).toSet).size
@@ -96,10 +96,9 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
         val isDone = shared.write(changes, remove)
         if (isDone)
           changes.foreach {
-            case (key, Change(wake = Some(Wake.Set(delay)))) if !isKept(key, delay) =>
-              leases.remove(key): Unit
-              if (delay.contains(1.hour)) waits.add(key): Unit
-            case _                                                                  => ()
+            case (key, Change(wake = Some(Wake.Set(delay))))                                => leave(key, delay)
+            case (key, Change(wake = Some(Wake.Postpone(delay)))) if !isRenewal(key, delay) => leave(key, Some(delay))
+            case _                                                                          => ()
           }
         isDone
       }
@@ -115,25 +114,31 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
       }
     finally activity.release()
 
+  def lag(names: Set[String]): FiniteDuration = reach(Call.Lag)(shared.lag(names))
+
+  private def leave(key: Key, delay: Option[FiniteDuration]): Unit = {
+    leases.remove(key): Unit
+    if (delay.contains(1.hour)) waits.add(key): Unit
+  }
+
   private def callOn(keys: Set[Key], call: Call): Call =
     if (call != Call.Renew && keys.forall(_.name.startsWith(WatchedStore.ofRebuilds))) Call.Rebuild else call
 
-  // Whether a write that sets the wake time of `key` to `delay` keeps the task for a new lease.
-  private def isKept(key: Key, delay: Option[FiniteDuration]): Boolean = delay.nonEmpty && delay == Option(leases.get(key))
+  // Whether a write that postpones `key` by `delay` keeps the task for a new lease.
+  private def isRenewal(key: Key, delay: FiniteDuration): Boolean = Option(leases.get(key)).contains(delay)
 
-  // A write that ends a turn puts the progress and sets the wake time. One that sets this time to now and removes no
-  // entry counts as a plain `Write`, since it can be a release. It can also be a retry without a delay, or a part of a
-  // history that isn't the last one.
+  // A write that ends a turn puts the progress and sets the wake time, or postpones it for a retry. A retry without a
+  // delay counts as a plain `Write`, since it can't be told apart from a release.
   private def callOf(changes: Map[Key, Change]): Call = {
     val all      = changes.values
-    val trims    = all.flatMap(_.trim)
     val isFinish = changes.exists {
-      case (key, Change(put = Some(_), wake = Some(Wake.Set(delay)))) => !isKept(key, delay) && (trims.nonEmpty || !delay.contains(Duration.Zero))
-      case _                                                          => false
+      case (_, Change(put = Some(_), wake = Some(Wake.Set(_))))            => true
+      case (key, Change(put = Some(_), wake = Some(Wake.Postpone(delay)))) => delay > Duration.Zero && !isRenewal(key, delay)
+      case _                                                               => false
     }
-    if (all.forall { case Change(put = None, append = Vector(), wake = Some(Wake.Set(_))) => true; case _ => false }) Call.Renew
+    if (all.forall { case Change(put = None, append = Vector(), wake = Some(Wake.Postpone(_))) => true; case _ => false }) Call.Renew
     else if (!isFinish) Call.Write
-    else Call.Finish(trims.maxOption.getOrElse(0L))
+    else Call.Finish(all.flatMap(_.trim).maxOption.getOrElse(0L))
   }
 }
 
@@ -142,16 +147,16 @@ object WatchedStore {
   private val ofRebuilds = "[\"task\",\"rebuild\""
 
   enum Call {
-    case Get, Read, Take, Write
+    case Get, Read, Take, Lag, Write
 
     // An operation that only concerns a rebuild, besides a `Renew`.
     case Rebuild
 
-    // A write that only sets the wake time, to renew a lease or to give a task back.
+    // A write that only postpones a task, to renew its lease or to give it back.
     case Renew
 
-    // The write that ends a turn, unless it sets the wake time to now and removes no entry, as a release does. `last`
-    // is the position of the last entry that it removes, or 0 if it removes none.
+    // The write that ends a turn, unless it is a retry without a delay. `last` is the position of the last entry that it
+    // removes, or 0 if it removes none.
     case Finish(last: Long)
   }
 

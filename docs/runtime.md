@@ -151,6 +151,16 @@ A `send` whose thread is interrupted while it waits for [its turn](#concurrent-c
 
 Exceptions thrown by your command or query reach the caller unchanged. For failures in background work, check the JDK `System.Logger` named `puredomain.runtime` and the model's [dead letters](./policies.md#dead-letters).
 
+## Monitoring background work
+
+`shop.lag(Fulfillment)` returns the age of the oldest event the policy hasn't finished handling. You can report this duration to your existing monitoring tool and set an alert, for example when the delay exceeds three minutes.
+
+`shop.lag(Sales)` measures the same delay for the view. It doesn't track the [initial build](./events-and-views.md#while-the-view-is-being-built).
+
+For an aggregate, `lag` measures how late its [scheduled commands](./time-and-deadlines.md#scheduling-a-command) are. If two cancellations are 10 and 40 seconds late, `shop.lag(Order)` returns 40 seconds.
+
+Each call covers all servers that share the store and returns zero when nothing is late. Work still counts while it runs or waits for a retry. [Dead letters](./policies.md#dead-letters) don't count.
+
 ## Using Postgres
 
 After adding the [Postgres dependencies](./project-setup.md#choosing-the-application-dependencies), pass a JDBC `DataSource` to `PostgresStore`. It creates missing tables on startup. If the tables already exist, the application can use a database role without permission to create them. The application owns the pool, so close it after the runtime.
@@ -177,12 +187,12 @@ By default, `PostgresStore` uses `puredomain_keys` and `puredomain_stream_entrie
 PostgresStore(pool, keys = "tbl_key", entries = "tbl_stream_entry")
 ```
 
-The two indexes take the name of the keys table with `_wake` and `_expiry` appended. This example creates `tbl_key_wake` and `tbl_key_expiry`.
+The three indexes take the name of the keys table with `_wake`, `_due` and `_expiry` appended. This example creates `tbl_key_wake`, `tbl_key_due` and `tbl_key_expiry`.
 
 The store preserves case. Set the schema on the JDBC connection. Passing `keys = "shop.tbl_key"` creates a table named `shop.tbl_key` in the current schema, including the dot.
 
 ::: warning Renaming an existing store
-Changing these arguments doesn't move any data. The store creates empty tables for names it can't find. To keep your data, stop every server, rename the tables and both indexes in Postgres, then restart all servers with the new names.
+Changing these arguments doesn't move any data. The store creates empty tables for names it can't find. To keep your data, stop every server, rename the tables and all three indexes in Postgres, then restart all servers with the new names.
 :::
 
 ### Using your own tables

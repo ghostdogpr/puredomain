@@ -103,6 +103,14 @@ class TransactionsSpec extends CompileSuite {
     assertApplicationErrors(runtime, Error(lineOf(runtime, "def pay"), "Transfer isn't listed by the model of this runtime. Add it to the model."))
   }
 
+  test("a transaction has no lag") {
+    val code = bank(transfer) + Snippets.application("def lag(bank: Runtime[Bank.type]) = bank.lag(Transfer)")
+    assertApplicationErrors(
+      code,
+      Error(lineOf(code, "def lag"), "Found:    snippet.Transfer.type\nRequired: puredomain.Decider | puredomain.Subscriber")
+    )
+  }
+
   test("a runtime needs a Json of the command, the rejections and the reply of a transaction") {
     val code = bank(transfer).replace("type Reply = BigInt", "type Reply = Any") + Snippets.application("def run = Runtime(Bank, Store.inMemory())")
     assertApplicationErrors(

@@ -9,10 +9,11 @@ private[runtime] object Records {
   // The outcome of a command that was sent with an id.
   final case class Receipt(command: String, context: String, rejection: Option[String], outcome: String)
 
-  // `due` is in milliseconds.
-  final case class Deadline(due: Long, command: String, context: String)
+  // `due` is in milliseconds. It is the time of the next attempt if the command failed.
+  final case class Deadline(due: Long, command: String, context: String, isRetry: Boolean = false)
 
-  final case class Job(id: String, event: String)
+  // `time` is when the event was emitted or replayed, in milliseconds.
+  final case class Job(id: String, time: Long, event: String)
 
   // How far a task is in its stream. `failures` counts those of the entry after `position`, or those of `onFailure`
   // once a policy gave up on it. `deadlines` are the commands that it has read and not sent yet.

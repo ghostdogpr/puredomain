@@ -32,9 +32,10 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
     private val history = Option.when(source.state.isLeft)(Records.history(source.name))
 
     val task: Task =
-      new Task(List("events", name, source.name), Task.Most, history)(id => s"Folding the events of ${source.name} $id into ${formats.name}")(turn =>
-        finish(turn): Unit
-      )
+      new Task(view, List("events", name, source.name), Task.Most, history)(
+        id => s"Folding the events of ${source.name} $id into ${formats.name}",
+        text => Records.batch.decode(text).time
+      )(turn => finish(turn): Unit)
 
     if (history.nonEmpty) rebuilds ::= new Rebuild(store, source.name, name)(foldHistory)
 

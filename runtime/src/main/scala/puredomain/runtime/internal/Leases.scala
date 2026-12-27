@@ -9,7 +9,14 @@ import puredomain.runtime.Store.*
 
 // The tasks that this runtime has taken, each until it has run. Meanwhile it renews their leases, and stops a task whose
 // lease it can't renew, before another runtime can take it.
-final private[runtime] class Leases(works: Map[String, Work], store: Store, background: Background, duration: FiniteDuration, isTest: Boolean) {
+final private[runtime] class Leases(
+  works: Map[String, Work],
+  store: Store,
+  background: Background,
+  clock: () -> Long,
+  duration: FiniteDuration,
+  isTest: Boolean
+) {
   private val renewAfter = duration.toNanos / 3
   private val stopAfter  = duration.toNanos * 9 / 10
   private val tick       = duration / 50
@@ -61,7 +68,7 @@ final private[runtime] class Leases(works: Map[String, Work], store: Store, back
 
   // Conflicts once the turn has ended, since every write that ends a turn changes the version of the key.
   private def renewal(claim: Claim, delay: FiniteDuration, text: Option[String] = None): Map[Key, Change] =
-    Map(claim.key -> Change(expect = Some(claim.value.version), put = text, wake = Some(Wake.Set(Some(delay)))))
+    Map(claim.key -> Change(expect = Some(claim.value.version), put = text, wake = Some(Wake.Postpone(delay))))
 
   // `start` is a time before the store started the lease, so the lease never seems to end later than it does.
   final class Lease(work: Work, private var current: Claim, private var start: Long) {
@@ -72,6 +79,8 @@ final private[runtime] class Leases(works: Map[String, Work], store: Store, back
     // The claim that a renewal is writing.
     private var pending   = Option.empty[Claim]
     private var failure   = Option.empty[Throwable]
+
+    def time: Long = clock()
 
     def claim: Claim = synchronized(newer.getOrElse(current))
 

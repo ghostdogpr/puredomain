@@ -8,7 +8,7 @@ import java.util.concurrent.atomic.AtomicReference
 import javax.sql.DataSource
 
 import scala.annotation.tailrec
-import scala.concurrent.duration.{Deadline, Duration, DurationInt, FiniteDuration}
+import scala.concurrent.duration.{Deadline, Duration, DurationInt, DurationLong, FiniteDuration}
 import scala.util.{boundary, Failure, Random, Success, Try}
 import scala.util.boundary.break
 import scala.util.control.NonFatal
@@ -127,25 +127,21 @@ final class PostgresStore private (
   // the one before it, which keeps the order of the locks.
   private def part(key: Key, change: Change, i: Int, last: SqlLiteral): Frag = {
     val at      = place(key)
-    val wake    = change.wake match {
-      case None                      => (delay = None, time = sql"keys.wake")
-      case Some(Wake.Start)          => (delay = Some(Duration.Zero), time = sql"coalesce(keys.wake, EXCLUDED.wake)")
-      // `least` ignores NULL.
-      case Some(Wake.Advance(delay)) => (delay = Some(delay), time = sql"least(keys.wake, EXCLUDED.wake)")
-      case Some(Wake.Set(delay))     => (delay = delay, time = sql"EXCLUDED.wake")
-    }
+    val times   = timesOf(change.wake)
+    val delay   = times.delay.map(_.toMillis)
     val expiry  = keepOutcomes.filter(_ => change.isTemporary).map(_.toMillis)
     val value   = change.put.map(text => if (appRows.contains(key.name)) InTable else text)
     val follows = if (i == 0) sql"" else sql" AND EXISTS (SELECT FROM ${upsertOf(i - 1)})"
     // A key without a row has the version 0.
-    val upsert  = sql"""INSERT INTO ${tables.keys} AS keys (place, name, id, version, value, wake, expiry)
+    val upsert  = sql"""INSERT INTO ${tables.keys} AS keys (place, name, id, version, value, wake, due, expiry)
           SELECT $at, ${key.name}, ${key.id}, ${change.put.size + change.append.size}, $value,
-            $Now + ${wake.delay.map(_.toMillis)}, $Now + $expiry
+            $Now + $delay, $Now + $delay, $Now + $expiry
           WHERE (${change.expect.forall(_ == 0)} OR EXISTS (SELECT FROM ${tables.keys} WHERE place = $at))$follows
           ON CONFLICT (place) DO UPDATE SET
             version = keys.version + EXCLUDED.version,
             value = coalesce(EXCLUDED.value, keys.value),
-            wake = ${wake.time}
+            wake = ${times.wake},
+            due = ${times.due}
           WHERE keys.version = coalesce(${change.expect}, keys.version)
           RETURNING version"""
     // The entries change in the same statement, which saves a round trip. An insert does nothing if the upsert of its
@@ -164,6 +160,19 @@ final class PostgresStore private (
       sql""", ${SqlLiteral(s"delete$i")} AS (DELETE FROM ${tables.entries} USING $last WHERE place = $at AND position <= $position)"""
     }
     sql"${upsertOf(i)} AS ($upsert)$insert$delete"
+  }
+
+  // What to do with the two times of a key. Both are set to the end of `delay` if the key has no row, and `wake` and `due`
+  // are their new values otherwise.
+  private def timesOf(wake: Option[Wake]): (delay: Option[FiniteDuration], wake: Frag, due: Frag) = wake match {
+    case None                       => (None, sql"keys.wake", sql"keys.due")
+    case Some(Wake.Start)           => (Some(Duration.Zero), sql"coalesce(keys.wake, EXCLUDED.wake)", sql"coalesce(keys.due, EXCLUDED.due)")
+    // `least` ignores NULL.
+    case Some(Wake.Advance(delay))  => (Some(delay), sql"least(keys.wake, EXCLUDED.wake)", sql"least(keys.due, EXCLUDED.due)")
+    case Some(Wake.Set(delay))      =>
+      val due = delay.fold(sql"NULL")(delay => sql"greatest(coalesce(keys.due, $Now), $Now + ${delay.toMillis})")
+      (delay.map(_.max(Duration.Zero)), sql"EXCLUDED.wake", due)
+    case Some(Wake.Postpone(delay)) => (Some(delay), sql"EXCLUDED.wake", sql"coalesce(keys.due, EXCLUDED.due)")
   }
 
   // Reads a range of the primary key. The CASE hides the name from the planner, which can otherwise expect so few keys
@@ -191,6 +200,16 @@ final class PostgresStore private (
     }
   }
 
+  // Reads the first entry of the index for each name. `min` and `greatest` ignore NULL.
+  def lag(names: Set[String]): FiniteDuration = attempt {
+    single.connect {
+      sql"""SELECT greatest(0, $Now - min(due)) FROM json_array_elements_text(${Texts.encode(names.toList)}::json) AS names (candidate)
+            CROSS JOIN LATERAL (
+              SELECT due FROM ${tables.keys} WHERE name = candidate AND due IS NOT NULL ORDER BY due LIMIT 1
+            ) AS first""".query[Long].run().headOption.getOrElse(0L).millis
+    }
+  }
+
   // Removes the old outcomes once a minute, or again at once if there may be others. It sets the next time first, so that
   // the takes go on until then if it fails.
   private def removeOld(): Unit = {
@@ -214,7 +233,7 @@ object PostgresStore {
     *
     * `keys` and `entries` are the names of the two tables, used exactly as given, case included. Other names make new,
     * empty tables. To keep the data of an application when its names change, first stop its nodes, then rename
-    * the tables and the two indexes, which have the name of the `keys` table with `_wake` and `_expiry` added.
+    * the tables and the three indexes, which have the name of the `keys` table with `_wake`, `_due` and `_expiry` added.
     *
     * `tables` are those of the application, for the aggregates and the views that it keeps in its own ones. What the
     * store has already saved as JSON moves there when it next changes. Stop the nodes that run without a table before
