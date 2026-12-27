@@ -138,6 +138,14 @@ object ZioRuntime {
       */
     def lag[P <: Decider | Subscriber](part: P)(using @unused listed: Model.Lists[G | W, P]): IO[RuntimeFailure, FiniteDuration] =
       attempt(runtime.engine.lag(part))
+
+    /**
+      * Deletes the instance `id` of `aggregate` with the work that it still has, and succeeds once its data is gone. It
+      * then starts from `initial` again. The views first handle its last events, and keep their values. If this
+      * fails, run it again.
+      */
+    def delete[D <: Decider](aggregate: D, id: aggregate.Id)(using @unused listed: Model.Lists[G, D]): IO[RuntimeFailure, Unit] =
+      attempt(runtime.engine.instancesOf(aggregate).delete(id))
   }
 
   private def reply[E, A](outcome: => Either[E, A]): IO[E | RuntimeFailure, A] = attempt(outcome).flatMap(ZIO.fromEither(_))

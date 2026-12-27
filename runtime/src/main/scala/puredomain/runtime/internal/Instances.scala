@@ -3,6 +3,7 @@ package puredomain.runtime.internal
 import java.time.Instant
 import java.util.UUID
 
+import scala.annotation.tailrec
 import scala.concurrent.duration.*
 import scala.util.{Failure, Success}
 
@@ -21,6 +22,7 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
   protected val formats: Formats.Aggregate[aggregate.Context, aggregate.Id, aggregate.State, aggregate.Event, aggregate.AnyCommand],
   folds: List[ViewValues[?, ?]#Reader[aggregate.Id, aggregate.Event]],
   jobs: List[Jobs[aggregate.Id, aggregate.Event]],
+  letters: DeadLetters,
   background: Background,
   queues: Queues,
   clock: () -> Long,
@@ -42,7 +44,7 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
       id => s"A command scheduled by $name $id",
       // Any of the entries that aren't read may be the oldest, so this keeps the due time.
       _ => 0L
-    )(fire) {
+    )((turn, _) => fire(turn)) {
       override def run(store: Store, lease: Leases#Lease): Unit =
         queues.run(Set(Key(content, lease.key.id)))(super.run(store, lease))
     }
@@ -85,7 +87,7 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
         } catch {
           case error: StoreFailure         => throw error
           case error: Throwable if !isTest =>
-            turn.lease.proceed()
+            turn.running.proceed()
             background.log(s"The command ${first.command} scheduled by $name ${turn.id} failed. It is tried again in $lease.", error)
             turn.finish(others :+ first.copy(due = clock() + lease.toMillis, isRetry = true)): Unit
         }
@@ -97,6 +99,39 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
 
   def state(id: aggregate.Id): aggregate.State = readLatest(keyOf(id)).state
 
+  def delete(id: aggregate.Id): Unit = {
+    val key = keyOf(id)
+    queues.run(Set(key))(deleteAll(key))
+  }
+
+  // A deletion runs on the thread of the caller.
+  private val deleting = new Running {
+    def time: Long      = clock()
+    def proceed(): Unit = if (Thread.interrupted()) throw new InterruptedException
+  }
+
+  // Starts again after each conflict, since the instance or its work has then changed. It reads each version before what
+  // depends on it, so that a later change conflicts.
+  @tailrec private def deleteAll(key: Key): Unit = {
+    val version     = store.get(Set(key)).get(key).fold(0L)(_.version)
+    folds.foreach(_.foldAll(key.id, deleting))
+    val firings     = firing.peek(store, key.id, Task.All, deleting)
+    val handlings   = jobs.map(_.task.peek(store, key.id, Task.All, deleting))
+    val drops       = (firings :: handlings).flatMap(_.completion(Vector.empty, None))
+    val deadLetters = letters.of(name, key.id)
+    val policyJobs  = handlings.flatMap(_.entries).map(entry => Records.job.decode(entry.text)) ++ deadLetters.map(_.letter.job)
+    // The key stays with its version, since other runtimes can have an older state in their caches.
+    val deletion    = formats.state match {
+      case Left(_)  =>
+        Change(expect = Some(version), append = Vector(Records.batch.encode(Batch(clock(), Vector.empty))), trim = Some(version))
+      case Right(_) => Change(expect = Some(version), clear = true)
+    }
+    val receipts    = Records.receiptsOf(name, key.id) :: policyJobs.map(Records.receiptsOf(_))
+    if (store.write((key -> deletion :: drops ::: deadLetters.map(_.removal)).toMap, receipts.toSet))
+      cache.put(key.id, Snapshot(version + 1, aggregate.initial)): Unit
+    else deleteAll(key)
+  }
+
   // Only decodes the stored state if it isn't the cached one.
   private def readLatest(key: Key): Current = {
     val cached  = cache.get(key.id)
@@ -104,8 +139,11 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
     val current = formats.state match {
       case Left(evolve)  =>
         val entries = store.read(key, base.version, Int.MaxValue)
-        val events  = entries.flatMap(entry => Records.batch.decode(entry.text).events.map(formats.event.decode))
-        Snapshot(base.version + entries.size, events.foldLeft(base.state)(evolve))
+        val state   = entries.foldLeft(base.state) { (state, entry) =>
+          val events = Records.batch.decode(entry.text).events
+          if (events.isEmpty) aggregate.initial else events.map(formats.event.decode).foldLeft(state)(evolve)
+        }
+        Snapshot(entries.lastOption.fold(base.version)(_.position), state)
       case Right(format) =>
         store.get(Set(key)).get(key).filterNot(state => cached.exists(_.version == state.version)).fold(base) { state =>
           Snapshot(state.version, state.text.fold(aggregate.initial)(format.decode))

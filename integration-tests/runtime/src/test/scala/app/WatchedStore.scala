@@ -74,6 +74,12 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
   // How many of the outcomes that this node saved, or found already saved, still exist.
   def outcomes: Int = shared.get(keysOfWrites.flatten.filter(_.name.startsWith("[\"receipt\"")).toSet).size
 
+  // The values and the entries that the keys of its writes still have.
+  def texts: List[String] = {
+    val keys = keysOfWrites.flatten.toSet
+    shared.get(keys).values.flatMap(_.text).toList ++ keys.toList.flatMap(shared.read(_, 0L, Int.MaxValue)).map(_.text)
+  }
+
   override def withFormats(formats: Formats[?, ?]): Store = {
     shared = shared.withFormats(formats)
     this
@@ -88,7 +94,7 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
 
   def list(name: String, after: Option[String], limit: Int): Vector[String] = reach(Call.Rebuild)(shared.list(name, after, limit))
 
-  def write(changes: Map[Key, Change], remove: Option[String]): Boolean =
+  def write(changes: Map[Key, Change], remove: Set[String]): Boolean =
     try {
       writes.add(changes.keySet): Unit
       val call = callOf(changes)

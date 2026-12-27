@@ -9,37 +9,37 @@ import puredomain.{StateKeeper, View}
   * join them with other tables. The application creates it, and only the store should write to it. An aggregate starts
   * from the rows that are already there. A view needs an empty table, and another one when its version is raised.
   */
-abstract class Table[P <: StateKeeper | View[?, ?]](private[postgres] val part: P) {
+abstract class Table[I, V] private (private[postgres] val part: Table.Part[I, V]) {
+  def this(aggregate: StateKeeper { type Id = I; type State = V }) = this(Table.Part.OfAggregate(aggregate))
+  def this(view: View[I, V]) = this(Table.Part.OfView(view))
 
   /**
     * Returns exactly the state or the value that `write` was last given for `id`.
     */
-  def read(id: Table.Id[P])(using DbCon): Option[Table.Value[P]]
+  def read(id: I)(using DbCon): Option[V]
 
   /**
     * Replaces the state or the value of `id`. It runs in the transaction that saves the command or the view.
     */
-  def write(id: Table.Id[P], value: Table.Value[P])(using DbTx): Unit
+  def write(id: I, value: V)(using DbTx): Unit
+
+  /**
+    * Writes the `initial` state of the aggregate for an instance that is deleted, so its data is gone and its row stays.
+    * Override it with a `DELETE` to remove the row.
+    */
+  def delete(id: I)(using DbTx): Unit = {
+    val initial = part match {
+      case Table.Part.OfAggregate(aggregate) => aggregate.initial
+      case Table.Part.OfView(view)           => view.initial
+    }
+    write(id, initial)
+  }
 }
 
 object Table {
-
-  /**
-    * The ids of an aggregate, or the keys of a view.
-    */
-  type Id[P] = P match {
-    case View[k, ?] => k
-    case WithId[i]  => i
+  // What a table keeps, with the types of its ids and values.
+  private[postgres] enum Part[I, V] {
+    case OfAggregate(aggregate: StateKeeper { type Id = I; type State = V })
+    case OfView(view: View[I, V])
   }
-
-  /**
-    * The states of an aggregate, or the values of a view.
-    */
-  type Value[P] = P match {
-    case View[?, v]   => v
-    case WithState[s] => s
-  }
-
-  private type WithId[I]    = StateKeeper { type Id = I }
-  private type WithState[S] = StateKeeper { type State = S }
 }

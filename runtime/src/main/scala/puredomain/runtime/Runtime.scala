@@ -151,5 +151,13 @@ object Runtime {
       * runtimes that share the store.
       */
     def lag[P <: Decider | Subscriber](part: P)(using @unused listed: Model.Lists[G | W, P]): FiniteDuration = runtime.engine.lag(part)
+
+    /**
+      * Deletes the instance `id` of `aggregate` with the work that it still has, and returns once its data is gone. It
+      * then starts from `initial` again. The views first handle its last events, and keep their values. If this
+      * throws, call it again.
+      */
+    def delete[D <: Decider](aggregate: D, id: aggregate.Id)(using @unused listed: Model.Lists[G, D]): Unit =
+      runtime.engine.instancesOf(aggregate).delete(id)
   }
 }

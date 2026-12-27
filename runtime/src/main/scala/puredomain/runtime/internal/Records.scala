@@ -27,26 +27,26 @@ private[runtime] object Records {
   // `task` is the key of the task that failed.
   final case class Letter(deadLetter: DeadLetter, job: Job, task: Key)
 
-  // The events that one command emitted. `time` is in milliseconds.
+  // The events that one command emitted, or none where the instance was deleted. `time` is in milliseconds.
   final case class Batch(time: Long, events: Vector[String])
 
-  val receipt: Json[Receipt]       = Json.derived
-  val deadline: Json[Deadline]     = Json.derived
-  val batch: Json[Batch]           = Json.derived
-  val job: Json[Job]               = Json.derived
-  val progress: Json[Progress]     = Json.derived
-  // None once it is removed.
-  val letter: Json[Option[Letter]] = Json.derived
-  val pass: Json[PassProgress]     = Json.derived
+  val receipt: Json[Receipt]   = Json.derived
+  val deadline: Json[Deadline] = Json.derived
+  val batch: Json[Batch]       = Json.derived
+  val job: Json[Job]           = Json.derived
+  val progress: Json[Progress] = Json.derived
+  val letter: Json[Letter]     = Json.derived
+  val pass: Json[PassProgress] = Json.derived
 
   private val names: Json[List[String]] = Json.derived
 
   // Joined as a JSON array, so that the names `a` and `b` can't be confused with the name `a,b`.
   def name(first: String, others: String*): String = names.encode(first :: others.toList)
 
-  // The names of the receipts of the commands that a policy sends for `job`, and of those that the application sends.
-  def receiptsOf(job: Job): String = name("receipt", job.id)
-  val receipts: String             = name("receipt")
+  // The names of the receipts of the commands that a policy sends for `job`, and of those that the application sends to
+  // the instance `id`.
+  def receiptsOf(job: Job): String                      = name("receipt", job.id)
+  def receiptsOf(aggregate: String, id: String): String = name("receipt", aggregate, id)
 
   def states(aggregate: String): String = name("latest state", aggregate)
 

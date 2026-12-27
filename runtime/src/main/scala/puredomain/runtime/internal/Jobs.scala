@@ -32,14 +32,14 @@ final private[runtime] class Jobs[I, Ev](
 
   def matches(event: (I, Ev)): Boolean = on.exists(_(event)(Jobs.Check))
 
-  private def handle(turn: Task.Turn): Unit =
+  private def handle(turn: Task.Turn, lease: Leases#Lease): Unit =
     // There is none if another runtime has just done the last job.
     turn.entries.headOption.foreach { entry =>
       val job = Records.job.decode(entry.text)
-      new Run(turn.progress, job, source.id.decode(turn.id), source.event.decode(job.event)).run(turn)
+      new Run(turn.progress, lease, job, source.id.decode(turn.id), source.event.decode(job.event)).run(turn)
     }
 
-  final private class Run(progress: Progress, job: Job, id: I, event: Ev) extends Policy.Job[Any] {
+  final private class Run(progress: Progress, lease: Leases#Lease, job: Job, id: I, event: Ev) extends Policy.Job[Any] {
     private val giveUp                         = progress.giveUp
     private val (handlers, retries, namespace) =
       if (giveUp.isEmpty) (on, policy.retries, "on") else (onFailure, Retries.default, "onFailure")
@@ -58,7 +58,7 @@ final private[runtime] class Jobs[I, Ev](
       if (giveUp.nonEmpty || !isLast) handle(turn)
       else if (Decider.attempt(matches((id, event))) == Success(false)) complete(turn)
       // It gives up before its last attempt, so that this attempt never runs twice, even after a crash.
-      else turn.giveUp(attempt, "The last attempt was interrupted.").foreach(handle)
+      else turn.giveUp(lease, attempt, "The last attempt was interrupted.").foreach(handle)
 
     // When the store fails, the exception leaves the job to its lease, and it is taken again. When a send is refused
     // because another command has its number, the policy gives up at once, since trying again changes nothing. In
@@ -68,7 +68,7 @@ final private[runtime] class Jobs[I, Ev](
       sender = Some(turn)
       val handling = Decider.attempt(handlers.exists(_((id, event))(this)))
       sender = None
-      turn.lease.proceed()
+      lease.proceed()
       (unsent, handling) match {
         case (_, Failure(error: AssertionError)) if isTest     => throw error
         case (Some(error: (AssertionError | StoreFailure)), _) => throw error
@@ -78,7 +78,7 @@ final private[runtime] class Jobs[I, Ev](
       }
     }
 
-    private def complete(turn: Task.Turn): Unit = turn.finish(remove = Some(receiptsName)): Unit
+    private def complete(turn: Task.Turn): Unit = turn.finish(remove = Set(receiptsName)): Unit
 
     private def fail(turn: Task.Turn, error: Throwable, isLast: Boolean): Unit = {
       val stage = if (giveUp.isEmpty) "" else " of onFailure"
@@ -88,7 +88,7 @@ final private[runtime] class Jobs[I, Ev](
         val text = repair(error.toString)
         giveUp match {
           case Some(giveUp) => bury(turn, giveUp.copy(error = text))
-          case None         => turn.giveUp(attempt, text).foreach(next => new Run(next.progress, job, id, event).run(next))
+          case None         => turn.giveUp(lease, attempt, text).foreach(next => new Run(next.progress, lease, job, id, event).run(next))
         }
       }
     }
@@ -139,7 +139,7 @@ final private[runtime] class Jobs[I, Ev](
       val turn = sender.getOrElse {
         throw new IllegalStateException(s"$name can only call its capabilities and send commands while it handles an event.")
       }
-      turn.lease.proceed()
+      lease.proceed()
       unsent.foreach(error => throw error)
       turn
     }

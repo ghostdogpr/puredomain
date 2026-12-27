@@ -120,6 +120,8 @@ assertEquals(shop.read(Sales(tea)), Sales.Item(reserved = 0, sold = 3))
 
 To test a longer outage, leave the bank offline and advance past the last retry. The shop's policy has no recovery case, so the failed event should appear in [`shop.deadLetters`](./policies.md#dead-letters). If your policy handles the event in [`onFailure`](./policies.md#when-a-policy-gives-up), check what that case did instead.
 
+To test [deletion](./runtime.md#deleting-an-instance) after the sale, call `shop.delete(Inventory, tea)`. You can immediately check that `shop.state(Inventory, tea)` equals `Inventory.initial` and `shop.read(Sales(tea))` still counts the three boxes sold.
+
 ## Checking invariants
 
 The test runtime checks the aggregate's [invariants](./invariants.md) before saving each accepted command, including scheduled commands and those sent by policies. If a rule fails, the test gets an `AssertionError` naming the rule. The runtime leaves that command unsaved.

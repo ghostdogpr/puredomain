@@ -119,6 +119,26 @@ abstract class PoliciesSpec extends RuntimeSuite {
     }
   }
 
+  for (call <- List("transfer", "notice"))
+    test(s"a policy that waits for its $call while its instance is deleted neither completes nor sends, and handles the next event") {
+      val (store, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
+      val gate                        = new Gate
+      if (call == "transfer") transfers.before = (_, _) => gate.pass() else notices.before = () => gate.pass()
+      val refunding                   = Runtime(Refunding, store, transfers, notices)
+      val other                       = Runtime(Refunding, store.node(), transfers, notices).tap(_.close())
+      useRuntimes(refunding) {
+        refunding.send(Refund("ann", Ask(10)))
+        gate.waitUntilReached()
+        other.delete(Refund, "ann")
+        assertEquals(refunding.query(Refund.transfers("ann")), Nil)
+        other.send(Refund("ann", Ask(20)))
+        gate.open()
+        eventually((refunding.query(Refund.transfers("ann")), notices.told.asScala.lastOption.map(_.text)), (List("t-ann-20"), Some("refunded 20")))
+        eventually(store.outcomes, 0)
+        assertEquals((transfers.payments, refunding.deadLetters), (List(("ann", 10), ("ann", 20)), Nil))
+      }
+    }
+
   test("a capability that keeps its thread's interruption doesn't stop the commands that the policy sends after it") {
     val (transfers, notices) = (FakeTransfers(), FakeNotices())
     transfers.before = (_, _) => Thread.currentThread().interrupt()
@@ -589,20 +609,22 @@ abstract class PoliciesSpec extends RuntimeSuite {
   }
 
   test(
-    "a dead letter whose aggregate its policy doesn't read any more isn't replayed, and stays with the outcomes of its commands until it is dropped"
+    "a dead letter whose aggregate its policy doesn't read any more isn't replayed, and stays with the outcomes of its commands until it is dropped or its instance deleted"
   ) {
     val (shared, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
     notices.before = () => throw new IOException("no mail")
     val before                       = Runtime(Quick.Refunding, shared, transfers, notices)
     useRuntimes(before) {
-      before.send(Refund("ann", Ask(10)))
-      eventually(before.deadLetters.size, 1)
+      List("ann", "bob").foreach(refund => before.send(Refund(refund, Ask(10))))
+      eventually(before.deadLetters.size, 2)
       val node  = shared.node()
       val after = Runtime(Moved.Refunding, node)
       useRuntimes(after) {
         eventually(node.calls { case Call.Take => } > 1, true)
-        assertEquals(after.deadLetters.map(after.replay), List(false))
-        assertEquals((after.deadLetters.map(_.aggregate), shared.outcomes), (List("Refund"), 1))
+        assertEquals(after.deadLetters.map(after.replay), List(false, false))
+        assertEquals((after.deadLetters.map(_.aggregate), shared.outcomes), (List("Refund", "Refund"), 2))
+        after.delete(Refund, "ann")
+        assertEquals((after.deadLetters.map(_.instance), shared.outcomes), (List("bob"), 1))
         assertEquals(after.deadLetters.map(after.drop), List(true))
         assertEquals(shared.outcomes, 0)
       }

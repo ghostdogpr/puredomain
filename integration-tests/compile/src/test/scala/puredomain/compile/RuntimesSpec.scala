@@ -93,14 +93,16 @@ class RuntimesSpec extends CompileSuite {
                                            |  def up(r: $runtime[Counters.type])(using Abort[Any]) = r.send(Tally("a", Tally.Command.Up))
                                            |  def ask(r: $runtime[Counters.type])(using Abort[Any]) = r.query(Tally.value("a"))
                                            |  def ups(r: $runtime[Counters.type]) = r.read(Ups("a"))
-                                           |  def own(r: $runtime[Counters.type]) = r.$own""".stripMargin)
+                                           |  def own(r: $runtime[Counters.type]) = r.$own
+                                           |  def remove(r: $runtime[Counters.type]) = r.delete(Tally, "a")""".stripMargin)
       val tally    = "Tally isn't listed by the model of this runtime. Add it to the model."
       assertApplicationErrors(
         unlisted,
         Error(lineOf(unlisted, "def up("), tally),
         Error(lineOf(unlisted, "def ask("), tally),
         Error(lineOf(unlisted, "def ups("), "Ups isn't listed by the model of this runtime. Add it to the model."),
-        Error(lineOf(unlisted, "def own("), tally)
+        Error(lineOf(unlisted, "def own("), tally),
+        Error(lineOf(unlisted, "def remove("), tally)
       )
     }
   }

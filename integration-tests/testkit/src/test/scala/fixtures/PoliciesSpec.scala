@@ -154,6 +154,20 @@ class PoliciesSpec extends munit.FunSuite {
     )
   }
 
+  test("a policy drops the events of a deleted instance that it still has to handle, and handles its new ones") {
+    val transfers = new FakeTransfers
+    val runtime   = TestRuntime(Refunding, transfers, new FakeNotices)
+    transfers.isDown = true
+    List(("ann", 10), ("ann", 20), ("bob", 30)).foreach((refund, amount) => runtime.send(Refund(refund, Refund.Command.Ask(amount))))
+    transfers.isDown = false
+    transfers.calls.clear()
+    runtime.delete(Refund, "ann")
+    runtime.advance(1.hour)
+    runtime.send(Refund("ann", Refund.Command.Ask(40)))
+    assertEquals(transfers.calls.map(_.amount).toList, List(30, 40))
+    assertEquals(runtime.state(Refund, "ann").transfers, List("t-ann-40"))
+  }
+
   test("a policy that names a capability and another one that extends it calls the implementation of each") {
     val (mail, fast) = (new FakeMail, new FakeMail with FastMail)
     val runtime      = TestRuntime(Model(Task)(Express), mail, fast)

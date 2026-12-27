@@ -30,8 +30,8 @@ import puredomain.runtime.Store.*
 final class PostgresStore private (
   transactor: Transactor,
   tables: Tables,
-  appTables: List[Table[?]],
-  appRows: Map[String, Rows[?]],
+  appTables: List[Table[?, ?]],
+  appRows: Map[String, Rows[?, ?]],
   keepOutcomes: Option[FiniteDuration]
 ) extends Store {
   import PostgresStore.{*, given}
@@ -84,38 +84,45 @@ final class PostgresStore private (
     }
   }
 
-  def write(changes: Map[Key, Change], remove: Option[String]): Boolean = attempt {
+  def write(changes: Map[Key, Change], remove: Set[String]): Boolean = attempt {
     // Every write locks its keys in the same order, so that two of them don't deadlock.
     val keys          = changes.toList.sortBy((key, _) => (key.name, key.id))
-    val puts          = for {
+    val rowChanges    = for {
       (key, change) <- keys
       rows          <- appRows.get(key.name)
-      text          <- change.put
-    } yield (rows = rows, id = key.id, text = text)
+      if change.put.nonEmpty || change.clear
+    } yield (rows = rows, id = key.id, text = change.put)
     // A single statement can commit by itself if a conflict leaves nothing to roll back, which saves a round trip. This
     // is the case when no key that expects a version comes after one that changes. A trim doesn't count as a change
     // here, and a removal doesn't either, since they wait for the last key.
+    //
+    // In a single statement, a removal misses the keys that another write saves while this one waits for its locks. The
+    // deletion of an instance needs them, and is never a single statement, since it changes the instance and then
+    // expects the versions of its tasks.
     def later         = keys.dropWhile(_._2.copy(expect = None, trim = None) == Change()).drop(1)
-    val commitsItself = puts.isEmpty && keys.sizeIs <= MostParts && later.forall(_._2.expect.isEmpty)
+    val commitsItself = rowChanges.isEmpty && keys.size + remove.size <= MostParts && later.forall(_._2.expect.isEmpty)
     if (commitsItself) single.connect(run(keys, remove))
     else
       // The commit is included, since it checks the deferred constraints.
       try
         boundary(transactor.transact {
-          if (!(keys.grouped(MostParts).forall(run(_)) && run(Nil, remove))) break(false)
-          puts.foreach(put => put.rows.write(put.id, put.text))
+          if (!keys.grouped(MostParts).forall(run(_))) break(false)
+          remove.grouped(MostParts).foreach(run(Nil, _): Unit)
+          rowChanges.foreach(change => change.text.fold(change.rows.delete(change.id))(change.rows.write(change.id, _)))
           true
         })
       catch { case NonFatal(error) if hasState(error)(state => RefusalClasses(state.take(2))) => throw CodecFailure(error) }
   }
 
-  // Changes `keys` and removes those called `remove` in one statement. Returns false if one of `keys` doesn't have the
-  // expected version.
-  private def run(keys: List[(Key, Change)], remove: Option[String] = None)(using DbCon): Boolean = {
-    val last    = upsertOf(keys.size - 1)
-    val isDone  = if (keys.isEmpty) sql"true" else sql"EXISTS (SELECT FROM $last)"
-    val removal = remove.map(name => sql"removal AS (DELETE FROM ${tables.keys} WHERE $isDone AND ${isNamed(name)})")
-    (keys.zipWithIndex.map { case ((key, change), i) => part(key, change, i, last) } ++ removal)
+  // Changes `keys` and removes those whose name is in `remove` in one statement. Returns false if one of `keys` doesn't
+  // have the expected version.
+  private def run(keys: List[(Key, Change)], remove: Set[String] = Set.empty)(using DbCon): Boolean = {
+    val last     = upsertOf(keys.size - 1)
+    val isDone   = if (keys.isEmpty) sql"true" else sql"EXISTS (SELECT FROM $last)"
+    val removals = remove.toList.zipWithIndex.map { (name, i) =>
+      sql"${SqlLiteral(s"removal$i")} AS (DELETE FROM ${tables.keys} WHERE $isDone AND ${isNamed(name)})"
+    }
+    (keys.zipWithIndex.map { case ((key, change), i) => part(key, change, i, last) } ++ removals)
       .reduceOption((before, next) => sql"$before, $next")
       // RECURSIVE lets a part read one that comes after it.
       .forall(parts => sql"WITH RECURSIVE $parts SELECT CASE WHEN $isDone THEN true ELSE $SkipSync END".query[Boolean].run().contains(true))
@@ -134,12 +141,12 @@ final class PostgresStore private (
     val follows = if (i == 0) sql"" else sql" AND EXISTS (SELECT FROM ${upsertOf(i - 1)})"
     // A key without a row has the version 0.
     val upsert  = sql"""INSERT INTO ${tables.keys} AS keys (place, name, id, version, value, wake, due, expiry)
-          SELECT $at, ${key.name}, ${key.id}, ${change.put.size + change.append.size}, $value,
+          SELECT $at, ${key.name}, ${key.id}, ${change.put.size + (if (change.clear) 1 else 0) + change.append.size}, $value,
             $Now + $delay, $Now + $delay, $Now + $expiry
           WHERE (${change.expect.forall(_ == 0)} OR EXISTS (SELECT FROM ${tables.keys} WHERE place = $at))$follows
           ON CONFLICT (place) DO UPDATE SET
             version = keys.version + EXCLUDED.version,
-            value = coalesce(EXCLUDED.value, keys.value),
+            value = ${if (change.clear) sql"NULL" else sql"coalesce(EXCLUDED.value, keys.value)"},
             wake = ${times.wake},
             due = ${times.due}
           WHERE keys.version = coalesce(${change.expect}, keys.version)
@@ -246,7 +253,7 @@ object PostgresStore {
     dataSource: DataSource,
     keys: String = "puredomain_keys",
     entries: String = "puredomain_stream_entries",
-    tables: List[Table[?]] = Nil,
+    tables: List[Table[?, ?]] = Nil,
     keepOutcomes: Duration = 7.days
   ): PostgresStore = {
     val transactor = Transactor(dataSource)

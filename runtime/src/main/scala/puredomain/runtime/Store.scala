@@ -14,8 +14,8 @@ import scala.concurrent.duration.FiniteDuration
   * waits, which `lag` reads. The names and the ids of the keys, the values and the entries are JSON texts. The store must
   * give them back exactly as they were.
   *
-  * A key also has a version, which starts at 0. Each value that is put, each entry that is appended and each take adds
-  * 1 to it, and nothing else changes it. The version of a stream is therefore the position of its last entry.
+  * A key also has a version, which starts at 0. Each value that is put or cleared, each entry that is appended and each
+  * take adds 1 to it, and nothing else changes it. The version of a stream is therefore the position of its last entry.
   *
   * A key that is removed is as if it had never been written: its version is 0 again, and it has no value, no wake
   * time and no due time. Only keys with a value are removed, and never streams.
@@ -50,14 +50,14 @@ trait Store {
   def list(name: String, after: Option[String], limit: Int): Vector[String]
 
   /**
-    * Makes all of `changes`, removes all the keys called `remove` if it is given, and returns `true`. If a key doesn't
-    * have the version that its change expects, it does nothing and returns `false`. None of `changes` is for a key called
-    * `remove`.
+    * Makes all of `changes`, removes all the keys whose name is in `remove`, and returns `true`. If a key doesn't have
+    * the version that its change expects, it does nothing and returns `false`. None of `changes` is for a key whose name
+    * is in `remove`.
     *
     * It never returns `false` for another reason. When another write at the same time prevents this one, such as in a
     * deadlock, the store must try again.
     */
-  def write(changes: Map[Key, Change], remove: Option[String] = None): Boolean
+  def write(changes: Map[Key, Change], remove: Set[String] = Set.empty): Boolean
 
   /**
     * Finds at most `limit` keys with one of `names` whose wake time has come, each of them once, and moves this time to
@@ -117,12 +117,17 @@ object Store {
     * adds entries at the end of the stream. Then `trim` removes the entry at the given position and those before it,
     * which changes neither the version nor the positions of the others. What isn't given stays as it is.
     *
+    * `clear` removes the value if there is one, and is never given with `put`. The key stays with its next version, so
+    * `get` then gives this version without a value. A store that keeps the states of aggregates in tables of the
+    * application also deletes the state there, even one that it never wrote.
+    *
     * If it `isTemporary`, the key only prevents a command that is sent again from being applied twice. The store can
     * remove it once it is so old that nobody sends the command again, such as after 7 days, or never.
     */
   final case class Change(
     expect: Option[Long] = None,
     put: Option[String] = None,
+    clear: Boolean = false,
     append: Vector[String] = Vector.empty,
     trim: Option[Long] = None,
     wake: Option[Wake] = None,

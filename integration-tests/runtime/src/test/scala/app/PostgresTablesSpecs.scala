@@ -10,13 +10,19 @@ import fixtures.*
 import puredomain.postgres.{PostgresStore, Table}
 import puredomain.runtime.*
 
-object AccountTable extends Table(Account) {
+class AccountTable extends Table(Account) {
   def read(id: AccountId)(using DbCon): Option[Account.State] =
     sql"SELECT balance, open FROM accounts WHERE id = ${id.value}".query[(Int, Boolean)].run().headOption.map(Account.State(_, _))
 
   def write(id: AccountId, account: Account.State)(using DbTx): Unit =
     sql"""INSERT INTO accounts (id, balance, open) VALUES (${id.value}, ${account.balance}, ${account.open})
           ON CONFLICT (id) DO UPDATE SET balance = EXCLUDED.balance, open = EXCLUDED.open""".update.run(): Unit
+}
+
+object AccountTable extends AccountTable
+
+object AccountTableWithDelete extends AccountTable {
+  override def delete(id: AccountId)(using DbTx): Unit = sql"DELETE FROM accounts WHERE id = ${id.value}".update.run(): Unit
 }
 
 object EarningsTable extends Table(Earnings) {
@@ -58,6 +64,7 @@ trait PostgresTables extends Postgres {
 class PostgresTablesConcurrencySpec  extends ConcurrencySpec with PostgresTables
 class PostgresTablesTransactionsSpec extends TransactionsSpec with PostgresTables
 class PostgresTablesRebuildSpec      extends RebuildSpec with PostgresTables
+class PostgresTablesDeletionSpec     extends DeletionSpec with PostgresTables
 
 class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
   import Account.Command.{Close, Deposit}
@@ -160,7 +167,7 @@ class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
   }
 
   test("an event-sourced aggregate can't have a table") {
-    assert(compileErrors("abstract class PointsTable extends Table(Points)").contains("Required: puredomain.StateKeeper"))
+    assert(compileErrors("abstract class PointsTable extends Table(Points)").contains("match arguments (fixtures.Points.type)"))
   }
 
   test("an instance starts from the row that the application had before, and reads it again until a command changes it") {
@@ -199,6 +206,27 @@ class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
       assertEquals(rows.sorted, Vector(("alice", 101, true), ("bob", 1, true)))
     }
   }
+
+  for (
+    (table, told, row) <- List(
+                            (AccountTable, "has the initial state in its row", Vector(("alice", 0, true))),
+                            (AccountTableWithDelete, "has no row if its table removes it", Vector.empty)
+                          )
+  )
+    test(s"a deleted instance $told, even when the application had the row before, and can be used again") {
+      newStore(): Unit
+      execute(sql"INSERT INTO accounts (id, balance, open) VALUES ('alice', 100, false)")
+      def open()        = Runtime(Bank, PostgresStore(pool, tables = List(table)))
+      val (bank, other) = (open(), open())
+      useRuntimes(bank, other) {
+        (1 to 2).foreach { _ =>
+          bank.delete(Account, alice)
+          assertEquals((rows, other.query(Account.balance(alice))), (row, 0))
+          assertEquals(deposit(other, 5), Right(5))
+          assertEquals(rows, Vector(("alice", 5, true)))
+        }
+      }
+    }
 
   test("a view doesn't start from a row that the application had before") {
     val store   = newStore()

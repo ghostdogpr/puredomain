@@ -191,5 +191,12 @@ object TestRuntime {
       */
     def state[D <: Decider](aggregate: D, id: aggregate.Id)(using @unused listed: Model.Lists[G, D]): aggregate.State =
       runtime.engine.instancesOf(aggregate).state(id)
+
+    /**
+      * Deletes the data of the instance `id` of `aggregate` and the work that it still has. The views keep their values,
+      * and the instance starts from `initial` again.
+      */
+    def delete[D <: Decider](aggregate: D, id: aggregate.Id)(using @unused listed: Model.Lists[G, D]): Unit =
+      runtime.settle(runtime.engine.instancesOf(aggregate).delete(id))
   }
 }

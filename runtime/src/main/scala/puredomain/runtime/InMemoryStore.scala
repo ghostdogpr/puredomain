@@ -24,14 +24,12 @@ final private[puredomain] class InMemoryStore(clock: () -> Long) extends Store {
   }
 
   // Writes and takes run one at a time, since a take that tried again after each write could go on forever.
-  def write(changes: Map[Key, Change], remove: Option[String]): Boolean = synchronized {
+  def write(changes: Map[Key, Change], remove: Set[String]): Boolean = synchronized {
     val isExpected = changes.forall((key, change) => change.expect.forall(_ == data.cell(key).value.version))
     if (isExpected) {
       val now  = clock()
-      val rest = remove.fold(data) { name =>
-        val keys = list(name, None, Int.MaxValue).map(Key(name, _))
-        Data(data.cells -- keys, data.wakes -- keys)
-      }
+      val keys = remove.flatMap(name => list(name, None, Int.MaxValue).map(Key(name, _)))
+      val rest = Data(data.cells -- keys, data.wakes -- keys)
       data = changes.foldLeft(rest) {
         case (current, (key, change)) =>
           val times = current.wakes.get(key)
@@ -70,7 +68,10 @@ private[puredomain] object InMemoryStore {
   final private case class Cell(value: Value, entries: Vector[Entry]) {
     def write(change: Change): Cell =
       Cell(
-        Value(value.version + change.put.size + change.append.size, change.put.orElse(value.text)),
+        Value(
+          value.version + change.put.size + (if (change.clear) 1 else 0) + change.append.size,
+          if (change.clear) None else change.put.orElse(value.text)
+        ),
         Cell.after(change.trim.getOrElse(0L), entries ++ change.append.zipWithIndex.map((text, i) => Entry(value.version + i + 1, text)))
       )
   }

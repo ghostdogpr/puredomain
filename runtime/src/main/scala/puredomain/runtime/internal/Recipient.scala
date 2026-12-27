@@ -39,7 +39,7 @@ abstract private[puredomain] class Recipient(store: Store, queues: Queues) exten
   final def addressOf(id: aggregate.Id): String = Records.name(name, formats.id.encode(id))
 
   private def receipt(id: String, as: CommandId): Key =
-    Key(as.sender.fold(Records.receipts)(_.receipts), Records.name(name, id, as.text))
+    Key(as.sender.fold(Records.receiptsOf(name, id))(_.receipts), Records.name(name, id, as.text))
 
   // Sends one request, and keeps a receipt if it has an id.
   final protected class Sending[E, A](id: String, request: Sent[E, A], context: aggregate.Context, as: Option[CommandId]) {

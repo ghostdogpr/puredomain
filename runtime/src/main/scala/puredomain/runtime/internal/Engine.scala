@@ -39,7 +39,7 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
     def reads(subscriber: Subscriber) = subscriber.on.all.exists(_.aggregate eq one.aggregate)
     val folds                         = values.filter(value => reads(value.view)).map(value => new value.Reader(one))
     val jobs                          = policies.filter(format => reads(format.policy)).map(new Jobs(_, one, this, letters, background, isTest))
-    new Instances[one.aggregate.type](one.aggregate)(store, one, folds, jobs, background, queues, clock, lease, isTest)
+    new Instances[one.aggregate.type](one.aggregate)(store, one, folds, jobs, letters, background, queues, clock, lease, isTest)
   }
 
   private def openTransaction[C](one: Formats.Transaction[C]): Recipient =

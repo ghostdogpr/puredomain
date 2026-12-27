@@ -32,6 +32,8 @@ case Command.Sell(order)              =>
 
 The product code (`Sku`) is the instance id, so `Sold` doesn't have to repeat it.
 
+Keep personal data out of events. For example, store a customer's email address in a separate profile aggregate and refer to the customer by id in payment events. You can then [delete the profile](./runtime.md#deleting-an-instance) and still keep the amounts in the payment history.
+
 A command can emit any number of events. Here `Sell` succeeds without emitting anything if there's no reservation. If a command is rejected, PureDomain discards all the events it emitted.
 
 ## Defining a view

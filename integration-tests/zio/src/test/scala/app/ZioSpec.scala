@@ -54,6 +54,20 @@ class ZioSpec extends munit.ZSuite with InMemory {
     } yield ()
   }
 
+  testZ("a deletion succeeds once the instance is new again, and fails with a failure of the runtime") {
+    for {
+      store <- ZIO.attemptBlocking(newStore())
+      _     <- (for {
+                 bank    <- ZIO.service[ZioRuntime[Bank.type]]
+                 _       <- bank.send(Account(alice, Command.Deposit(10)))
+                 _       <- bank.delete(Account, alice)
+                 balance <- bank.query(Account.balance(alice))
+                 _       <- ZIO.succeed { store.before = WatchedStore.down }
+                 failed  <- bank.delete(Account, alice).either
+               } yield assertEquals((balance, failed.left.map(_.isInstanceOf[StoreFailure])), (0, Left(true)))).provide(ZioRuntime.layer(Bank, store))
+    } yield ()
+  }
+
   testZ("a bug in the model is a defect") {
     ZIO
       .serviceWithZIO[ZioRuntime[Faulty.type]](_.send(Fault("a", Fault.Command.Divide(0)), ()))
