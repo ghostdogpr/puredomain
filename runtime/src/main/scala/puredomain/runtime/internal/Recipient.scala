@@ -31,18 +31,18 @@ abstract private[puredomain] class Recipient(store: Store, queues: Queues) exten
   // Reads the latest states if `last` is None.
   protected def decide[E, A](id: String, request: Sent[E, A], context: aggregate.Context, last: Option[Members]): Attempt[E, A]
 
-  final def send[E, A](request: Sent[E, A], context: aggregate.Context, as: Option[CommandId[E]]): Either[E, A] = {
+  final def send[E, A](request: Sent[E, A], context: aggregate.Context, as: Option[CommandId]): Either[E, A] = {
     val id = formats.id.encode(request.id)
     new Sending(id, request, context, as).settle(keysOf(id))
   }
 
-  final def receiptOf(id: aggregate.Id, as: CommandId[?]): Key = receipt(formats.id.encode(id), as)
+  final def receiptOf(id: aggregate.Id, as: CommandId): Key = receipt(formats.id.encode(id), as)
 
-  private def receipt(id: String, as: CommandId[?]): Key =
+  private def receipt(id: String, as: CommandId): Key =
     Key(as.sender.fold(Records.receipts)(_.receipts), Records.name(name, id, as.text))
 
   // Sends one request, and keeps a receipt if it has an id.
-  final protected class Sending[E, A](id: String, request: Sent[E, A], context: aggregate.Context, as: Option[CommandId[E]]) {
+  final protected class Sending[E, A](id: String, request: Sent[E, A], context: aggregate.Context, as: Option[CommandId]) {
     import request.command
 
     // Decides and saves with the turns of the instances `held`. If the request uses others and conflicts with another
@@ -118,7 +118,7 @@ abstract private[puredomain] class Recipient(store: Store, queues: Queues) exten
       Records.receipt.encode(Receipt(formats.command.encode(command), formats.context.encode(context), rejection, value))
     }
 
-    private def readReceipt(): Option[(CommandId[E], String)] = as.flatMap { as =>
+    private def readReceipt(): Option[(CommandId, String)] = as.flatMap { as =>
       val key = receipt(id, as)
       store.get(Set(key)).get(key).flatMap(_.text).map((as, _))
     }
@@ -128,13 +128,13 @@ abstract private[puredomain] class Recipient(store: Store, queues: Queues) exten
     private def firstOutcomeOrFail(error: Throwable): Either[E, A] =
       Try(readReceipt()).toOption.flatten.fold(throw error)(firstOutcome(_, _))
 
-    // The outcome in the receipt, or a rejection if the receipt is the one of another command.
-    private def firstOutcome(as: CommandId[E], first: String): Either[E, A] = {
+    // The outcome in the receipt. Throws an IdReuse if the receipt is the one of another command.
+    private def firstOutcome(as: CommandId, first: String): Either[E, A] = {
       val kept   = Records.receipt.decode(first)
       val isSame = isText(kept.command, formats.command, command) && isText(kept.context, formats.context, context)
       // The receipt is that of the same command, so its outcome has the types of this one.
       if (isSame) formats.outcomes(command).decode(kept.rejection, kept.outcome).asInstanceOf[Either[E, A]]
-      else Left(as.reject(IdReuse(name, show(request.id), as.text)))
+      else throw IdReuse(name, show(request.id), as.text)
     }
 
     // Compares the texts too, since a codec can read a value back as a different one.

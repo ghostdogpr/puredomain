@@ -36,9 +36,9 @@ object Endpoints {
   final case class UnknownOrder(order: OrderId)
 
   type Rejection = UnknownItem | UnknownOrder | Inventory.InvalidQuantity | Order.InvalidQuantity | Order.CheckoutError | Delivery.NotAllowed |
-    Delivery.Error | IdReuse
+    Delivery.Error
 
-  def explain(rejection: Rejection): (StatusCode, String) = rejection match {
+  def explain(problem: Rejection | IdReuse): (StatusCode, String) = problem match {
     case UnknownItem(sku)                       => (StatusCode.NotFound, s"The shop doesn't sell $sku.")
     case UnknownOrder(order)                    => (StatusCode.NotFound, s"There is no order ${order.value}.")
     case Inventory.InvalidQuantity(_, quantity) =>

@@ -63,7 +63,7 @@ abstract class ConcurrencySpec extends RuntimeSuite {
     val store   = newStore()
     val loyalty = Runtime(Loyalty, store).tap(_.close())
     val before  = store.keysOfWrites.size
-    List("ann", "bob").foreach(member => Abort(loyalty.send(Points(member, Points.Command.Earn(1)), id = "1")): Unit)
+    List("ann", "bob").foreach(member => loyalty.send(Points(member, Points.Command.Earn(1)), id = "1"))
     store.keysOfWrites.drop(before) match {
       case List(ann, bob) => assertEquals(ann & bob, Set.empty)
       case writes         => fail(s"the two commands made ${writes.size} writes")
@@ -166,7 +166,7 @@ abstract class ConcurrencySpec extends RuntimeSuite {
       a.send(weigh("1.0"))
       a.send(weigh("1.00"))
       assertEquals(texts, List("1.00", "1.00"))
-      Abort(a.send(weigh("1.000"), id = "1")): Unit
+      a.send(weigh("1.000"), id = "1")
       assertEquals(texts, List("1.000", "1.000"))
     }
   }

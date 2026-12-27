@@ -4,7 +4,7 @@ import scala.concurrent.duration.*
 
 import puredomain.{Decider, Model, Query, Request, Subscriber, Transaction, View}
 import puredomain.internal.{Handler, Members}
-import puredomain.runtime.{DeadLetter, Formats, IdReuse, Store}
+import puredomain.runtime.{DeadLetter, Formats, Store}
 
 // Runs a model on a store: it decides commands, answers queries and reads views, and does the rest of the work in the
 // background. The engine of a test has no background, so `runNext` does this work instead. It also checks the
@@ -51,8 +51,8 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
   def send[E, A](request: Request[?, E, A], context: request.aggregate.Context): Either[E, A] =
     recipientOf(request.aggregate).send(request, context, None)
 
-  def send[E, A](request: Request[?, E, A], context: request.aggregate.Context, id: String): Either[E | IdReuse, A] =
-    recipientOf(request.aggregate).send(request, context, Some(CommandId(id, identity)))
+  def send[E, A](request: Request[?, E, A], context: request.aggregate.Context, id: String): Either[E, A] =
+    recipientOf(request.aggregate).send(request, context, Some(CommandId(id)))
 
   def query[E, A](query: Query[?, E, A], context: query.aggregate.Context): Either[E, A] = {
     val instances = instancesOf(query.aggregate)

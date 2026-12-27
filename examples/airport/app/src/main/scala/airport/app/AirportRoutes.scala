@@ -33,6 +33,9 @@ object AirportRoutes {
 
   extension [I, O](endpoint: PublicEndpoint[I, (StatusCode, String), O, Any]) {
     private def answer(logic: I => Abort[Rejection] ?=> O): ServerEndpoint[Any, Identity] =
-      endpoint.handle(input => Abort[Rejection, O](logic(input)).left.map(explain))
+      endpoint.handle { input =>
+        try Abort[Rejection, O](logic(input)).left.map(explain)
+        catch { case reuse: IdReuse => Left(explain(reuse)) }
+      }
   }
 }

@@ -12,7 +12,7 @@ class RuntimesSpec extends CompileSuite {
 
   test("a runtime is named from its model, and commands and queries with different rejections share an Abort that covers them") {
     assertApplicationErrors(
-      domain + application("""def serve(counters: Runtime[Counters.type]): Either[Counter.Closed | Counter.Full | IdReuse, Int] = Abort {
+      domain + application("""def serve(counters: Runtime[Counters.type]): Either[Counter.Closed | Counter.Full, Int] = Abort {
                                                    |    counters.send(Counter("a", Counter.Command.Add(1)))
                                                    |    counters.send(Counter("a", Counter.Command.Add(1)), id = "1")
                                                    |    counters.query(Counter.value("a"))
@@ -30,18 +30,14 @@ class RuntimesSpec extends CompileSuite {
   }
 
   test("a command whose rejections no Abort covers fails where it is sent, whether there is none or one for others") {
-    def errorOf(rejections: String) = s"This can be rejected with $rejections. Call it in an Abort that covers them, as in Abort { ... }."
-    val none                        = domain + application("def serve(counters: Runtime[Counters.type]) = counters.send(Counter(\"a\", Counter.Command.Add(1)))")
-    assertApplicationErrors(none, Error(lineOf(none, "def serve"), errorOf("Closed")))
-    val another                     = domain + application("""def serve(counters: Runtime[Counters.type]): Either[Counter.Full, Int] = Abort {
+    val uncovered = "This can be rejected with Closed. Call it in an Abort that covers them, as in Abort { ... }."
+    val none      = domain + application("def serve(counters: Runtime[Counters.type]) = counters.send(Counter(\"a\", Counter.Command.Add(1)))")
+    assertApplicationErrors(none, Error(lineOf(none, "def serve"), uncovered))
+    val another   = domain + application("""def serve(counters: Runtime[Counters.type]): Either[Counter.Full, Int] = Abort {
                                          |    counters.query(Counter.value("a"))
                                          |    counters.send(Counter("a", Counter.Command.Add(1)), id = "1")
                                          |  }""".stripMargin)
-    assertApplicationErrors(another, Error(lineOf(another, "id = \"1\""), errorOf("Closed | IdReuse")))
-    // A command that has no rejection of its own.
-    val once                        = aggregate().replace("Command[Closed, Int]", "Command[Nothing, Int]") +
-      application("def serve(counters: Runtime[Counters.type]) = counters.send(Counter(\"a\", Counter.Command.Add(1)), id = \"1\")")
-    assertApplicationErrors(once, Error(lineOf(once, "def serve"), errorOf("IdReuse")))
+    assertApplicationErrors(another, Error(lineOf(another, "id = \"1\""), uncovered))
   }
 
   test("commands and queries are sent with the context that their aggregate reads, which an error names, by the test runtime too") {

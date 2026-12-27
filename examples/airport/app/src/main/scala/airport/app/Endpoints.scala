@@ -28,9 +28,9 @@ object Endpoints {
   val joinStandby   = route.post.in("standby").in(key)
   val boardFlight   = route.post.in("boarding").in(key)
 
-  type Rejection = Flight.NotAnnounced | Flight.NotAllowed | Flight.Error | IdReuse
+  type Rejection = Flight.NotAnnounced | Flight.NotAllowed | Flight.Error
 
-  def explain(rejection: Rejection): (StatusCode, String) = rejection match {
+  def explain(problem: Rejection | IdReuse): (StatusCode, String) = problem match {
     case Flight.NotAnnounced(flight) => (StatusCode.NotFound, s"There is no flight ${flight.value}.")
     case Error.NoSuchSeat            => (StatusCode.NotFound, "This aircraft has no such seat.")
     case Error.TowerOnly             => (StatusCode.Forbidden, "Only the tower can do this.")

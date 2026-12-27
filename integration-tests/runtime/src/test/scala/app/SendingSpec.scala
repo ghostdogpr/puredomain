@@ -70,13 +70,13 @@ abstract class SendingSpec extends RuntimeSuite {
   test("a command sent again with its id has its first outcome, even when deciding it again would fail") {
     val store                                                        = newStore()
     val (a, b)                                                       = (Runtime(Faulty, store), Runtime(Faulty, store.node()))
-    def sendFirst(by: Int, id: String)(faulty: Runtime[Faulty.type]) = Abort(faulty.send(Fault("a", Fault.Command.First(by)), id = id))
+    def sendFirst(by: Int, id: String)(faulty: Runtime[Faulty.type]) = faulty.send(Fault("a", Fault.Command.First(by)), id = id)
     useRuntimes(a, b) {
-      assertEquals(List(a, b, a).map(sendFirst(2, "1")), List.fill(3)(Right(50)))
-      assertEquals(sendFirst(4, "1")(b), Left(IdReuse("Fault", "a", "1")))
+      assertEquals(List(a, b, a).map(sendFirst(2, "1")), List.fill(3)(50))
+      assertEquals(intercept[IdReuse](sendFirst(4, "1")(b)), IdReuse("Fault", "a", "1"))
       // The runtime still has the state, but can't check that it is the latest one.
       store.before = { case Call.Get => store.before = PartialFunction.empty; throw new IOException("no state") }
-      assertEquals(sendFirst(2, "1")(a), Right(50))
+      assertEquals(sendFirst(2, "1")(a), 50)
       // This error isn't an exception, and `intercept` doesn't catch it.
       val error =
         try sendFirst(2, "2")(a)
@@ -89,14 +89,14 @@ abstract class SendingSpec extends RuntimeSuite {
     val shared = newStore()
     val a      = Runtime(Cells, shared)
     val first  = Cell("a", Cell.Command.Set(Text("first")))
-    Abort(a.send(first, id = "1")): Unit
-    Abort(a.send(Cell("a", Cell.Command.Set(ReadFailure)), id = "2")): Unit
+    a.send(first, id = "1")
+    a.send(Cell("a", Cell.Command.Set(ReadFailure)), id = "2")
     // This runtime has no cached state.
     val b      = Runtime(Cells, shared.node())
     useRuntimes(a, b) {
-      assertEquals(Abort(b.send(first, id = "1")), Right(()))
-      assertEquals(Abort(b.send(Cell("a", Cell.Command.Set(Text("other"))), id = "1")), Left(IdReuse("Cell", "a", "1")))
-      intercept[CodecFailure](Abort(b.send(first, id = "3"))): Unit
+      b.send(first, id = "1")
+      assertEquals(intercept[IdReuse](b.send(Cell("a", Cell.Command.Set(Text("other"))), id = "1")), IdReuse("Cell", "a", "1"))
+      intercept[CodecFailure](b.send(first, id = "3")): Unit
       intercept[CodecFailure](b.send(first)): Unit
     }
 
@@ -105,21 +105,21 @@ abstract class SendingSpec extends RuntimeSuite {
     val (c, d)        = (Runtime(Loyalty, store), Runtime(Loyalty, other))
     c.close()
     d.close()
-    assertEquals(Abort(c.send(earn, id = "1")), Right(5))
+    assertEquals(c.send(earn, id = "1"), 5)
     // A new command doesn't look for a receipt.
     assertEquals(store.calls { case Call.Get => }, 0)
     other.before = { case Call.Read => throw new IOException("no history") }
-    assertEquals(Abort(d.send(earn, id = "1")), Right(5))
-    assertEquals(intercept[StoreFailure](Abort(d.send(earn, id = "2"))).cause.getMessage, "no history")
+    assertEquals(d.send(earn, id = "1"), 5)
+    assertEquals(intercept[StoreFailure](d.send(earn, id = "2")).cause.getMessage, "no history")
     // The first failure is the one that is reported.
     other.before = {
       case Call.Read => throw new IOException("no history")
       case Call.Get  => throw new IOException("no receipt")
     }
-    assertEquals(intercept[StoreFailure](Abort(d.send(earn, id = "1"))).cause.getMessage, "no history")
+    assertEquals(intercept[StoreFailure](d.send(earn, id = "1")).cause.getMessage, "no history")
     other.before = { case Call.Write => throw new IOException("read only") }
-    assertEquals(Abort(d.send(earn, id = "1")), Right(5))
-    assertEquals(intercept[StoreFailure](Abort(d.send(earn, id = "2"))).cause.getMessage, "read only")
+    assertEquals(d.send(earn, id = "1"), 5)
+    assertEquals(intercept[StoreFailure](d.send(earn, id = "2")).cause.getMessage, "read only")
   }
 
   test("an id sent with another command is refused, without showing the first one") {
@@ -127,7 +127,8 @@ abstract class SendingSpec extends RuntimeSuite {
     useRuntimes(bank) {
       // The first outcome is a rejection that a deposit doesn't have.
       Abort(bank.send(Account(alice, Command.Withdraw(10)), id = "1")): Unit
-      assertEquals(Abort(bank.send(Account(alice, Command.Deposit(20)), id = "1")), Left(IdReuse("Account", "AccountId(alice)", "1")))
+      assertEquals(intercept[IdReuse](Abort(bank.send(Account(alice, Command.Deposit(20)), id = "1"))), IdReuse("Account", "AccountId(alice)", "1"))
+      assertEquals(bank.query(Account.balance(alice)), 0)
     }
   }
 
@@ -143,7 +144,7 @@ abstract class SendingSpec extends RuntimeSuite {
       val first               = Abort(reminders.send(start(5), "ann", id = "1"))
       assert(first.isRight)
       assertEquals(Abort(reminders.send(start(5), "ann", id = "1")), first)
-      assertEquals(Abort(reminders.send(start(6), "ann", id = "1")), Left(IdReuse("Reminder", "a", "1")))
+      assertEquals(intercept[IdReuse](Abort(reminders.send(start(6), "ann", id = "1"))), IdReuse("Reminder", "a", "1"))
     }
   }
 
@@ -177,12 +178,12 @@ abstract class SendingSpec extends RuntimeSuite {
     useRuntimes(cells) {
       intercept[CodecFailure](cells.send(set(WriteFailure))): Unit
       // An id that is cut in the middle of a character.
-      intercept[CodecFailure](Abort(cells.send(set(Text("one")), id = "\ud83d"))): Unit
+      intercept[CodecFailure](cells.send(set(Text("one")), id = "\ud83d")): Unit
       assertEquals(cells.query(Cell.content("a")), Text("empty"))
       // A character that Postgres can't store in a text.
-      Abort(cells.send(set(Text("one")), id = "\u0000")): Unit
+      cells.send(set(Text("one")), id = "\u0000")
       // The id is already used, whatever is sent with it now.
-      assertEquals(Abort(cells.send(set(WriteFailure), id = "\u0000")), Left(IdReuse("Cell", "a", "\u0000")))
+      assertEquals(intercept[IdReuse](cells.send(set(WriteFailure), id = "\u0000")), IdReuse("Cell", "a", "\u0000"))
     }
   }
 
@@ -204,7 +205,7 @@ abstract class SendingSpec extends RuntimeSuite {
       assertEquals(second.query(Basket.contents("packed")).wrap, boxes)
       assertEquals(second.query(Basket.contents("weighed")).weight, weight)
       // The second runtime compares the command with the one in the receipt of the first runtime.
-      List(first, second).foreach(baskets => assertEquals(Abort(baskets.send(fill, id = "1")), Right(())))
+      List(first, second).foreach(_.send(fill, id = "1"))
     }
   }
 
@@ -238,7 +239,7 @@ abstract class SendingSpec extends RuntimeSuite {
     given JsonValueCodec[Basket.Command.Weigh] = JsonCodecMaker.make
     val baskets = Runtime(Baskets, newStore())
     useRuntimes(baskets) {
-      (1 to 2).foreach(_ => assertEquals(Abort(baskets.send(Basket("a", Basket.Command.Weigh(2)), id = "1")), Right(())))
+      (1 to 2).foreach(_ => baskets.send(Basket("a", Basket.Command.Weigh(2)), id = "1"))
       assertEquals(baskets.query(Basket.contents("a")).weight, BigDecimal(2))
     }
   }
