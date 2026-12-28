@@ -83,7 +83,7 @@ final class TestRuntime[M <: Model[?, ?]] private (open: (Store, () -> Long) -> 
 
   @tailrec private def runToEnd(): Unit = {
     engine.runNext()
-    val next = store.nextWake.filter(_ <= end)
+    val next = store.nextTake(engine.groups).filter(_ <= end)
     // The next wake time can be in the past, and the time doesn't go back.
     time = next.fold(end)(_.max(time))
     if (next.nonEmpty) runToEnd()

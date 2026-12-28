@@ -87,7 +87,7 @@ abstract class IsolationSpec extends RuntimeSuite {
   test("more slow changes of a view than a runtime runs at once don't delay the other views and the deadlines") {
     val (store, gate) = (newStore(), new Gate)
     val faulty        = Runtime(Faulty, store.node()).tap(_.close())
-    store.beforeGet = keys => if (keys.exists(_.name.startsWith("[\"view\",\"Fragile"))) gate.pass()
+    store.beforeGet = keys => if (keys.exists(_.group.startsWith("[\"view\",\"Fragile"))) gate.pass()
     useRuntimes(Runtime(Faulty, store)) {
       many.foreach { id =>
         faulty.send(Fault(id, Fault.Command.Divide(1))): Unit
@@ -107,7 +107,7 @@ abstract class IsolationSpec extends RuntimeSuite {
     val sender           = Runtime(Parcels, store.node(), FakeMailbox(), carrier).tap(_.close())
     ids.foreach(send(sender, _, puredomain.hours(1)))
     // The runtime can't look for work again while a handling runs.
-    store.before = { case Call.Take if store.isHolding => new Gate().pass() }
+    store.before = { case Call.Take if store.isHolding => throw new IOException("the store can't be reached") }
     useRuntimes(Runtime(Parcels, store, FakeMailbox(), carrier))(eventually(carrier.parcels.sorted, ids))
   }
 

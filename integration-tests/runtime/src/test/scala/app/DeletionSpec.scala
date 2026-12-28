@@ -1,5 +1,6 @@
 package app
 
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
 import scala.concurrent.duration.*
@@ -16,11 +17,11 @@ abstract class DeletionSpec extends RuntimeSuite {
 
   private val alice = AccountId("alice")
 
-  // Runs `work` just before the next deletion on `node` is saved. This is the next write there that ends a turn, since
-  // the runtime of `node` is closed and the views have nothing to handle.
+  // Runs `work` just before the next deletion on `node` is saved. This is the next write there, since the runtime of
+  // `node` is closed and the views have nothing to handle.
   private def beforeNextDeletion(node: WatchedStore)(work: => Unit): Unit = {
     val isFirst = new AtomicBoolean(true)
-    node.before = { case Call.Finish(_) if isFirst.getAndSet(false) => work }
+    node.before = { case Call.Write | Call.Finish(_) if isFirst.getAndSet(false) => work }
   }
 
   test("a runtime that has the old state of a deleted instance in its cache starts from the initial one") {
@@ -92,7 +93,7 @@ abstract class DeletionSpec extends RuntimeSuite {
     val deleting      = Runtime(Loyalty, node).tap(_.close())
     (1 to 101).foreach(n => Abort(loyalty.send(Referral("ann", Referral.Command.Refer(List(s"friend $n"))))): Unit)
     // The other runtime only handles the first part, after the deletion has read how far the view is.
-    other.before = { case Call.Take if other.claims > 0 => new Gate().pass() }
+    other.before = { case Call.Take if other.claims > 0 => throw new IOException("crash") }
     val isFirst       = new AtomicBoolean(true)
     node.before = {
       case Call.Read if isFirst.getAndSet(false) =>
@@ -124,6 +125,22 @@ abstract class DeletionSpec extends RuntimeSuite {
     b.delete(Alarm, "tea")
     set("bob")
     useRuntimes(Runtime(Alarms, store.node()))(eventually(alarms.read(Rings("tea")), List("bob")))
+  }
+
+  test("an instance with a long id that isn't ASCII works like the others, and starts again once it is deleted") {
+    val id                = "日本 \"é\"\n" * 200
+    val (loyalty, alarms) = (Runtime(Loyalty, newStore()), Runtime(Alarms, newStore()))
+    useRuntimes(loyalty, alarms) {
+      List(id, s"$id 2").foreach(member => loyalty.send(Points(member, Earn(5)), id = id): Unit)
+      eventually(loyalty.read(Earnings.oldest(2)).values, Vector(id -> 5, s"$id 2" -> 5))
+      assertEquals(loyalty.read(Earnings(id)), 5)
+      alarms.send(Alarm(id, Alarm.Command.Set(early = false)), "ann")
+      eventually(alarms.read(Rings(id)), List("ann"))
+      loyalty.delete(Points, id)
+      List(6, 6).foreach(total => assertEquals(loyalty.send(Points(id, Earn(6)), id = id), total))
+      assertEquals(loyalty.send(Points(s"$id 2", Earn(5)), id = id), 5)
+      eventually(loyalty.read(Earnings(id)), 11)
+    }
   }
 
   test("a view that is added after a deletion gets the new events, also those that only its second pass finds") {

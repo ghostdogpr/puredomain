@@ -1,8 +1,9 @@
 package puredomain.runtime.internal
 
-import puredomain.runtime.Store.Claim
+import scala.concurrent.duration.FiniteDuration
 
-final private[puredomain] case class CommandId(text: String, sender: Option[Sender] = None)
+import puredomain.runtime.Store.Key
 
-// The task of the policy that sends a command.
-final private[puredomain] case class Sender(claim: Claim, receipts: String)
+// `outcome` is the key of the outcome of the command, which is kept for `keep` if it is given. `sender` is the task of the
+// policy that sends it, if there is one.
+final private[puredomain] case class CommandId(text: String, outcome: Key, keep: Option[FiniteDuration] = None, sender: Option[Claim] = None)

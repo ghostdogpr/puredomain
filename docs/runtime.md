@@ -98,11 +98,11 @@ The runtime stores the outcome of each identified command on that instance. Orde
 
 On a retry, PureDomain compares the command and context with the saved ones. Each matches if it's equal with Scala's `==` or has the same JSON. When both match, the runtime returns the original reply or rejection without applying the command again.
 
-Each store decides when outcomes expire. They never expire in `Store.inMemory()` or `TestRuntime`. By default, `PostgresStore` keeps them for 7 days from the first send. It removes expired outcomes about once a minute while a runtime uses it. [Deleting an instance](#deleting-an-instance) removes its command outcomes even if they haven't expired.
+By default, outcomes expire 7 days after the first send. Every runtime removes expired outcomes from its store about once a minute. They never expire in `TestRuntime`. [Deleting an instance](#deleting-an-instance) removes its command outcomes even if they haven't expired.
 
-Once the store removes the outcome, PureDomain treats the id as new and decides the command against the current state. The same command can take effect twice, and a different command or context no longer causes `IdReuse`.
+Once the runtime removes the outcome, PureDomain treats the id as new and decides the command against the current state. The same command can take effect twice, and a different command or context no longer causes `IdReuse`.
 
-With `import scala.concurrent.duration.*`, use `PostgresStore(pool, keepOutcomes = 30.days)` for 30 days. Each outcome keeps the limit set when it was saved. Setting `keepOutcomes = Duration.Inf` stops cleanup on that server and gives new outcomes no time limit.
+With `import scala.concurrent.duration.*`, use `Runtime(Shop, store, Settings(keepOutcomes = 30.days), payments)` for 30 days. `ZioRuntime.layer` takes the same settings. Each outcome keeps the limit set when it was saved. With `keepOutcomes = Duration.Inf`, the outcomes that this runtime saves never expire.
 
 `keepOutcomes` doesn't apply to commands a policy sends. The runtime keeps their outcomes while the policy retries the event and while you can replay it as a [dead letter](./policies.md#dead-letters). It removes them when the policy finishes handling the event, you drop the dead letter or you delete the instance that emitted the event.
 
@@ -194,7 +194,7 @@ Each call covers all servers that share the store and returns zero when nothing 
 
 ## Using Postgres
 
-After adding the [Postgres dependencies](./project-setup.md#choosing-the-application-dependencies), pass a JDBC `DataSource` to `PostgresStore`. It creates missing tables on startup. If the tables already exist, the application can use a database role without permission to create them. The application owns the pool, so close it after the runtime.
+After adding the [Postgres dependencies](./project-setup.md#choosing-the-application-dependencies), pass a JDBC `DataSource` to `PostgresStore`. It creates its table on startup if it's missing. If the table already exists, the application can use a database role without permission to create them. The application owns the pool, so close it after the runtime.
 
 ```scala ignore
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
@@ -210,20 +210,20 @@ def runPostgres(config: HikariConfig, payments: Payments)(
 
 The [shop's settings](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/app/src/main/scala/shop/app/Settings.scala) show how to configure the pool from environment variables.
 
-### Choosing table names
+### Choosing the table name
 
-By default, `PostgresStore` uses `puredomain_keys` and `puredomain_stream_entries`. To follow your database's naming convention, supply the names when you open the store.
+By default, `PostgresStore` keeps everything in one table, `puredomain_rows`. To follow your database's naming convention, supply another name when you open the store.
 
 ```scala ignore
-PostgresStore(pool, keys = "tbl_key", entries = "tbl_stream_entry")
+PostgresStore(pool, rows = "tbl_row")
 ```
 
-Each index has the name of the keys table followed by a suffix, such as `tbl_key_wake`.
+The two indexes have the name of the table followed by a suffix: `tbl_row_ready` and `tbl_row_due`.
 
-The store preserves case. Set the schema on the JDBC connection. Passing `keys = "shop.tbl_key"` creates a table named `shop.tbl_key` in the current schema, including the dot.
+The store preserves case. Set the schema on the JDBC connection. Passing `rows = "shop.tbl_row"` creates a table named `shop.tbl_row` in the current schema, including the dot.
 
 ::: warning Renaming an existing store
-Changing these arguments doesn't move any data. The store creates empty tables for names it can't find. To keep your data, stop every server, rename the tables and the indexes in Postgres, then restart all servers with the new names.
+Changing this argument doesn't move any data. If the store can't find a table with the new name, it creates an empty one. To keep your data, stop every server, rename the table and the indexes in Postgres, then restart all servers with the new name.
 :::
 
 ### Using your own tables
@@ -267,7 +267,20 @@ The table holds the only copy of the counts. Your application creates it and is 
 
 `read` must return exactly what `write` was given. For example, if you store the items of a `Map` as rows, their order is lost unless a column keeps it.
 
-You can do the same for an `Aggregate` or a `StateMachine`. You can't keep an `EventSourced` aggregate in your own table. Instead, define a view with the data you want to query and give it a table. When you [raise the version of a view](./events-and-views.md#adding-or-changing-a-view), give the new version another table.
+If you give the runtime a `JsonValueCodec` for the id or the value instead of the derived one, give the same codec to the table.
+
+You can do the same for an `Aggregate` or a `StateMachine`. Its table also takes `ids`, a query for the ids of all the rows, which the runtime uses to [start from existing rows](#starting-from-existing-rows).
+
+```scala ignore
+object OrderTable extends Table(
+      Order,
+      ids = sql"SELECT id FROM orders ORDER BY id".query[String].run().map(OrderId(_))
+    ) {
+  // read and write, as above
+}
+```
+
+You can't keep an `EventSourced` aggregate in your own table. Instead, define a view with the data you want to query and give it a table. When you [raise the version of a view](./events-and-views.md#adding-or-changing-a-view), give the new version another table.
 
 When you [delete an instance](#deleting-an-instance), `Table.delete` writes `initial` to its row. Override it with a SQL `DELETE` if you need to remove the row.
 
@@ -281,8 +294,8 @@ An `Aggregate` or a `StateMachine` starts from the rows that are already in its 
 
 - Before you start the runtime, stop the code that wrote to the table. If this code changes an order between the moment PureDomain reads it and its first write, its change is lost.
 - Existing rows have no past events and no scheduled commands. For example, if an order in the [shop](./shop.md) was already placed, the payment policy doesn't run for it, and it isn't cancelled after 30 minutes.
-- To [fill a view](./events-and-views.md#adding-or-changing-a-view) from an aggregate's table, override `ids` on that `Table` to return all the row ids. For example, `override def ids(using DbCon): Vector[OrderId]` lists the orders. Rows PureDomain has never written come first in `oldest`, in the order `ids` returns them.
-- If the table doesn't override `ids`, the runtime won't start with a view that defines a `fill` from that aggregate. A new view without a `fill` can start and miss rows PureDomain has never written because the runtime can't detect them.
+- To [fill a view](./events-and-views.md#adding-or-changing-a-view) from an aggregate's table, the runtime reads the rows of the `ids` that you give to its table. Rows PureDomain has never written come first in `oldest`, in the order of `ids`.
+- A new view that reads the aggregate needs a `fill` if its table has rows. Without one, the runtime doesn't start.
 - The view's own table must be empty. The view ignores existing rows and overwrites them as it saves its values.
 
 ## Ox
@@ -293,7 +306,7 @@ Policies run on the runtime's own threads. If a capability needs to fork work, o
 
 ## ZIO
 
-Opening a Postgres store checks the tables synchronously. Use `ZIO.attemptBlocking(PostgresStore(pool))` when you create the store.
+Opening a Postgres store checks its table synchronously. Use `ZIO.attemptBlocking(PostgresStore(pool))` when you create the store.
 
 `ZioRuntime` runs store calls on ZIO's blocking threads. Its layer closes the runtime when the scope ends. With `store` and `payments` in scope, you can send the same checkout request as a ZIO effect.
 

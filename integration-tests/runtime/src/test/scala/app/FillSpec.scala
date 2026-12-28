@@ -17,6 +17,9 @@ abstract class FillSpec extends RuntimeSuite {
   import FillSpec.*
   import WatchedStore.Call
 
+  // Whether the last write of `node` has entries for a view that it may not know.
+  private def isWritingForView(node: WatchedStore): Boolean = node.keysOfWrites.last.exists(WatchedStore.isOf(_, "delivery"))
+
   // Sends commands through a node, whatever the views of its model are.
   final private class Till(send: (String, Bill.Command[Nothing, Int]) => Unit) {
     def order(guests: String*): Unit            = guests.foreach(send(_, Order))
@@ -152,7 +155,9 @@ abstract class FillSpec extends RuntimeSuite {
     useRuntimes(after) {
       eventually(filled(after.read(Income("all"))), Some(150))
       assertEquals(guests.map(guest => after.read(Income(guest))).distinct, Vector(1))
-      assert(b.calls { case Call.Finish(_) => } < 60)
+      // One looks for instances before the fill. There are two pages, and only the one that `a` left in the middle is read again.
+      val lists = List(a, b).map(_.calls { case Call.List => })
+      assert(lists.sum <= 4, lists)
     }
   }
 
@@ -220,11 +225,12 @@ abstract class FillSpec extends RuntimeSuite {
     val store = newStore()
     val older = openOlder(store)
     order(older, "ann", "bob")
-    holdFills(store): Unit
+    val gate  = holdFills(store)
     useRuntimes(Runtime(Diner, store)) {
       val nodes = List.fill(2)(store.node())
       nodes.zip(List("ann", "bob")).foreach((node, guest) => pay(Runtime(Restaurant, node).tap(_.close()), guest, 1))
       val keys  = nodes.map(_.keysOfWrites.flatten.toSet)
+      gate.open()
       assert(keys.forall(_.nonEmpty))
       assertEquals(keys(0) & keys(1), Set.empty)
     }
@@ -253,10 +259,10 @@ abstract class FillSpec extends RuntimeSuite {
     val node          = store.node()
     val older         = Runtime.withClock(() => time.get)(Restaurant, node).tap(_.close())
     order(older, "ann")
-    assert(node.keysOfWrites.last.size > 1)
+    assert(isWritingForView(node))
     time.set(2.hours.toMillis)
     order(older, "ann")
-    assertEquals(node.keysOfWrites.last.size, 1)
+    assert(!isWritingForView(node))
   }
 
   test("an instance that is deleted during a fill first gives its state and its last events, and one that was deleted before gives nothing") {
@@ -284,11 +290,12 @@ abstract class FillSpec extends RuntimeSuite {
     val store = newStore()
     val newer = Runtime(Model(Bill)(Visits), store)
     useRuntimes(newer) {
-      store.endHour()
-      // The view has left the store once a command writes nothing for it.
+      // It is closed before there is any work, or it could keep the lease of the second pass.
       val node   = store.node()
       val sender = Runtime(Model(Bill)(Visits), node).tap(_.close())
-      eventually({ order(sender, s"guest ${node.keysOfWrites.size}"); node.keysOfWrites.last.size }, 1)
+      store.endHour()
+      // The view has left the store once a command writes nothing for it.
+      eventually({ order(sender, s"guest ${node.keysOfWrites.size}"); isWritingForView(node) }, false)
       order(sender, "ann")
       newer.delete(Bill, "ann")
       assertEquals(newer.read(Visits("ann")), Nil)

@@ -1,21 +1,24 @@
 package puredomain.runtime.internal
 
+import scala.annotation.tailrec
 import scala.concurrent.duration.*
 
 import puredomain.{Decider, Model, Page, Query, Request, Subscriber, Transaction, View}
 import puredomain.internal.{Handler, Members, PageRequest}
 import puredomain.runtime.{DeadLetter, Formats, Store}
+import puredomain.runtime.Store.Key
 
 // Runs a model on a store: it decides commands, answers queries and reads views, and does the rest of the work in the
 // background. The engine of a test has no background, so `runNext` does this work instead. It also checks the
 // invariants, and lets an AssertionError that a policy throws reach the caller.
 final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
   model: Model[G, W],
-  shared: Store,
+  store: Store,
   formats: Formats[G, W],
   val capabilities: Seq[Any],
   clock: () -> Long = () => System.currentTimeMillis(),
   lease: FiniteDuration = Engine.Lease,
+  keepOutcomes: Option[FiniteDuration] = None,
   isTest: Boolean = false
 ) {
   import Engine.*
@@ -23,7 +26,6 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
   private val problems = Members.problems(model, capabilities)
   if (problems.nonEmpty) throw new IllegalArgumentException(problems.mkString("\n"))
 
-  private val store      = shared.withFormats(formats)
   private val policies   = model.policies.map(entryOf(formats.policies)(_.policy, _))
   private val background = new Background
   private val letters    = new DeadLetters(store, policies.map(_.name), clock)
@@ -51,14 +53,17 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
   if (refusals.nonEmpty) throw new IllegalArgumentException(refusals.mkString("\n"))
   rebuilds.foreach(_.start(clock()))
 
-  private val tasks: Map[String, Task] = instances.flatMap(_.tasks).map(task => task.name -> task).toMap
-  private val leases                   = new Leases(tasks ++ rebuilds.flatMap(_.passes), store, background, clock, lease, isTest)
+  private val tasks: Map[String, Task] = instances.flatMap(_.tasks).map(task => task.group -> task).toMap
+  private val works                    = tasks ++ rebuilds.flatMap(_.passes)
+  private val leases                   = new Leases(works, store, background, clock, lease, isTest)
+
+  def groups: Set[String] = works.keySet
 
   def send[E, A](request: Request[?, E, A], context: request.aggregate.Context): Either[E, A] =
-    recipientOf(request.aggregate).send(request, context, None)
+    recipientOf(request.aggregate).send(request, context, _ => None)
 
   def send[E, A](request: Request[?, E, A], context: request.aggregate.Context, id: String): Either[E, A] =
-    recipientOf(request.aggregate).send(request, context, Some(CommandId(id)))
+    recipientOf(request.aggregate).send(request, context, owner => Some(CommandId(id, Key(Keys.Outcomes, Keys.outcome(owner, id)), keepOutcomes)))
 
   def query[E, A](query: Query[?, E, A], context: query.aggregate.Context): Either[E, A] = {
     val instances = instancesOf(query.aggregate)
@@ -82,7 +87,7 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
     valuesOf(listing.view).read(page, listing.group, listing.line)
   }
 
-  def lag(part: Decider | Subscriber): FiniteDuration = store.lag(tasks.collect { case (name, task) if task.part eq part => name }.toSet)
+  def lag(part: Decider | Subscriber): FiniteDuration = store.lag(tasks.values.filter(_.part eq part).flatMap(_.lagGroups).toSet)
 
   export letters.{all as deadLetters, drop}
 
@@ -94,7 +99,20 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
   def start(prepare: () -> Unit = () => ()): this.type = {
     background.start(() => step(prepare))
     leases.start()
+    background.repeat("puredomain-outcomes") { () =>
+      Decider.attempt(removeOutcomes()).fold(background.log("Removing the old outcomes failed. It is tried again in a minute.", _), identity)
+      1.minute
+    }
     this
+  }
+
+  // Removes the outcomes whose time has come. Each one still has the version that the take gave, so this never removes the
+  // outcome of a command that is sent again meanwhile.
+  @tailrec private def removeOutcomes(): Unit = {
+    val old = store.take(Set(Keys.Outcomes), Lease, MostOutcomes)
+    if (old.nonEmpty) store.write(expect = old.map((key, row) => key -> row.version).toMap, remove = old.map(_._1).toSet): Unit
+    background.proceed()
+    if (old.size == MostOutcomes) removeOutcomes()
   }
 
   // Runs one task that is due on this thread, if there is any, and lets its failure reach the caller.
@@ -132,6 +150,8 @@ private[puredomain] object Engine {
   // How long to wait when no task is due, and when the store fails.
   private val Poll  = 100.millis
   private val Pause = 1.second
+
+  private val MostOutcomes = 1000
 
   // By reference, since an object may override equals.
   private def entryOf[A](all: List[A])(member: A => AnyRef, wanted: Handler | Subscriber): A =

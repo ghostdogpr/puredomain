@@ -2,9 +2,9 @@ package puredomain.runtime
 
 import scala.annotation.publicInBinary
 
-import puredomain.{Decider, EventSourced, StateKeeper, Subscriber}
+import puredomain.{Decider, EventSourced, Subscriber}
 import puredomain.internal.{First, Handler}
-import puredomain.runtime.internal.{Codecs, FormatsMacro, Records}
+import puredomain.runtime.internal.{Codecs, FormatsMacro, Keys}
 
 /**
   * The JSON formats of the types of a model, which are derived where the runtime is created, from the [[Json]] of each
@@ -15,16 +15,7 @@ final class Formats[G, W] @publicInBinary private[runtime] (
   private[runtime] val transactions: List[Formats.Transaction[?]],
   private[runtime] val views: List[Formats.View[?, ?]],
   private[runtime] val policies: List[Formats.Policy]
-) {
-
-  // The name of the keys that keep the states or the values of `part`, and the formats of both, if the model lists it.
-  private[puredomain] def recordsOf(part: StateKeeper | puredomain.View[?, ?]): Option[(name: String, id: Json[?], value: Json[?])] =
-    views.find(_.view eq part).map(one => (Records.values(one.versionName), one.key, one.value)) orElse
-      aggregates.find(_.aggregate eq part).map(one => (one.content, one.id, one.state))
-
-  private[puredomain] def fillsFrom(aggregate: Decider): List[String] =
-    views.filter(_.view.fill.all.exists(_.aggregate eq aggregate)).map(_.name)
-}
+)
 
 object Formats {
 
@@ -54,9 +45,8 @@ object Formats {
     private[runtime] val evolution: Option[EventSourced[?, ?] { type State = S; type Event = Ev }] =
       Some(aggregate).collect { case one: EventSourced[?, ?] => one }
 
-    // The name of the keys of the states, or of the histories of an event-sourced aggregate. A store that writes keys in
-    // order writes them before the receipts, so it finds early that an instance has changed, with nothing to undo.
-    private[runtime] val content: String = if (evolution.nonEmpty) Records.history(name) else Records.states(name)
+    // The group of the states, or of the heads of the histories of an event-sourced aggregate.
+    private[runtime] val content: String = Keys.contents(name)
 
     // The events are those of this aggregate, but the compiler can't tell.
     private[runtime] def handlers[R](on: Subscriber.Sources[Subscriber.Source[R]]): List[((I, Ev)) -> R] =
@@ -85,7 +75,7 @@ object Formats {
     private[runtime] val group: Json[First[K]],
     private[runtime] val value: Json[A]
   ) {
-    private[runtime] def versionName: String = s"$name/${view.version}"
+    private[runtime] def versionName: String = Keys.versionOf(name, view)
   }
 
   final class Policy @publicInBinary private[runtime] (private[runtime] val policy: puredomain.Policy[?], private[runtime] val name: String)

@@ -1,6 +1,6 @@
 package app
 
-import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong}
 
 import scala.util.chaining.*
 
@@ -101,6 +101,16 @@ abstract class RebuildSpec extends RuntimeSuite {
         eventually(sender.read(Earnings("ann")), 3)
       }
     }
+  }
+
+  test("an event that an older node saves just before a rebuild has folded the instance is folded at once") {
+    val store   = newStore()
+    val older   = Runtime(NoView, store.node()).tap(_.close())
+    earn(older, "ann", 1 to 1)
+    val isFirst = new AtomicBoolean(true)
+    store.before = { case Call.Finish(_) if isFirst.getAndSet(false) => earn(older, "ann", 2 to 2) }
+    val newer   = Runtime(First, store)
+    useRuntimes(newer)(eventually(filled(newer.read(Earnings("ann"))), Some(3)))
   }
 
   test("a raised version of a view computes its values from the history, and finds later what a runtime of the older one saves meanwhile") {

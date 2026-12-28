@@ -38,9 +38,16 @@ private[runtime] object Cache {
   // How long an instance stays after its last use.
   private val Keep = 1.minute
 
-  // `events` counts those since the last snapshot. `isNew` tells that no state is saved. It is only true for a history once
-  // it is deleted.
-  final case class Instance[+S](version: Long, state: S, events: Int = 0, isNew: Boolean = false)
+  // `events` counts those since the last snapshot. `isNew` tells that no state is saved. `rank` is that of a saved state,
+  // unless it only comes from a table of the application. `guard` is then the version of the guard of the instance.
+  final case class Instance[+S](
+    version: Long,
+    state: S,
+    events: Int = 0,
+    isNew: Boolean = false,
+    rank: Option[String] = None,
+    guard: Long = 0L
+  )
 
   final private case class Entry[+S](instance: Instance[S], usedAt: Long)
 }

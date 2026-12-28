@@ -2,50 +2,37 @@ package puredomain.postgres.internal
 
 import com.augustnagro.magnum.{DbCon, DbTx}
 
-import puredomain.Model
 import puredomain.postgres.Table
-import puredomain.runtime.{Formats, Json}
+import puredomain.runtime.internal.Keys
 
 // The rows of a table of the application, as the JSON texts of a runtime.
-final private[postgres] class Rows[I, V](table: Table[I, V], id: Json[I], value: Json[V]) {
-  def read(at: String)(using DbCon): String =
-    find(at).getOrElse(throw new IllegalStateException(s"${table.getClass.getName} has nothing for $at, which was saved there."))
+final private[postgres] class Rows[I, V](table: Table[I, V]) {
 
-  // The state in a row that the store never wrote. A view has none, since its values must come from events.
-  def readExisting(at: String)(using DbCon): Option[String] = table.part match {
-    case Table.Part.OfAggregate(_) => find(at)
-    case Table.Part.OfView(_)      => None
+  // The group of the states or of the values, that of the instances of an aggregate, and how those of the pages of a view
+  // start.
+  val (main: String, instances: Option[String], pages: Option[String]) = table.part match {
+    case Table.Part.OfAggregate(aggregate, _) =>
+      val name = Keys.nameOf(aggregate)
+      (Keys.contents(name), Some(Keys.instances(name)), None)
+    case Table.Part.OfView(view)              =>
+      val name = Keys.versionOf(Keys.nameOf(view), view)
+      (Keys.values(name), None, Some(Keys.pages(name, None).init))
   }
 
-  def ids(using DbCon): Vector[String] = table.ids.map(id.encode).distinct
+  def hasValues(group: String): Boolean = group == main || pages.exists(group.startsWith)
 
-  private def find(at: String)(using DbCon): Option[String] = table.read(id.decode(at)).map(value.encode)
+  def read(id: String)(using DbCon): String =
+    find(id).getOrElse(throw new IllegalStateException(s"${table.getClass.getName} has nothing for $id, which was saved there."))
 
-  def write(at: String, text: String)(using DbTx): Unit = table.write(id.decode(at), value.decode(text))
+  def find(id: String)(using DbCon): Option[String] = table.read(table.id.decode(id)).map(table.value.encode)
 
-  def delete(at: String)(using DbTx): Unit = table.delete(id.decode(at))
-}
-
-private[postgres] object Rows {
-  // Whether the application overrides `ids`. Calling it would read the whole table each time that a runtime starts.
-  private def hasIds(table: Table[?, ?]): Boolean =
-    table.getClass.getMethod("ids", classOf[DbCon]).getDeclaringClass != classOf[Table[?, ?]]
-
-  def find[I, V](table: Table[I, V], formats: Formats[?, ?]): Option[(String, Rows[I, V])] = {
-    val part = table.part match {
-      case Table.Part.OfAggregate(aggregate) =>
-        formats.fillsFrom(aggregate).headOption.filter(_ => !hasIds(table)).foreach { view =>
-          val name = Model.nameOf(table.getClass)
-          throw new IllegalArgumentException(
-            s"$view has a fill from ${Model.nameOf(aggregate.getClass)}, whose states are in $name. Override ids in $name, so that $view gets all its rows."
-          )
-        }
-        aggregate
-      case Table.Part.OfView(view)           => view
-    }
-    formats.recordsOf(part).map { records =>
-      // These are the formats of the aggregate or the view of `table`, but the compiler can't tell.
-      records.name -> new Rows(table, records.id.asInstanceOf[Json[I]], records.value.asInstanceOf[Json[V]])
-    }
+  // Those of a view are all in the store.
+  def ids(using DbCon): Vector[String] = table.part match {
+    case Table.Part.OfAggregate(_, ids) => ids(summon[DbCon]).map(id => Keys.ascii(table.id.encode(id))).distinct
+    case Table.Part.OfView(_)           => Vector.empty
   }
+
+  def write(id: String, json: String)(using DbTx): Unit = table.write(table.id.decode(id), table.value.decode(json))
+
+  def delete(id: String)(using DbTx): Unit = if (find(id).nonEmpty) table.delete(table.id.decode(id))
 }

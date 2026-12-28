@@ -1,5 +1,6 @@
 package app
 
+import java.util.concurrent.TimeUnit.SECONDS
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.sql.DataSource
 
@@ -14,7 +15,7 @@ import puredomain.Model
 import puredomain.postgres.{PostgresStore, Table}
 import puredomain.runtime.*
 
-class AccountTable extends Table(Account) {
+class AccountTable extends Table(Account, ids = sql"SELECT id FROM accounts ORDER BY id".query[String].run().map(AccountId(_))) {
   def read(id: AccountId)(using DbCon): Option[Account.State] =
     sql"SELECT balance, open FROM accounts WHERE id = ${id.value}".query[(Int, Boolean)].run().headOption.map(Account.State(_, _))
 
@@ -38,7 +39,7 @@ object EarningsTable extends Table(Earnings) {
           ON CONFLICT (member) DO UPDATE SET points = EXCLUDED.points""".update.run(): Unit
 }
 
-class BillTable extends Table(Bill) {
+object BillTable extends Table(Bill, ids = sql"SELECT guest FROM bills ORDER BY number".query[String].run()) {
   def read(guest: String)(using DbCon): Option[Bill.State] =
     sql"SELECT items, paid FROM bills WHERE guest = $guest".query[(Int, Int)].run().headOption.map(Bill.State(_, _))
 
@@ -47,15 +48,34 @@ class BillTable extends Table(Bill) {
           ON CONFLICT (guest) DO UPDATE SET items = EXCLUDED.items, paid = EXCLUDED.paid""".update.run(): Unit
 }
 
-object BillTable extends BillTable {
-  override def ids(using DbCon): Vector[String] = sql"SELECT guest FROM bills ORDER BY number".query[String].run()
-}
-
-object BillTableWithoutIds extends BillTable
-
-object CellTable extends Table(Cell) {
+object CellTable extends Table(Cell, ids = Vector.empty) {
   def read(id: String)(using DbCon): Option[Cell.State]      = None
   def write(id: String, state: Cell.State)(using DbTx): Unit = ()
+}
+
+// Their names are encoded in those of their classes, or look as if they were.
+object Tills {
+  enum Count[+E, +A] {
+    case Points(points: Int) extends Count[Nothing, Unit]
+  }
+
+  abstract class Till extends puredomain.Aggregate[String, Unit] {
+    type State           = Int
+    type Command[+E, +A] = Count[E, A]
+
+    def initial: State = 0
+
+    def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
+      case Count.Points(points) => update(_ + points)
+    }
+  }
+
+  object `Till/EU` extends Till
+  object updates   extends Till
+
+  class TillTable(till: Till) extends Table(till, ids = Vector.empty) {
+    export EarningsTable.{read, write}
+  }
 }
 
 // Deposits the points that a member earns.
@@ -118,15 +138,15 @@ class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
     }
   }
 
-  test("a codec that is given only where the runtime is created doesn't change what the table gets") {
+  test("a codec that is given only where the runtime is created is a failure if that of the table can't read its texts") {
     given JsonValueCodec[Account.State] = JsonCodecMaker.make(CodecMakerConfig.withFieldNameMapper(JsonCodecMaker.EnforcePascalCase))
     val store                           = newStore()
     val bank                            = Runtime(Bank, store)(using Formats.derived)
-    val other                           = Runtime(Bank, store.node())(using Formats.derived)
-    useRuntimes(bank, other) {
-      assertEquals(deposit(bank, 5), Right(5))
-      assertEquals(rows, Vector(("alice", 5, true)))
-      assertEquals(other.query(Account.balance(alice)), 5)
+    useRuntimes(bank) {
+      intercept[CodecFailure](deposit(bank, 5)): Unit
+      assertEquals(rows, Vector.empty)
+      execute(sql"INSERT INTO accounts (id, balance, open) VALUES ('alice', 100, true)")
+      intercept[CodecFailure](bank.query(Account.balance(alice))): Unit
     }
   }
 
@@ -187,8 +207,19 @@ class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
     }
   }
 
+  test("an aggregate has its states in its table whatever its name is") {
+    newStore(): Unit
+    val tables = List(Tills.`Till/EU`, Tills.updates).map(new Tills.TillTable(_))
+    val till   = Runtime(Model(Tills.`Till/EU`, Tills.updates), PostgresStore(pool, tables = tables))
+    useRuntimes(till) {
+      till.send(Tills.`Till/EU`("a", Tills.Count.Points(1)))
+      till.send(Tills.updates("b", Tills.Count.Points(2)))
+      assertEquals(query(List("a", "b").map(EarningsTable.read)), List(1, 2).map(Some(_)))
+    }
+  }
+
   test("an event-sourced aggregate can't have a table") {
-    assert(compileErrors("abstract class PointsTable extends Table(Points)").contains("match arguments (fixtures.Points.type)"))
+    assert(compileErrors("abstract class PointsTable extends Table(Points, ids = Vector.empty)").contains("Required: puredomain.StateKeeper"))
   }
 
   test("an instance starts from the row that the application had before, and reads it again until a command changes it") {
@@ -204,6 +235,32 @@ class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
       assertEquals(bank.query(Account.balance(alice)), 50)
       assertEquals(deposit(bank, 5), Right(55))
       assertEquals(rows, Vector(("alice", 55, true)))
+    }
+  }
+
+  test("a command that is rejected while its instance is deleted is decided again, even when only the application had the row") {
+    val (store, gate) = (newStore(), new Gate)
+    execute(sql"INSERT INTO accounts (id, balance, open) VALUES ('alice', 100, false)")
+    val (bank, other) = (Runtime(Bank, store), Runtime(Bank, store.node()))
+    store.before = { case WatchedStore.Call.Write if !gate.isReached => gate.pass() }
+    useRuntimes(bank, other) {
+      val outcome = start(Abort(bank.send(Account(alice, Deposit(5)), id = "1"))).result
+      gate.waitUntilReached()
+      other.delete(Account, alice)
+      gate.open()
+      assertEquals(outcome.get(10, SECONDS), Right(5))
+    }
+  }
+
+  test("a row that the application had before can have a long id") {
+    val bank = Runtime(Bank, newStore())
+    val bob  = AccountId("bob" * 200)
+    useRuntimes(bank) {
+      execute(sql"INSERT INTO accounts (id, balance, open) VALUES (${bob.value}, 100, true), ('alice', 1, true)")
+      assertEquals(bank.query(Account.balance(bob)), 100)
+      (1 to 2).foreach(n => assertEquals(Abort(bank.send(Account(bob, Deposit(1)))), Right(100 + n)))
+      bank.delete(Account, bob)
+      assertEquals(rows.toSet, Set((bob.value, 0, true), ("alice", 1, true)))
     }
   }
 
@@ -264,7 +321,7 @@ class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
     execute(sql"INSERT INTO earnings (member, points) VALUES ('alice', 50)")
     val loyalty = Runtime(Loyalty, store)
     useRuntimes(loyalty) {
-      assertEquals(loyalty.read(Earnings("alice")), 0)
+      assertEquals(List("alice", "alice" * 200).map(member => loyalty.read(Earnings(member))), List(0, 0))
       loyalty.send(Points("alice", Points.Command.Earn(3))): Unit
       eventually(loyalty.read(Earnings("alice")), 3)
     }
@@ -324,36 +381,34 @@ class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
     }
   }
 
-  test("a fill covers many rows once, when several runtimes start it at the same time after one that crashed in the middle") {
+  test("a fill covers many rows once, when several runtimes start it after one that crashed in the middle, and new rows come before them") {
     val stores = { val first = newStore(); first :: List.fill(2)(first.node()) }
     val income = Model(Bill)(Income)
     execute(sql"INSERT INTO bills (guest, items, paid) SELECT 'guest ' || n, 1, 1 FROM generate_series(1, 150) AS n")
     crashAfter(120, stores.head)(Runtime(income, stores.head))
+    val older  = Runtime(Restaurant, stores.head.node()).tap(_.close())
+    (1 to 60).foreach(n => older.send(Bill(s"new $n", Bill.Command.Pay(1))): Unit)
+    execute(sql"UPDATE bills SET number = -number WHERE guest LIKE 'new %'")
     val nodes  = runTogether(stores.tail.map(store => () => Runtime(income, store)))
     useRuntimes(nodes*) {
-      eventually(filled(nodes.head.read(Income("all"))), Some(150))
+      eventually(filled(nodes.head.read(Income("all"))), Some(210))
       assertEquals(nodes.head.read(Income.oldest(4)).values.map(_(0)).filter(_ != "all"), Vector("guest 1", "guest 2", "guest 3"))
     }
   }
 
-  test("a view with a `fill` can't run with a table that doesn't list its ids, and one without a `fill` only sees the rows that are listed") {
-    def prepare(): Unit                                                                                                        = {
-      newStore(): Unit
-      execute(sql"INSERT INTO bills (guest, items, paid) VALUES ('ann', 1, 1)")
-    }
-    def open[W <: puredomain.Subscriber](model: puredomain.Model[Bill.type, W], table: BillTable)(using Formats[Bill.type, W]) =
-      Runtime(model, PostgresStore(pool, tables = List(table)))
-    val withoutFill                                                                                                            = Model(Bill)(FillSpec.WithoutFill)
-    prepare()
-    assertEquals(
-      intercept[IllegalArgumentException](open(Model(Bill)(Income), BillTableWithoutIds)).getMessage,
-      "Income has a fill from Bill, whose states are in BillTableWithoutIds. Override ids in BillTableWithoutIds, so that Income gets all its rows."
-    )
-    assert(
-      intercept[IllegalArgumentException](open(withoutFill, BillTable)).getMessage
-        .startsWith("WithoutFill is new and reads Bill, which already has instances")
-    )
-    prepare()
-    open(withoutFill, BillTableWithoutIds).close()
+  test("a fill ends even if a row that the table lists is missing when the fill reaches it") {
+    val store  = newStore()
+    val income = Model(Bill)(Income)
+    execute(sql"INSERT INTO bills (guest, items, paid) VALUES ('ann', 1, 1), ('bob', 1, 2)")
+    store.before = { case WatchedStore.Call.Write => execute(sql"DELETE FROM bills WHERE guest = 'ann'") }
+    val node   = Runtime(income, store)
+    useRuntimes(node)(eventually(filled(node.read(Income("all"))), Some(2)))
+  }
+
+  test("a view without a `fill` can't start while the table has rows") {
+    val store = newStore()
+    execute(sql"INSERT INTO bills (guest, items, paid) VALUES ('ann', 1, 1)")
+    val error = intercept[IllegalArgumentException](Runtime(Model(Bill)(FillSpec.WithoutFill), store))
+    assert(error.getMessage.startsWith("WithoutFill is new and reads Bill, which already has instances"), error)
   }
 }

@@ -51,13 +51,23 @@ object ZioRuntime {
   def layer[G <: Handler, W <: Subscriber](model: Model[G, W], store: Store, capabilities: Any*)(
     using formats: Formats[G, W],
     tag: Tag[ZioRuntime[model.type]]
+  ): ZLayer[Any, RuntimeFailure, ZioRuntime[model.type]] = layer(model, store, Settings(), capabilities*)
+
+  /**
+    * The same as the other `layer`, with other settings than the default ones:
+    * {{{
+    * ZioRuntime.layer(Shop, store, Settings(keepOutcomes = 30.days), ZioPayments(bank))
+    * }}}
+    */
+  def layer[G <: Handler, W <: Subscriber](model: Model[G, W], store: Store, settings: Settings, capabilities: Any*)(
+    using formats: Formats[G, W],
+    tag: Tag[ZioRuntime[model.type]]
   ): ZLayer[Any, RuntimeFailure, ZioRuntime[model.type]] =
     ZLayer.scoped {
       ZIO.runtime[Any].flatMap { runtime =>
+        def open() = new Engine(model, store, formats, capabilities, keepOutcomes = settings.outcomes)
         ZIO
-          .acquireRelease(attempt(new Engine(model, store, formats, capabilities).start(() => Awaiting.runtime.set(runtime))))(engine =>
-            ZIO.attemptBlocking(engine.close()).orDie
-          )
+          .acquireRelease(attempt(open().start(() => Awaiting.runtime.set(runtime))))(engine => ZIO.attemptBlocking(engine.close()).orDie)
           .map(new ZioRuntime[model.type](_))
       }
     }
@@ -79,7 +89,7 @@ object ZioRuntime {
     /**
       * Sends `request` once. If it is sent again to the same instance with the same `id` and the same context, it isn't
       * applied again and has the same outcome. If the `id` was used for another command or with another context, it
-      * fails with an [[IdReuse]]. The `id` is new again once the store removes the outcome.
+      * fails with an [[IdReuse]]. The `id` is new again once the outcome is removed, as [[Settings]] says.
       */
     def send[D <: Handler, E, A, C](request: Request[D, E, A], context: C, id: String)(
       using @unused listed: Model.Lists[G, D],

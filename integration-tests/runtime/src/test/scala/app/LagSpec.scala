@@ -129,25 +129,25 @@ abstract class LagSpec extends RuntimeSuite {
   }
 
   test("a view is late by the age of the event that it hasn't folded, and not by that of the older events that it reads before it") {
-    val store                                                                      = newStore()
-    val yesterday                                                                  = () => System.currentTimeMillis() - 1.day.toMillis
-    // The view doesn't match these events, and reads them in two parts.
-    def spend[W <: Subscriber](runtime: Runtime[? <: Model[Points.type, W]]): Unit =
-      (1 to 150).foreach(_ => Abort(runtime.send(Points("ann", Spend(1)))): Unit)
-    // Where the runtime waits after it has folded the first part.
-    def holdSecondPart(): Gate                                                     = {
+    val store                                                                                  = newStore()
+    val yesterday                                                                              = () => System.currentTimeMillis() - 1.day.toMillis
+    // The view doesn't match these events, and reads 100 of them at a time.
+    def spend[W <: Subscriber](runtime: Runtime[? <: Model[Points.type, W]], count: Int): Unit =
+      (1 to count).foreach(_ => Abort(runtime.send(Points("ann", Spend(1)))): Unit)
+    // Where the runtime waits before it saves this part.
+    def holdPart(part: Int): Gate                                                              = {
       val gate  = new Gate
-      def folds = store.calls { case Call.Finish(_) => }
+      def folds = store.calls { case Call.Finish(_) | Call.Write => }
       val done  = folds
-      store.before = { case Call.Finish(_) if folds == done + 2 => gate.pass() }
+      store.before = { case Call.Finish(_) | Call.Write if folds == done + part => gate.pass() }
       gate
     }
-    val before                                                                     = Runtime.withClock(yesterday)(RebuildSpec.NoView, store.node()).tap(_.close())
+    val before                                                                                 = Runtime.withClock(yesterday)(RebuildSpec.NoView, store.node()).tap(_.close())
     before.send(Points("ann", Earn(1000))): Unit
-    spend(before)
-    val (start, rebuild)                                                           = (System.currentTimeMillis(), holdSecondPart())
-    val runtime                                                                    = Runtime.withLease(longLease)(RebuildSpec.First, store)
-    def lag                                                                        = runtime.lag(Earnings)
+    spend(before, 250)
+    val (start, rebuild)                                                                       = (System.currentTimeMillis(), holdPart(3))
+    val runtime                                                                                = Runtime.withLease(longLease)(RebuildSpec.First, store)
+    def lag                                                                                    = runtime.lag(Earnings)
     useRuntimes(runtime) {
       rebuild.waitUntilReached()
       assert(lag <= since(start), lag)
@@ -156,8 +156,8 @@ abstract class LagSpec extends RuntimeSuite {
       assertEquals(lag, Duration.Zero)
       val older        = Runtime.withClock(yesterday)(RebuildSpec.First, store.node()).tap(_.close())
       val sender       = Runtime(RebuildSpec.First, store.node()).tap(_.close())
-      spend(older)
-      val (sent, turn) = (System.currentTimeMillis(), holdSecondPart())
+      spend(older, 150)
+      val (sent, turn) = (System.currentTimeMillis(), holdPart(2))
       sender.send(Points("ann", Earn(1))): Unit
       turn.waitUntilReached()
       eventually(lag >= 100.millis, true)

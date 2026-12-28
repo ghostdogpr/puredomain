@@ -70,7 +70,18 @@ object Runtime {
     */
   def apply[G <: Handler, W <: Subscriber](model: Model[G, W], store: Store, capabilities: Any*)(
     using formats: Formats[G, W]
-  ): Runtime[model.type] = new Runtime[model.type](new Engine(model, store, formats, capabilities).start())
+  ): Runtime[model.type] = apply(model, store, Settings(), capabilities*)
+
+  /**
+    * The same as the other `apply`, with other settings than the default ones:
+    * {{{
+    * Runtime(Shop, store, Settings(keepOutcomes = 30.days), BankPayments(bank))
+    * }}}
+    */
+  def apply[G <: Handler, W <: Subscriber](model: Model[G, W], store: Store, settings: Settings, capabilities: Any*)(
+    using formats: Formats[G, W]
+  ): Runtime[model.type] =
+    new Runtime[model.type](new Engine(model, store, formats, capabilities, keepOutcomes = settings.outcomes).start())
 
   extension [G <: Handler, W <: Subscriber](runtime: Runtime[? <: Model[G, W]]) {
 
@@ -89,7 +100,7 @@ object Runtime {
     /**
       * Sends `request` once. If it is sent again to the same instance with the same `id` and the same context, it isn't
       * applied again and has the same outcome. If the `id` was used for another command or with another context, it
-      * throws an [[IdReuse]]. The `id` is new again once the store removes the outcome.
+      * throws an [[IdReuse]]. The `id` is new again once the outcome is removed, as [[Settings]] says.
       */
     def send[D <: Handler, E, A, C](request: Request[D, E, A], context: C, id: String)(
       using @unused listed: Model.Lists[G, D],

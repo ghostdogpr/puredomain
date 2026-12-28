@@ -1,11 +1,12 @@
 package puredomain.runtime.internal
 
+import scala.collection.immutable.SeqMap
 import scala.concurrent.duration.{Duration, FiniteDuration}
 import scala.util.Success
 
 import puredomain.Decider
 import puredomain.runtime.Store
-import puredomain.runtime.Store.*
+import puredomain.runtime.Store.{Key, Schedule}
 
 // The tasks that this runtime has taken, each until it has run. Meanwhile it renews their leases, and stops a task whose
 // lease it can't renew, before another runtime can take it.
@@ -27,20 +28,20 @@ final private[runtime] class Leases(
 
   private def all: Iterable[Lease] = synchronized(leases).values
 
-  // While a task that was stopped still runs, this runtime leaves its name to the others.
-  private def freeNames: Set[String] = {
-    val running = all.groupBy(_.key.name)
-    works.keySet.filter(name => running.get(name).forall(tasks => tasks.size < Leases.Places && !tasks.exists(_.isLost)))
+  // While a task that was stopped still runs, this runtime leaves its group to the others.
+  private def freeGroups: Set[String] = {
+    val running = all.groupBy(_.key.group)
+    works.keySet.filter(group => running.get(group).forall(tasks => tasks.size < Leases.Places && !tasks.exists(_.isLost)))
   }
 
-  // Returns the tasks to start. A key that already runs here gets its new claim instead, unless its lease ended while the
+  // Returns the tasks to start. A row that already runs here gets its new claim instead, unless its lease ended while the
   // store was slow to answer.
   def take(limit: Int = Leases.Places): Vector[Lease] = {
-    val names = freeNames
-    if (names.isEmpty) Vector.empty
+    val groups = freeGroups
+    if (groups.isEmpty) Vector.empty
     else {
       val start  = now
-      val claims = store.take(names, duration, limit)
+      val claims = store.take(groups, duration, limit).map((key, row) => Claim(key, row.version, row.text))
       synchronized {
         claims.flatMap { claim =>
           leases.get(claim.key) match {
@@ -48,7 +49,7 @@ final private[runtime] class Leases(
               if (!lease.isOver) lease.offer(claim, start)
               None
             case None        =>
-              val lease = works.get(claim.key.name).map(new Lease(_, claim, start))
+              val lease = works.get(claim.key.group).map(new Lease(_, claim, start))
               leases ++= lease.map(claim.key -> _)
               lease
           }
@@ -64,11 +65,11 @@ final private[runtime] class Leases(
   }
 
   // It ends at the first failure, since each write could block. The other leases then end by themselves.
-  def giveBack(): Unit = Decider.attempt(all.foreach(lease => store.write(renewal(lease.claim, Duration.Zero)): Unit)): Unit
+  def giveBack(): Unit = Decider.attempt(all.foreach(lease => renewal(lease.claim, Duration.Zero).saveTo(store): Unit)): Unit
 
-  // Conflicts once the turn has ended, since every write that ends a turn changes the version of the key.
-  private def renewal(claim: Claim, delay: FiniteDuration, text: Option[String] = None): Map[Key, Change] =
-    Map(claim.key -> Change(expect = Some(claim.value.version), put = text, wake = Some(Wake.Postpone(delay))))
+  // Conflicts once the turn has ended, since every write that ends a turn changes the version of the row.
+  private def renewal(claim: Claim, delay: FiniteDuration): Write =
+    Write(expect = Map(claim.key -> claim.version), schedule = SeqMap(claim.key -> Schedule.Hold(delay)))
 
   // `start` is a time before the store started the lease, so the lease never seems to end later than it does.
   final class Lease(work: Work, private var current: Claim, private var start: Long) extends Running {
@@ -135,7 +136,7 @@ final private[runtime] class Leases(
 
     private def renew(claim: Claim): Unit = {
       val time   = now
-      val result = Decider.attempt(store.write(renewal(claim, duration)))
+      val result = Decider.attempt(renewal(claim, duration).saveTo(store))
       synchronized {
         pending = pending.filterNot(_ == claim)
         failure = result.failed.toOption
@@ -147,8 +148,8 @@ final private[runtime] class Leases(
     def put(claim: Claim, text: String): Option[Claim] = {
       proceed()
       val time = now
-      Option.when(store.write(renewal(claim, duration, Some(text)))) {
-        val next = Claim(key, Value(claim.value.version + 1, Some(text)))
+      Option.when((renewal(claim, duration) ++ Write.change(key, claim.version, text)).saveTo(store)) {
+        val next = Claim(key, claim.version + 1, text)
         synchronized {
           current = next
           restart(time)
@@ -174,6 +175,6 @@ final private[runtime] class Leases(
 }
 
 private object Leases {
-  // How many tasks of one name run at once, and how many a step takes. A name can go over it by one step.
+  // How many tasks of one group run at once, and how many a step takes. A group can go over it by one step.
   private val Places = 16
 }
