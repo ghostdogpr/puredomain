@@ -1,28 +1,29 @@
 package puredomain.runtime.internal
 
 import scala.annotation.tailrec
+import scala.collection.immutable.SeqMap
 import scala.concurrent.duration.*
 
 import puredomain.Decider
 import puredomain.runtime.{Formats, Store}
-import puredomain.runtime.Store.*
+import puredomain.runtime.Store.{Key, Row, Schedule}
 import puredomain.runtime.internal.Records.{Addition, PassProgress}
 
 // Fills one version of a view from the histories of one aggregate, or from its states if it keeps no history.
 final private[runtime] class Rebuild(store: Store, view: Formats.View[?, ?], source: Formats.Aggregate[?, ?, ?, ?, ?], task: Task, hasFill: Boolean)(
-  fold: (id: String, place: Option[Int], lease: Leases#Lease) -> Unit
+  fold: (id: String, rank: String, lease: Leases#Lease) -> Unit
 ) extends Work {
   private val aggregate        = source.name
   private val hasStates        = source.evolution.isEmpty
-  private val instances        = source.content
-  private val additions        = Records.additionsOf(aggregate)
+  private val instances        = if (hasStates) Keys.instances(aggregate) else Keys.contents(aggregate)
+  private val additions        = Keys.additions(aggregate)
   private val first            = keyOf("first")
   // Runs an hour later. The events that older nodes save during a deploy don't wake the task of this version of the
   // view, so this pass finds them.
   private val second           = keyOf("second")
   @volatile private var isDone = false
 
-  val passes: List[(String, Work)] = List(first.name -> this, second.name -> this)
+  val passes: List[(String, Work)] = List(first.group -> this, second.group -> this)
 
   def describe: String -> String = _ => s"Filling ${view.versionName} from $aggregate"
 
@@ -34,71 +35,57 @@ final private[runtime] class Rebuild(store: Store, view: Formats.View[?, ?], sou
 
   // Why the view can't be added. The instances can come from a runtime that has just started it.
   def refusal: Option[String] =
-    Option.when(hasStates && !hasFill && firstProgress.isEmpty && hasInstances(None) && firstProgress.isEmpty) {
+    Option.when(hasStates && !hasFill && firstProgress.isEmpty && hasInstances && firstProgress.isEmpty) {
       s"${view.name} is new and reads $aggregate, which already has instances but keeps no history.\n" +
         s"Add a fill to ${view.name} that says what they give."
     }
 
-  // A deleted instance has no value.
-  @tailrec private def hasInstances(after: Option[String]): Boolean = {
-    val lines = store.list(instances, None, isReversed = false, after, Task.Most)
-    lines.exists(_.value.nonEmpty) ||
-      (if (lines.size < Task.Most) rows(_.text.nonEmpty).exists(_.nonEmpty) else hasInstances(lines.lastOption.map(_.rank)))
-  }
-
-  // The rows of the application, page after page, with their places in its table.
-  private def rows(isWanted: Value -> Boolean): Iterator[Seq[(String, Int)]] =
-    store.ids(instances).iterator.zipWithIndex.grouped(Task.Most).map { page =>
-      val values = store.get(page.map((id, _) => Key(instances, id)).toSet)
-      page.filter((id, _) => values.get(Key(instances, id)).exists(isWanted))
-    }
+  private def hasInstances: Boolean = store.list(instances, None, isReversed = false, limit = 1).nonEmpty
 
   @tailrec def start(time: Long): Unit = {
     val saved = store.get(Set(first, additions))
     if (!saved.contains(first)) {
       // With nothing to fill, the task of the view folds the first events. A test then sees its failures.
-      val isEmpty  = store.list(instances, None, isReversed = false, None, 1).isEmpty && store.ids(instances).isEmpty
-      val passes   = Map(save(first, 0L, PassProgress(None, isOver = isEmpty)), second -> Change(wake = Some(Wake.Set(Some(1.hour)))))
-      val addition = Option.when(hasStates)(changeAdditions(saved)(_ :+ Addition(task.name, task.streams, time)))
-      if (!store.write(passes ++ addition)) start(time)
+      val isEmpty  = !hasInstances
+      val passes   = Write(schedule = SeqMap(second -> Schedule.Set(Some(1.hour))) ++ Option.when(!isEmpty)(first -> Schedule.Set(Some(Duration.Zero))))
+      val texts    = put(first, 0L, PassProgress(None, isOver = isEmpty)) ++ put(second, 0L, PassProgress(None, isOver = false))
+      val addition = if (hasStates) changeAdditions(saved)(_ :+ Addition(task.names, time)) else Write.Nothing
+      if (!(texts ++ passes ++ addition).saveTo(store)) start(time)
     }
   }
 
   def run(store: Store, lease: Leases#Lease): Unit = {
     val claim   = lease.accept()
-    val last    = progressIn(claim.value).last
-    // Those that PureDomain never wrote. They come before the list, which then has the ones that another view fills meanwhile.
-    if (last.isEmpty) rows(_.version == 0).foreach { page =>
-      lease.proceed()
-      page.foreach((id, place) => foldOne(id, Some(place), lease))
-    }
-    // Starts from the newest one, or it could follow the new instances forever.
-    val lines   = store.list(instances, None, isReversed = true, last, Task.Most)
+    // Starts from the newest one, or it could follow the new instances forever. The first page also has all the states that
+    // are only in a table of the application, whose version is 0.
+    val lines   = store.list(instances, Records.pass.decode(claim.text).last, isReversed = true, Task.Most)
     lease.proceed()
-    lines.foreach(line => foldOne(line.id, None, lease))
-    val isOver  = lines.size < Task.Most
+    lines.foreach((rank, row) => foldOne(row.text, rank, lease))
+    val isOver  = lines.count(_._2.version > 0) < Task.Most
     val removal =
-      Option.when(isOver && hasStates && claim.key == second)(changeAdditions(store.get(Set(additions)))(_.filterNot(_.task == task.name)))
-    store.write(Map(save(claim.key, claim.value.version, PassProgress(lines.lastOption.map(_.rank), isOver))) ++ removal): Unit
+      if (isOver && hasStates && claim.key == second) changeAdditions(store.get(Set(additions)))(_.filterNot(_.task == task.names))
+      else Write.Nothing
+    // Conflicts if another runtime has taken the pass.
+    val end     = put(claim.key, claim.version, PassProgress(lines.lastOption.map(_._1), isOver)) ++
+      Write(schedule = SeqMap(claim.key -> Schedule.Set(Option.when(!isOver)(Duration.Zero))))
+    (end ++ removal).saveTo(store): Unit
   }
 
-  private def foldOne(id: String, place: Option[Int], lease: Leases#Lease): Unit =
-    Decider.attempt(fold(id, place, lease)).fold(error => throw new IllegalStateException(s"${describe(id)} $id failed.", error), identity)
+  private def foldOne(id: String, rank: String, lease: Leases#Lease): Unit =
+    Decider.attempt(fold(id, rank, lease)).fold(error => throw new IllegalStateException(s"${describe(id)} $id failed.", error), identity)
 
-  private def changeAdditions(saved: Map[Key, Value])(change: List[Addition] => List[Addition]): (Key, Change) = {
-    val value = saved.getOrElse(additions, Value(0L, None))
-    additions -> Change(expect = Some(value.version), put = Some(Records.additions.encode(change(value.text.fold(Nil)(Records.additions.decode)))))
+  private def changeAdditions(saved: Map[Key, Row])(change: List[Addition] => List[Addition]): Write = {
+    val last = saved.get(additions)
+    Write.change(
+      additions,
+      last.fold(0L)(_.version),
+      Records.additions.encode(change(last.fold(Nil)(row => Records.additions.decode(row.text))))
+    )
   }
 
-  private def keyOf(pass: String): Key = Key(Records.name("task", "rebuild", view.versionName, aggregate, pass), Records.name(aggregate))
+  private def keyOf(pass: String): Key = Key(Keys.tasks(List("rebuild", view.versionName, aggregate, pass)), Keys.join(aggregate))
 
-  private def firstProgress: Option[PassProgress] = store.get(Set(first)).get(first).map(progressIn)
+  private def firstProgress: Option[PassProgress] = store.get(Set(first)).get(first).map(row => Records.pass.decode(row.text))
 
-  private def progressIn(value: Value): PassProgress = value.text.fold(PassProgress(None, isOver = false))(Records.pass.decode)
-
-  // Conflicts if another runtime has just started the rebuild or taken the pass.
-  private def save(pass: Key, version: Long, progress: PassProgress): (Key, Change) = {
-    val wake = Wake.Set(Option.when(!progress.isOver)(Duration.Zero))
-    pass -> Change(expect = Some(version), put = Some(Records.pass.encode(progress)), wake = Some(wake))
-  }
+  private def put(pass: Key, version: Long, progress: PassProgress): Write = Write.change(pass, version, Records.pass.encode(progress))
 }

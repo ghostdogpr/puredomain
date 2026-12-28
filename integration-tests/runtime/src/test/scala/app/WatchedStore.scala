@@ -12,11 +12,11 @@ import puredomain.runtime.*
 import puredomain.runtime.Store.*
 
 // The connection of one node to a store that it shares with others. A test can count its calls, and make them fail or
-// wait. It has the formats of its last runtime. `activity` gets a permit after each write and each take.
+// wait. `activity` gets a permit after each write and each take.
 class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
-  import WatchedStore.{isOfSnapshot, Call}
+  import WatchedStore.{isOf, Call}
 
-  private var shared = open()
+  private val shared = open()
   private val made   = new ConcurrentLinkedQueue[Call]
   private val active = new AtomicInteger
   private val count  = new AtomicInteger
@@ -35,7 +35,7 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
 
   def claims: Int = count.get
 
-  // How many entries of streams it has read.
+  // How many entries of tasks and of histories it has read.
   def entries: Int = length.get
 
   // Runs before each operation. An exception that it throws makes the operation fail with a StoreFailure.
@@ -66,72 +66,71 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
 
   // Ends the delays of an hour that this node gave, so that a test doesn't wait for them. A test calls it once, since a
   // second call would also end the delays that others gave to the same keys meanwhile.
-  def endHour(): Unit = wake(waits)
+  def endHour(): Unit = {
+    schedule(waits, Schedule.Wake(Duration.Zero))
+    schedule(waits, Schedule.Hold(Duration.Zero))
+  }
 
   // Ends the leases of this node, so that any node can take its keys, as when this one has crashed or is late. A test
   // calls it once, since a second call would also end the leases that others got on the same keys meanwhile.
-  def endLeases(): Unit = wake(leases.keySet)
+  def endLeases(): Unit = schedule(leases.keySet, Schedule.Hold(Duration.Zero))
 
-  private def wake(keys: java.util.Set[Key]): Unit =
-    shared.write(keys.asScala.map(_ -> Change(wake = Some(Wake.Postpone(Duration.Zero)))).toMap): Unit
+  private def schedule(keys: java.util.Set[Key], change: Schedule): Unit =
+    shared.write(schedule = keys.asScala.map(_ -> change).toMap): Unit
 
   // How many of the outcomes that this node saved, or found already saved, still exist.
-  def outcomes: Int = shared.get(keysOfWrites.flatten.filter(_.name.startsWith("[\"receipt\"")).toSet).size
+  def outcomes: Int = shared.get(keysOfWrites.flatten.filter(isOf(_, "command")).toSet).size
 
-  // The values and the entries that the keys of its writes still have.
-  def texts: List[String] = {
-    val keys = keysOfWrites.flatten.toSet
-    shared.get(keys).values.flatMap(_.text).toList ++ keys.toList.flatMap(shared.read(_, 0L, Int.MaxValue)).map(_.text)
-  }
+  // The texts that the keys of its writes still have.
+  def texts: List[String] = shared.get(keysOfWrites.flatten.toSet).values.map(_.text).toList
 
-  def withFormats(formats: Formats[?, ?]): Store = {
-    shared = shared.withFormats(formats)
-    this
-  }
-
-  def get(keys: Set[Key]): Map[Key, Value] = reach(callOn(keys, Call.Get)) {
+  def get(keys: Set[Key]): Map[Key, Row] = reach(callOn(keys, Call.Get)) {
     beforeGet(keys)
     shared.get(keys)
   }
 
-  def read(stream: Key, after: Long, limit: Int): Vector[Entry] = reach(Call.Read) {
-    val entries = shared.read(stream, after, limit)
-    length.addAndGet(entries.size): Unit
-    entries
+  def list(group: String, after: Option[String], isReversed: Boolean, limit: Int): Vector[(String, Row)] = {
+    val isRead = isOf(group, "work", "history")
+    reach(if (isRead) Call.Read else Call.List) {
+      val rows = shared.list(group, after, isReversed, limit)
+      if (isRead) length.addAndGet(rows.size): Unit
+      rows
+    }
   }
 
-  def list(name: String, group: Option[String], isReversed: Boolean, after: Option[String], limit: Int): Vector[Line] =
-    reach(Call.List)(shared.list(name, group, isReversed, after, limit))
-
-  def write(changes: Map[Key, Change], remove: Set[String]): Boolean =
+  def write(expect: Map[Key, Long], put: Map[Key, String], remove: Set[Key], schedule: Map[Key, Schedule]): Boolean =
     try {
-      writes.add(changes.keySet): Unit
-      val call = callOf(changes)
-      reach(callOn(changes.keySet, call)) {
-        val isDone = shared.write(changes, remove)
+      val changes = put.keySet ++ remove ++ schedule.keySet
+      // What a store can rely on.
+      require(expect.forall((key, version) => version > 0 || put.contains(key)), s"$expect has a missing row that isn't put")
+      require(remove.intersect(put.keySet ++ schedule.keySet).isEmpty, s"$remove is changed too")
+      require((expect.keySet ++ changes).forall(key => WatchedStore.isValid(key.group) && WatchedStore.isValid(key.id)), changes)
+      writes.add(changes): Unit
+      reach(callOn(changes, callOf(put, remove, schedule))) {
+        val isDone = shared.write(expect, put, remove, schedule)
         if (isDone)
-          changes.foreach {
-            case (key, Change(wake = Some(Wake.Set(delay))))                                => leave(key, delay)
-            case (key, Change(wake = Some(Wake.Postpone(delay)))) if !isRenewal(key, delay) => leave(key, Some(delay))
-            case _                                                                          => ()
+          schedule.foreach {
+            case (key, Schedule.Set(delay))                            => leave(key, delay)
+            case (key, Schedule.Hold(delay)) if !isRenewal(key, delay) => leave(key, Some(delay))
+            case _                                                     => ()
           }
         isDone
       }
     } finally activity.release()
 
-  def take(names: Set[String], lease: FiniteDuration, limit: Int): Vector[Claim] =
-    try
-      reach(Call.Take) {
-        val claims = shared.take(names, lease, limit)
-        claims.foreach(claim => leases.put(claim.key, lease): Unit)
-        count.addAndGet(claims.size): Unit
-        claims
-      }
-    finally activity.release()
+  def take(groups: Set[String], lease: FiniteDuration, limit: Int): Vector[(Key, Row)] =
+    if (groups.forall(isOf(_, "command"))) reach(Call.Sweep)(shared.take(groups, lease, limit))
+    else
+      try
+        reach(Call.Take) {
+          val claims = shared.take(groups, lease, limit)
+          claims.foreach((key, _) => leases.put(key, lease): Unit)
+          count.addAndGet(claims.size): Unit
+          claims
+        }
+      finally activity.release()
 
-  def ids(name: String): Vector[String] = reach(Call.List)(shared.ids(name))
-
-  def lag(names: Set[String]): FiniteDuration = reach(Call.Lag)(shared.lag(names))
+  def lag(groups: Set[String]): FiniteDuration = reach(Call.Lag)(shared.lag(groups))
 
   private def leave(key: Key, delay: Option[FiniteDuration]): Unit = {
     leases.remove(key): Unit
@@ -139,32 +138,37 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
   }
 
   private def callOn(keys: Set[Key], call: Call): Call =
-    if (call != Call.Renew && keys.forall(key => WatchedStore.ofRebuilds.exists(key.name.startsWith))) Call.Rebuild else call
+    if (call != Call.Renew && keys.forall(key => isOf(key.group, "addition") || key.group.startsWith("[\"task\",\"rebuild\""))) Call.Rebuild
+    else call
 
-  // Whether a write that postpones `key` by `delay` keeps the task for a new lease.
+  // Whether a write that holds `key` for `delay` keeps the task for a new lease.
   private def isRenewal(key: Key, delay: FiniteDuration): Boolean = Option(leases.get(key)).contains(delay)
 
-  // A write that ends a turn puts the progress and sets the wake time, or postpones it for a retry. A retry without a
-  // delay counts as a plain `Write`, since it can't be told apart from a release.
-  private def callOf(changes: Map[Key, Change]): Call = {
-    val all      = changes.values
-    val isFinish = changes.exists {
-      case (_, Change(put = Some(_), wake = Some(Wake.Set(_))))            => true
-      case (key, Change(put = Some(_), wake = Some(Wake.Postpone(delay)))) => delay > Duration.Zero && !isRenewal(key, delay)
-      case _                                                               => false
+  // A write that ends a turn puts the progress. It also sets when the task is due or holds it for a retry, unless the turn
+  // wasn't taken. A retry without a delay counts as a plain `Write`, since it can't be told apart from a release.
+  private def callOf(put: Map[Key, String], remove: Set[Key], schedule: Map[Key, Schedule]): Call = {
+    val isFinish = put.keySet.filter(isOf(_, "task")).exists { key =>
+      schedule.get(key).forall {
+        case Schedule.Hold(delay) => delay > Duration.Zero && !isRenewal(key, delay)
+        case Schedule.Set(_)      => true
+        case Schedule.Wake(_)     => false
+      }
     }
-    if (changes.keySet.forall(isOfSnapshot)) Call.Snapshot
-    else if (all.forall { case Change(put = None, append = Vector(), wake = Some(Wake.Postpone(_))) => true; case _ => false }) Call.Renew
+    if (put.isEmpty && schedule.isEmpty && remove.forall(isOf(_, "command"))) Call.Sweep
+    else if (schedule.isEmpty && put.keySet.forall(isOf(_, "snapshot"))) Call.Snapshot
+    else if (put.isEmpty && schedule.values.forall { case Schedule.Hold(_) => true; case _ => false }) Call.Renew
     else if (!isFinish) Call.Write
-    else Call.Finish(all.flatMap(_.trim).maxOption.getOrElse(0L))
+    else Call.Finish(remove.filter(isOf(_, "work")).map(key => java.lang.Long.parseLong(key.id.take(16), 16)).maxOption.getOrElse(0L))
   }
 }
 
 object WatchedStore {
-  // How the names of the keys of rebuilds start.
-  private val ofRebuilds = List("[\"task\",\"rebuild\"", "[\"additions\"")
 
-  def isOfSnapshot(key: Key): Boolean = key.name.startsWith("[\"snapshot\"")
+  def isOf(key: Key, kind: String): Boolean = isOf(key.group, kind)
+
+  private def isOf(group: String, kinds: String*): Boolean = kinds.exists(kind => group.startsWith(s"[\"$kind\""))
+
+  private def isValid(text: String): Boolean = text.nonEmpty && text.length <= 500 && text.forall(c => c >= ' ' && c <= '~')
 
   enum Call {
     case Get, Read, List, Take, Lag, Write
@@ -172,14 +176,17 @@ object WatchedStore {
     // An operation that only concerns a rebuild, besides a `Renew`.
     case Rebuild
 
-    // A write that only postpones a task, to renew its lease or to give it back.
+    // A write that only holds a task, to renew its lease or to give it back.
     case Renew
 
     // A write that saves a snapshot.
     case Snapshot
 
-    // The write that ends a turn, unless it is a retry without a delay. `last` is the position of the last entry that it
-    // removes, or 0 if it removes none.
+    // What removes the outcomes whose time has come.
+    case Sweep
+
+    // The write that ends a turn, unless it is a retry without a delay. `last` is the version of the last entry that
+    // it removes, or 0 for a retry and for a view that reads histories. The ids of scheduled commands have no version.
     case Finish(last: Long)
   }
 

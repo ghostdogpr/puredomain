@@ -232,10 +232,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
     useRuntimes(alarms) {
       val bob = start(alarms.send(Alarm("busy", Alarm.Command.Ring), "bob")).result
       gate.waitUntilReached()
-      names.zipWithIndex.foreach { (name, n) =>
-        other.send(Alarm("busy", Alarm.Command.Set(early = false)), name)
-        eventually(store.claims, n + 1)
-      }
+      names.foreach(name => other.send(Alarm("busy", Alarm.Command.Set(early = false)), name))
       other.send(Alarm("quiet", Alarm.Command.Set(early = false)), "cy")
       eventually(other.read(Rings("quiet")), List("cy"))
       gate.open()
@@ -252,9 +249,23 @@ abstract class BackgroundSpec extends RuntimeSuite {
     useRuntimes(Runtime.withLease(longLease)(Alarms, store)) {
       gate.waitUntilReached()
       other.send(Alarm("a", Alarm.Command.Set(early = false)), "bob")
-      eventually(store.claims, 2)
       gate.open()
       eventually(other.read(Rings("a")), List("ann", "bob"))
+    }
+  }
+
+  test("commands that a runtime with a late clock schedules don't wait for the lease of one that handles the others of the instance") {
+    val (store, gate)  = (newStore(), new Gate)
+    val time           = new AtomicLong(0)
+    def open(at: Long) = Runtime.withClock(() => at)(Alarms, store.node()).tap(_.close())
+    store.before = { case Call.Finish(_) if !gate.isReached => gate.pass() }
+    open(at = 2000).send(Alarm("a", Alarm.Command.Set(early = false)), "ann")
+    useRuntimes(Runtime.withClock(() => time.get)(Alarms, store)) {
+      gate.waitUntilReached()
+      open(at = 1000).send(Alarm("a", Alarm.Command.Set(early = false)), "bob")
+      gate.open()
+      time.set(2000)
+      eventually(open(at = 0).read(Rings("a")), List("bob", "ann"), within = 5.seconds)
     }
   }
 
@@ -367,21 +378,26 @@ abstract class BackgroundSpec extends RuntimeSuite {
   private def waitUntilReleased(store: WatchedStore)(using munit.Location): Unit =
     eventually(store.calls { case Call.Write => } > 0 && store.isIdle, true)
 
+  private val get: PartialFunction[Call, Any]    = { case Call.Get => }
+  private val finish: PartialFunction[Call, Any] = { case Call.Finish(_) => }
+
   // When the late runtime is held before it reads, it then reads the latest values, and only its claim tells that it is
   // late. It takes nothing else until `steps` opens, or it could take the same work again.
-  private def testLate(name: String, at: Call = Call.Get)(body: (WatchedStore, WatchedStore, Gate, Gate) => Unit): Unit =
+  private def testLate(name: String, at: PartialFunction[Call, Any] = get)(
+    body: (WatchedStore, WatchedStore, Gate, Gate) => Unit
+  ): Unit =
     test(name) {
       val shared        = newStore()
       val slow          = shared.node()
       val (gate, steps) = (new Gate, new Gate)
       slow.before = {
-        case call if call == at          => gate.pass()
-        case Call.Take if slow.isHolding => steps.pass()
+        case call if at.isDefinedAt(call) => gate.pass()
+        case Call.Take if slow.isHolding  => steps.pass()
       }
       body(slow, shared, gate, steps)
     }
 
-  for ((what, at) <- List(("before it reads the values to fold events into", Call.Get), ("between reading a value and writing it", Call.Finish(0))))
+  for ((what, at) <- List(("before it reads the values to fold events into", get), ("between reading a value and writing it", finish)))
     testLate(s"a runtime that is late $what changes nothing after another one did it", at) { (slow, shared, gate, steps) =>
       val other  = Runtime(Activities, shared.node()).tap(_.close())
       def values = other.read(Activity("ann"))
@@ -417,8 +433,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
     }
   }
 
-  // The second runtime only takes the deadlines in time because the new one is due before the end of the lease.
-  testLate("a deadline that is scheduled while another one fires can be sent by a second runtime, and each is still sent once") {
+  testLate("a deadline that is scheduled while another one fires waits for it, then a second runtime can send both, each once") {
     (slow, shared, gate, steps) =>
       val other = Runtime(Alarms, shared.node()).tap(_.close())
       other.send(Alarm("a", Alarm.Command.Set(early = false)), "ann")
@@ -426,6 +441,11 @@ abstract class BackgroundSpec extends RuntimeSuite {
         gate.waitUntilReached()
         other.send(Alarm("a", Alarm.Command.Set(early = false)), "bob")
         useRuntimes(Runtime(Alarms, shared)) {
+          // It leaves both to the first runtime, whose lease goes on.
+          other.send(Alarm("c", Alarm.Command.Set(early = false)), "dan")
+          eventually(other.read(Rings("c")), List("dan"))
+          assertEquals(other.read(Rings("a")), Nil)
+          slow.endLeases()
           eventually(other.read(Rings("a")), List("ann", "bob"))
           List(gate, steps).foreach(_.open())
           waitUntilReleased(slow)
@@ -439,7 +459,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
   for (changed <- List(false, true))
     testLate(
       s"a runtime that is late with a deadline leaves it to the one that holds it, when its instance ${if (changed) "changed" else "didn't change"}",
-      Call.Finish(1)
+      finish
     ) { (slow, shared, late, steps) =>
       val (holding, held)         = (shared.node(), new Gate)
       holding.before = {

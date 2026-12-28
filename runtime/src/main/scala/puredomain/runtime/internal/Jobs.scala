@@ -1,14 +1,14 @@
 package puredomain.runtime.internal
 
 import java.nio.charset.StandardCharsets.UTF_8
-import java.util.UUID
 
 import scala.concurrent.duration.*
 import scala.util.{Failure, Success}
 
 import puredomain.{CallKey, Capability, Decider, Policy, Request, Retries}
 import puredomain.runtime.{DeadLetter, Formats, IdReuse, StoreFailure}
-import puredomain.runtime.internal.Records.{GiveUp, Job, Letter, Progress}
+import puredomain.runtime.Store.Key
+import puredomain.runtime.internal.Records.{GiveUp, Job, Letter}
 
 // Handles the events of one aggregate for one policy. After a failure or a crash, a job runs again from the start with
 // the same keys, and the later events of the same instance wait for it.
@@ -25,7 +25,7 @@ final private[runtime] class Jobs[I, Ev](
   private val onFailure = source.handlers(policy.onFailure)
 
   val task: Task =
-    new Task(policy, List("policy", name, source.name), limit = 1)(
+    new Task(policy, List("policy", name, source.name), limit = 1, isMarked = true)(
       id => s"$name's handling of an event of ${source.name} $id",
       text => Records.job.decode(text).time
     )(handle)
@@ -36,16 +36,17 @@ final private[runtime] class Jobs[I, Ev](
     // There is none if another runtime has just done the last job.
     turn.entries.headOption.foreach { entry =>
       val job = Records.job.decode(entry.text)
-      new Run(turn.progress, lease, job, source.id.decode(turn.id), source.event.decode(job.event)).run(turn)
+      new Run(turn, lease, job, source.id.decode(turn.id), source.event.decode(job.event)).run()
     }
 
-  final private class Run(progress: Progress, lease: Leases#Lease, job: Job, id: I, event: Ev) extends Policy.Job[Any] {
-    private val giveUp                         = progress.giveUp
+  final private class Run(first: Task.Turn, lease: Leases#Lease, job: Job, id: I, event: Ev) extends Policy.Job[Any] {
+    private val giveUp                         = first.progress.giveUp
     private val (handlers, retries, namespace) =
       if (giveUp.isEmpty) (on, policy.retries, "on") else (onFailure, Retries.default, "onFailure")
-    private val attempt                        = progress.failures + 1
+    private val attempt                        = first.progress.failures + 1
     private val isLast                         = attempt >= retries.attempts
-    private val receiptsName                   = Records.receiptsOf(job)
+    // Those that this run may have saved.
+    private var outcomes                       = Set.empty[Key]
     private var counts                         = Map.empty[String, Int]
     // Empty once the run is over, since a case can keep a function that calls or sends later.
     @volatile private var sender               = Option.empty[Task.Turn]
@@ -54,11 +55,11 @@ final private[runtime] class Jobs[I, Ev](
 
     private[puredomain] def isOpen: Boolean = true
 
-    def run(turn: Task.Turn): Unit =
-      if (giveUp.nonEmpty || !isLast) handle(turn)
-      else if (Decider.attempt(matches((id, event))) == Success(false)) complete(turn)
+    def run(): Unit =
+      if (giveUp.nonEmpty || !isLast) handle(first)
+      else if (Decider.attempt(matches((id, event))) == Success(false)) complete(first)
       // It gives up before its last attempt, so that this attempt never runs twice, even after a crash.
-      else turn.giveUp(lease, attempt, "The last attempt was interrupted.").foreach(handle)
+      else first.giveUp(lease, attempt, "The last attempt was interrupted.").foreach(handle)
 
     // When the store fails, the exception leaves the job to its lease, and it is taken again. When a send is refused
     // because another command has its number, the policy gives up at once, since trying again changes nothing. In
@@ -78,7 +79,9 @@ final private[runtime] class Jobs[I, Ev](
       }
     }
 
-    private def complete(turn: Task.Turn): Unit = turn.finish(remove = Set(receiptsName)): Unit
+    // Removes the outcomes of what it sent. Another run may have saved others if this isn't the first one.
+    private def complete(turn: Task.Turn): Unit =
+      turn.finish(others = Write(remove = if (first.isFirst && !job.isReplay) outcomes else letters.outcomesOf(job))): Unit
 
     private def fail(turn: Task.Turn, error: Throwable, isLast: Boolean): Unit = {
       val stage = if (giveUp.isEmpty) "" else " of onFailure"
@@ -88,7 +91,7 @@ final private[runtime] class Jobs[I, Ev](
         val text = repair(error.toString)
         giveUp match {
           case Some(giveUp) => bury(turn, giveUp.copy(error = text))
-          case None         => turn.giveUp(lease, attempt, text).foreach(next => new Run(next.progress, lease, job, id, event).run(next))
+          case None         => turn.giveUp(lease, attempt, text).foreach(new Run(_, lease, job, id, event).run())
         }
       }
     }
@@ -106,19 +109,24 @@ final private[runtime] class Jobs[I, Ev](
     }
 
     def send[E, A](request: Request[?, E, A], context: request.aggregate.Context): Either[E, A] = {
-      val claim     = checkRunning().claim
-      val recipient = engine.recipientOf(request.aggregate)
-      val address   = recipient.addressOf(request.id)
-      val number    = counts.getOrElse(address, 0) + 1
-      counts += address -> number
-      try recipient.send(request, context, Some(CommandId(s"$namespace/$number", Some(Sender(claim, receiptsName)))))
+      val claim                = checkRunning().claim
+      // The commands to each instance or transaction have their own numbers.
+      def idFor(owner: String) = {
+        val number  = counts.getOrElse(owner, 0) + 1
+        val text    = s"$namespace/$number"
+        val outcome = Key(Keys.outcomesOf(job.id), Keys.outcome(owner, text))
+        counts += owner -> number
+        outcomes += outcome
+        Some(CommandId(text, outcome, sender = Some(claim)))
+      }
+      try engine.recipientOf(request.aggregate).send(request, context, idFor(_))
       catch {
         case reuse: IdReuse                         =>
           // A transaction has no instance.
           val target = s"${reuse.aggregate} ${reuse.instance}".stripTrailing
           stop(
             new IllegalStateException(
-              s"Command $number from $name.$namespace to $target, or its context, isn't the same as on an earlier attempt. A policy " +
+              s"Command ${reuse.id.stripPrefix(s"$namespace/")} from $name.$namespace to $target, or its context, isn't the same as on an earlier attempt. A policy " +
                 "must send the same commands in the same order each time that it handles an event."
             )
           )
@@ -146,8 +154,8 @@ final private[runtime] class Jobs[I, Ev](
 
     private def bury(turn: Task.Turn, giveUp: GiveUp): Unit = {
       val letter =
-        DeadLetter(UUID.randomUUID().toString, name, source.name, repair(id.toString), repair(event.toString), giveUp.error, giveUp.attempts)
-      letters.add(Letter(letter, job, turn.claim.key), turn)
+        DeadLetter(Keys.next(lease.time), name, source.name, repair(id.toString), repair(event.toString), giveUp.error, giveUp.attempts)
+      letters.add(Letter(letter, job, task.group, turn.id), turn)
     }
 
     // A string that is cut in the middle of a character can't be encoded, and the job would then run again forever.

@@ -23,6 +23,8 @@ final private[runtime] class Transactions[T <: Transaction[?]](val aggregate: T)
 
   protected def show(id: Unit): String = ""
 
+  protected def guard(id: String): Write = Write.Nothing
+
   protected def keysOf(id: String): Set[Key] = Set.empty
 
   protected def decide[E, A](id: String, request: Sent[E, A], context: Unit, last: Option[Members]): Attempt[E, A] = {
@@ -43,8 +45,9 @@ final private[runtime] class Transactions[T <: Transaction[?]](val aggregate: T)
     def open(aggregate: Decider)(id: aggregate.Id): aggregate.RuntimeInstance = {
       failure.foreach(error => throw error)
       val instances = engine.instancesOf(aggregate)
-      val key       = instances.keyOf(id)
-      def member    = known.get(key).fold(instances.member(id, key, isLatest = last.isEmpty, now))(_.renew(now))
+      val text      = instances.encode(id)
+      val key       = instances.keyOf(text)
+      def member    = known.get(key).fold(instances.member(id, text, isLatest = last.isEmpty, now))(_.renew(now))
       try members.getOrElseUpdate(key, member).asInstanceOf[aggregate.RuntimeInstance]
       catch {
         case error: Throwable =>

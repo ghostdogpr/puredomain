@@ -1,19 +1,25 @@
 package puredomain.postgres
 
-import scala.annotation.unused
-
 import com.augustnagro.magnum.{DbCon, DbTx}
 
 import puredomain.{StateKeeper, View}
+import puredomain.runtime.Json
 
 /**
   * A table of the application that keeps the states of an aggregate or the values of a view, so that SQL queries can
   * join them with other tables. The application creates it, and only the store should write to it. An aggregate starts
   * from the rows that are already there. A view needs an empty table, and another one when its version is raised.
+  *
+  * The [[Json]] codecs of the ids and of the values must be the same here and where the runtime is created.
   */
-abstract class Table[I, V] private (private[postgres] val part: Table.Part[I, V]) {
-  def this(aggregate: StateKeeper { type Id = I; type State = V }) = this(Table.Part.OfAggregate(aggregate))
-  def this(view: View[I, V]) = this(Table.Part.OfView(view))
+abstract class Table[I, V] private (
+  private[postgres] val part: Table.Part[I, V],
+  private[postgres] val id: Json[I],
+  private[postgres] val value: Json[V]
+) {
+  def this(aggregate: StateKeeper { type Id = I; type State = V })(using id: Json[I], state: Json[V]) =
+    this(Table.Part.OfAggregate(aggregate), id, state)
+  def this(view: View[I, V])(using key: Json[I], value: Json[V]) = this(Table.Part.OfView(view), key, value)
 
   /**
     * Returns exactly the state or the value that `write` was last given for `id`.
@@ -27,9 +33,9 @@ abstract class Table[I, V] private (private[postgres] val part: Table.Part[I, V]
 
   /**
     * The ids of all the rows, in the order in which the keys of a view should list them. A view with a `fill` from this
-    * aggregate needs it, to cover the rows that PureDomain never wrote.
+    * aggregate gets the rows that PureDomain never wrote this way.
     */
-  def ids(using @unused connection: DbCon): Vector[I] = Vector.empty
+  def ids(using DbCon): Vector[I]
 
   /**
     * Writes the `initial` state of the aggregate for an instance that is deleted, so its data is gone and its row stays.

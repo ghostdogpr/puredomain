@@ -96,6 +96,36 @@ abstract class PoliciesSpec extends RuntimeSuite {
     }
   }
 
+  test("the outcomes of the commands of a policy are kept while it tries again, even if its runtime keeps those of the application for no time") {
+    val (store, transfers, notices, gate) = (newStore(), FakeTransfers(), FakeNotices(), new Gate)
+    notices.before = () =>
+      if (!gate.isReached) {
+        gate.pass()
+        throw new IOException("no mail")
+      }
+    def open(node: WatchedStore)          = Runtime(Rewarding.Refunding, node, Settings(keepOutcomes = 0.seconds), transfers, notices)
+    val (rewarding, node)                 = (open(store), store.node())
+    useRuntimes(rewarding) {
+      rewarding.send(Refund("ann", Ask(10)))
+      gate.waitUntilReached()
+      // Another runtime looks for old outcomes when it starts.
+      useRuntimes(open(node))(eventually(node.calls { case Call.Sweep => } == 1 && node.isIdle, true))
+      gate.open()
+      eventually(rewarding.query(Refund.transfers("ann")), List("t-ann-10"))
+      assertEquals((notices.told.size, rewarding.send(Points("ann", Points.Command.Earn(0)))), (2, 1))
+    }
+  }
+
+  test("a policy that tries once doesn't look for outcomes that an earlier attempt could have saved") {
+    val (store, transfers) = (newStore(), FakeTransfers())
+    val paying             = Runtime(PayingOnce, store, transfers, FakeNotices())
+    useRuntimes(paying) {
+      paying.send(Refund("ann", Ask(10)))
+      eventually((paying.query(Refund.transfers("ann")), store.outcomes, paying.lag(Payouts)), (List("t-ann-10"), 0, 0.seconds))
+      assertEquals(store.calls { case Call.List => }, 0)
+    }
+  }
+
   test("the outcomes of a policy that matches no case on its last attempt are removed") {
     val (shared, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())
     val first                        = shared.node()
@@ -529,7 +559,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
     val refunding          = Runtime(Unsure.Refunding, store, transfers)
     useRuntimes(refunding) {
       refunding.send(Refund("ann", Ask(5)))
-      assertEquals(store.keysOfWrites.flatten.filter(_.name.contains("Refunds")), Nil)
+      assertEquals(store.keysOfWrites.flatten.filter(_.group.contains("Refunds")), Nil)
       refunding.send(Refund("ann", Ask(10)))
       eventually(refunding.query(Refund.transfers("ann")), List("t-ann-10"))
     }
@@ -671,6 +701,46 @@ abstract class PoliciesSpec extends RuntimeSuite {
       assertEquals(refunding.deadLetters.map(_.event), List("Asked(10)"))
     }
   }
+
+  test("a dead letter replayed while another event of its instance is retried comes after this one, and before the later events") {
+    val (transfers, notices, gate) = (FakeTransfers(), FakeNotices(), new Gate)
+    transfers.before = (_, _) => throw new IOException("the bank is down")
+    val refunding                  = Runtime(Quick.Refunding, newStore(), transfers, notices)
+    useRuntimes(refunding) {
+      refunding.send(Refund("ann", Ask(10)))
+      eventually(refunding.deadLetters.size, 1)
+      transfers.before = (_, amount) =>
+        if (amount == 20 && !gate.isReached) {
+          gate.pass()
+          throw new IOException("the bank is down")
+        }
+      refunding.send(Refund("ann", Ask(20)))
+      gate.waitUntilReached()
+      assertEquals(refunding.deadLetters.map(refunding.replay), List(true))
+      refunding.send(Refund("ann", Ask(30)))
+      gate.open()
+      eventually(refunding.query(Refund.transfers("ann")), List("t-ann-20", "t-ann-10", "t-ann-30"))
+      assertEquals(transfers.payments.map(_._2), List(10, 10, 10, 20, 20, 10, 30))
+    }
+  }
+
+  for ((moment, sent) <- List(("before", 0), ("after", 1)))
+    test(s"an instance that is deleted just $moment a policy sends a command for its event leaves no outcome, and the policy sends nothing more") {
+      val (shared, transfers, notices, gate) = (newStore(), FakeTransfers(), FakeNotices(), new Gate)
+      val (node, sender)                     = (shared.node(), Runtime(Rewarding.Refunding, shared, transfers, notices).tap(_.close()))
+      if (sent == 0) node.before = { case Call.Write => gate.pass() } else notices.before = () => gate.pass()
+      useRuntimes(Runtime.withLease(longLease)(Rewarding.Refunding, node, transfers, notices)) {
+        sender.send(Refund("ann", Ask(10)))
+        gate.waitUntilReached()
+        sender.delete(Refund, "ann")
+        gate.open()
+        // It handles this event once it is done with the other one.
+        sender.send(Refund("ann", Ask(20)))
+        eventually(sender.query(Refund.transfers("ann")), List("t-ann-20"))
+        eventually(node.outcomes, 0)
+        assertEquals(sender.send(Points("ann", Points.Command.Earn(0))), sent + 1)
+      }
+    }
 
   test("the only dead letter of an instance that is replayed twice at the same time is replayed once") {
     val (store, transfers, notices) = (newStore(), FakeTransfers(), FakeNotices())

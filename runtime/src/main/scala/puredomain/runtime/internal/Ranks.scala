@@ -2,12 +2,10 @@ package puredomain.runtime.internal
 
 import java.util.HexFormat
 
-// The ranks of the keys that a store lists. Each one ends with a hash of the id, so that two keys never have the same.
-private[runtime] object Ranks {
+// The ranks give the order of the instances and of the keys of a view. All have the same length, and each one ends with a
+// hash of the id, so that two ids never have the same.
+private[puredomain] object Ranks {
   private val hex = HexFormat.of()
-
-  // The rank of a history, which never changes, so that a rebuild finds all of them page after page.
-  def ofHistory(id: String): String = Hash(id).take(32)
 
   // The rank of a state that is first saved at `time`.
   def ofState(time: Long, id: String): String = ofValue(time, 0L, 0, id)
@@ -24,5 +22,5 @@ private[runtime] object Ranks {
   def ofValue(time: Long, position: Long, index: Int, id: String): String =
     hex.toHexDigits(time ^ Long.MinValue) + hex.toHexDigits(position) + hex.toHexDigits(index) + Hash(id).take(32)
 
-  def isOfValue(text: String): Boolean = text.matches("[0-9a-f]{72}")
+  def isRank(text: String): Boolean = text.matches("[0-9a-f]{72}")
 }

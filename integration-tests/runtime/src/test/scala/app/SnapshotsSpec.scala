@@ -13,7 +13,7 @@ import puredomain.runtime.*
 
 abstract class SnapshotsSpec extends RuntimeSuite {
   import SnapshotsSpec.*
-  import WatchedStore.{isOfSnapshot, Call}
+  import WatchedStore.{isOf, Call}
 
   // What a new runtime replies, and how many entries of the history it reads for it. It is closed, so it saves nothing.
   private def load(node: WatchedStore): (Int, Int) = {
@@ -113,7 +113,7 @@ abstract class SnapshotsSpec extends RuntimeSuite {
           val gate = new Gate
           // The save waits until its runtime closes, before it reads the last snapshot or before its write.
           if (isBeforeWrite) slow.before = { case Call.Snapshot => gate.passInterrupted() }
-          else slow.beforeGet = keys => if (keys.exists(isOfSnapshot)) gate.passInterrupted()
+          else slow.beforeGet = keys => if (keys.exists(isOf(_, "snapshot"))) gate.passInterrupted()
           add(late, 10)
           gate.waitUntilReached()
           other.delete(Meter, "a")

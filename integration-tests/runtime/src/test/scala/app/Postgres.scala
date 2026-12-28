@@ -4,9 +4,12 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import javax.sql.DataSource
 
+import scala.annotation.tailrec
+import scala.concurrent.duration.{Deadline, DurationInt}
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
 
+import com.augustnagro.magnum.{sql, DbCon}
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import org.testcontainers.postgresql.PostgreSQLContainer
 
@@ -19,7 +22,18 @@ trait Postgres extends munit.FunSuite with Stores {
   // The isolation level of the pools, or None for the default one of Postgres.
   protected def isolation: Option[String] = None
 
-  protected def newStore(dataSource: DataSource): PostgresStore = PostgresStore(dataSource)
+  protected def tableName: String = "puredomain_rows"
+
+  protected def newStore(dataSource: DataSource): PostgresStore = PostgresStore(dataSource, rows = tableName)
+
+  // The process of Postgres that waits for a lock of `other`, once there is one.
+  @tailrec final protected def waiterOf(other: Int, end: Deadline = 10.seconds.fromNow)(using DbCon): Int =
+    sql"SELECT pid FROM pg_locks WHERE NOT granted AND $other = ANY (pg_blocking_pids(pid))".query[Int].run().headOption match {
+      case Some(pid) => pid
+      case None      =>
+        assert(end.hasTimeLeft(), "nothing waits")
+        waiterOf(other, end)
+    }
 
   def open(): () => PostgresStore = {
     val schema = Postgres.schema()
@@ -115,7 +129,7 @@ object Postgres {
     """CREATE TABLE syncs (n serial, sync text);
       |CREATE FUNCTION record_sync() RETURNS trigger LANGUAGE plpgsql AS
       |  $$ BEGIN INSERT INTO syncs (sync) VALUES (current_setting('synchronous_commit')); RETURN NULL; END $$;
-      |CREATE CONSTRAINT TRIGGER record_sync AFTER INSERT OR UPDATE ON puredomain_keys
+      |CREATE CONSTRAINT TRIGGER record_sync AFTER INSERT OR UPDATE ON puredomain_rows
       |  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION record_sync()""".stripMargin
 
   private def pool(schema: String, isolation: Option[String], options: Option[String] = None): HikariDataSource = {

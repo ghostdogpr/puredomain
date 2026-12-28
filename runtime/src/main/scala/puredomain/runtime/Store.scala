@@ -9,83 +9,64 @@ import scala.concurrent.duration.FiniteDuration
   *
   * The rest of this documentation is for those who write a store.
   *
-  * A store keeps keys. A key has a value or a stream of entries. A key without a stream can also have a wake time, even
-  * before it has a value, and `take` can find it from that time on. It then also has a due time, since when its work
-  * waits, which `lag` reads. Some keys also have a rank, and only these are found by `list`. The names and the ids of the
-  * keys, the groups, the values and the entries are JSON texts. What the store gives back must be exactly what it was
-  * given.
+  * A store keeps rows. Each row has a key, a text and a version. The text can be empty, and the store gives it back exactly
+  * as it was. A row can also be due from some time on, and then `take` finds it, unless someone holds it.
   *
-  * A key also has a version, which starts at 0. Each value that is put or cleared, each entry that is appended and each
-  * take adds 1 to it, and nothing else changes it. The version of a stream is therefore the position of its last entry.
+  * Each operation is atomic, sees every write that was done before it, and reads everything as of one moment. It throws a
+  * [[StoreFailure]] when it fails, even if it may have been done. Many threads use a store at once. A runtime that closes
+  * interrupts those that wait for an operation, which should then end soon.
   *
-  * A key that is removed is as if it had never been written: its version is 0 again, and it has no value, no wake time,
-  * no due time and no rank. Only keys with a value are removed, and never streams.
-  *
-  * Each operation is atomic, blocks until it is done and sees every write that was done before it. An operation that
-  * fails throws a [[StoreFailure]]. It may have been done all the same, such as when the connection is lost before the
-  * answer. If the store refuses a value for good, `write` throws a [[CodecFailure]] instead, and nothing is written.
-  *
-  * Many threads use a store at once. A runtime that closes interrupts its background threads, and an operation that
-  * waits on one of them should then end soon, whether it is done or not. Times are in milliseconds, so a store can
-  * ignore the rest of a duration.
+  * The store decides what time it is, so that all its users agree. Each delay starts now and can be negative. Times are
+  * in milliseconds, so a store can ignore the rest of a duration.
   */
 trait Store {
   import Store.*
 
   /**
-    * What each of `keys` has, without the keys whose version is 0. A store that keeps the states of aggregates in tables
-    * of the application also gives the ones that it finds there and never wrote, with the version 0.
+    * The rows of `keys`, without the keys that have none.
     */
-  def get(keys: Set[Key]): Map[Key, Value]
+  def get(keys: Set[Key]): Map[Key, Row]
 
   /**
-    * The first `limit` entries of `stream` after the position `after`, in order.
+    * The first `limit` rows of `group` with their ids, in the order of the ids, or in the reverse order if it
+    * `isReversed`. If `after` is given, it only has the rows that come after this id in that order, even if no row has
+    * this id. A group can have millions of rows, so a store should only read those that it returns.
     */
-  def read(stream: Key, after: Long, limit: Int): Vector[Entry]
+  def list(group: String, after: Option[String], isReversed: Boolean, limit: Int): Vector[(String, Row)]
 
   /**
-    * The first `limit` keys called `name` that have a rank, in the order of their ranks, or in the reverse order if it
-    * `isReversed`. If `group` is given, it only has the keys of this group. If `after` is given, it only has the keys
-    * whose ranks come after this one in that order, even if no key has it. There can be millions of keys, so a store
-    * should only read those that it returns.
-    */
-  def list(name: String, group: Option[String], isReversed: Boolean, after: Option[String], limit: Int): Vector[Line]
-
-  /**
-    * Makes all of `changes`, removes all the keys whose name is in `remove`, and returns `true`. If a key doesn't have
-    * the version that its change expects, it does nothing and returns `false`. None of `changes` is for a key whose name
-    * is in `remove`.
+    * Makes all these changes and returns `true`, or changes nothing and returns `false` if a key of `expect` doesn't have
+    * the given version. It never returns `false` for another reason. When another write prevents this one, such as in a
+    * deadlock, the store must try again. If it refuses a text for good, it throws a [[CodecFailure]] and changes nothing.
     *
-    * It never returns `false` for another reason. When another write at the same time prevents this one, such as in a
-    * deadlock, the store must try again.
+    *   - `expect` is checked before anything changes. The version 0 means that there is no row, and `put` then always
+    *     has this key too. The other keys may be in no other argument, or in any of them.
+    *   - `put` replaces the text of a row and adds 1 to its version, or creates a row with the version 1. It doesn't
+    *     change when the row is due or who holds it.
+    *   - `remove` deletes rows with all that they have. It does nothing for a key without a row. Its keys are never in
+    *     `put` or in `schedule`.
+    *   - `schedule` changes when rows are due, and neither their text nor their version. For a key without a row that
+    *     isn't in `put`, it creates one with the version 1 and an empty text.
     */
-  def write(changes: Map[Key, Change], remove: Set[String] = Set.empty): Boolean
+  def write(
+    expect: Map[Key, Long] = Map.empty,
+    put: Map[Key, String] = Map.empty,
+    remove: Set[Key] = Set.empty,
+    schedule: Map[Key, Schedule] = Map.empty
+  ): Boolean
 
   /**
-    * Finds at most `limit` keys with one of `names` whose wake time has come, each of them once, and moves this time to
-    * the end of `lease`, which starts now. Their due time stays as it is. It can choose any such keys, and find a key
-    * some time after its wake time. It can also return fewer keys than there are, or even none, as long as it finds each
-    * one in the end.
+    * Finds at most `limit` rows of `groups` that are due and that nobody holds, each of them once. It holds them until the
+    * end of `lease`, and adds 1 to their versions. They stay due. It returns them with their new versions. It can choose
+    * any such rows and return fewer than there are, as long as it finds each one in the end.
     */
-  def take(names: Set[String], lease: FiniteDuration, limit: Int): Vector[Claim]
+  def take(groups: Set[String], lease: FiniteDuration, limit: Int): Vector[(Key, Row)]
 
   /**
-    * How long ago the earliest due time of the keys with one of `names` was, by the clock of the store, or 0 if it hasn't
-    * come yet or if there is none. It never makes a write or a take wait.
+    * For how long the row of `groups` that is due since the earliest time has been due, even if someone holds it. It is 0
+    * if none is due yet.
     */
-  def lag(names: Set[String]): FiniteDuration
-
-  /**
-    * The ids of the keys called `name` that are in a table of the application, each of them once and in the order of this
-    * table, even those that the store never wrote. A store that uses no such table returns none.
-    */
-  def ids(name: String): Vector[String]
-
-  /**
-    * The store that a runtime uses instead of this one, for a store that needs more than the texts of the values. The
-    * runtime calls it once, when it starts. Other stores return themselves, and one that wraps another passes it on.
-    */
-  def withFormats(formats: Formats[?, ?]): Store^{this}
+  def lag(groups: Set[String]): FiniteDuration
 }
 
 object Store {
@@ -97,91 +78,36 @@ object Store {
   def inMemory(): Store = new InMemoryStore(() => System.currentTimeMillis())
 
   /**
-    * The name of a key says what it keeps, such as the state of the orders, and its id says for which one.
+    * The key of a row, whose `id` is unique in its `group`. Both only have printable ASCII characters, from the space to
+    * the tilde, and between 1 and 500 of them. The order of the ids is that of the codes of their characters.
     */
-  final case class Key(name: String, id: String) {
+  final case class Key(group: String, id: String) {
     // Each command looks its key up several times, and the generated hash is much slower.
-    override def hashCode: Int = 31 * name.hashCode + id.hashCode
+    override def hashCode: Int = 31 * group.hashCode + id.hashCode
   }
 
-  /**
-    * The version of a key, its value if it has one, and the text of its rank if it has one.
-    */
-  final case class Value(version: Long, text: Option[String], rank: Option[String] = None)
+  final case class Row(version: Long, text: String)
 
   /**
-    * An entry of a stream. The first one that is ever appended has the position 1, and each of the others has the next
-    * one.
+    * How to change when a row is due, and until when someone holds it.
     */
-  final case class Entry(position: Long, text: String)
-
-  /**
-    * The place of a key in what `list` returns, and its group if it has one. The texts of the ranks only have ASCII
-    * characters, and are compared one character after the other. Two keys with the same name never have the same one.
-    */
-  final case class Rank(text: String, group: Option[String])
-
-  /**
-    * A key that `list` found, with the text of its rank, and its value if it has one.
-    */
-  final case class Line(id: String, rank: String, value: Option[String])
-
-  /**
-    * A key that `take` found, with its value and its new version.
-    */
-  final case class Claim(key: Key, value: Value)
-
-  /**
-    * What to write to a key. If `expect` is given, the key must have this version. `put` sets the value, and `append`
-    * adds entries at the end of the stream. Then `trim` removes the entry at the given position and those before it,
-    * which changes neither the version nor the positions of the others. What isn't given stays as it is.
-    *
-    * `clear` removes the value if there is one, and is never given with `put`. The key stays with its next version, so
-    * `get` then gives this version without a value. A store that keeps the states of aggregates in tables of the
-    * application also deletes the state there, even one that it never wrote.
-    *
-    * A `rank` only comes with a value or an entry. A key that already has a rank keeps the least of the two, which
-    * always have the same group.
-    *
-    * If it `isTemporary`, the key only prevents a command that is sent again from being applied twice. The store can
-    * remove it once it is so old that nobody sends the command again, such as after 7 days, or never.
-    */
-  final case class Change(
-    expect: Option[Long] = None,
-    put: Option[String] = None,
-    clear: Boolean = false,
-    append: Vector[String] = Vector.empty,
-    trim: Option[Long] = None,
-    wake: Option[Wake] = None,
-    rank: Option[Rank] = None,
-    isTemporary: Boolean = false
-  )
-
-  /**
-    * How to change the wake time and the due time of a key. A delay starts now, by the clock of the store, and can be
-    * negative.
-    */
-  enum Wake {
+  enum Schedule {
 
     /**
-      * Sets both times to now, unless the key already has them.
+      * The row is due at the end of `delay`, or earlier if it already was. Who holds it keeps it.
       */
-    case Start
+    case Wake(delay: FiniteDuration)
 
     /**
-      * Sets each of the two times to the end of `delay`, unless the key already has an earlier one.
-      */
-    case Advance(delay: FiniteDuration)
-
-    /**
-      * Sets both times to the end of `delay`, or removes them if there is no delay. The wake time is never set before
-      * now. The due time is never set before the one that the key has, or before now if it has none.
+      * The row is due at the end of `delay`, or later if it already was, and nobody holds it. Without a delay, it is never
+      * due, and this is only given for a row that exists.
       */
     case Set(delay: Option[FiniteDuration])
 
     /**
-      * Sets the wake time to the end of `delay`, and the due time too if the key has none.
+      * Nobody else takes the row until the end of `delay`, which replaces that of an earlier hold. It stays due. This is
+      * only given for a row that exists.
       */
-    case Postpone(delay: FiniteDuration)
+    case Hold(delay: FiniteDuration)
   }
 }

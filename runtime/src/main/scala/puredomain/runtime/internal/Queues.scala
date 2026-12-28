@@ -16,7 +16,7 @@ final private[runtime] class Queues {
   def run[A](keys: Set[Key])(work: => A): A = keys.toList match {
     // Most commands use one instance, and `runAll` would make them 25% slower in memory.
     case List(key) => runOne(key)(work)
-    case several   => runAll(several.sortBy(key => (key.name, key.id)))(work)
+    case several   => runAll(several.sortBy(key => (key.group, key.id)))(work)
   }
 
   private def runOne[A](key: Key)(work: => A): A = {

@@ -14,7 +14,7 @@ Within an aggregate or view, the runtime looks up an instance id or view key by 
 
 Equal keys must produce identical text. The derived codecs can't guarantee that for `Set`, `Map`, `BigDecimal`, `Double` or `Float`. For example, two equal sets can list their elements in different orders. If an id or key contains one of these types, give it a stable encoding and test it.
 
-If you [rename the Postgres tables](./runtime.md#choosing-table-names), plan for downtime so all servers switch together.
+If you [rename the Postgres table](./runtime.md#choosing-the-table-name), plan for downtime so all servers switch together.
 
 ## Testing stored values
 
