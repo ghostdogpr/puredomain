@@ -21,12 +21,20 @@ jobs:
         run: sbt --server check
 
   test:
-    name: test (${{ matrix.platform }})
+    name: test (${{ matrix.suite }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        platform: [jvm, sjs1, native0.5]
+        include:
+          - suite: jvm
+            command: testJvm
+          - suite: stores
+            command: testStores
+          - suite: sjs1
+            command: ...@platform=sjs1/test
+          - suite: native0.5
+            command: ...@platform=native0.5/test
     steps:
       - name: Setup
         uses: ghostdogpr/.github/actions/setup@v1
@@ -34,10 +42,10 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ~/.cache/sbt
-          key: sbt-${{ matrix.platform }}-${{ github.sha }}
-          restore-keys: sbt-${{ matrix.platform }}-
+          key: sbt-${{ matrix.suite }}-${{ github.sha }}
+          restore-keys: sbt-${{ matrix.suite }}-
       - name: Run tests
-        run: sbt --server '...@platform=${{ matrix.platform }}/test'
+        run: sbt --server '${{ matrix.command }}'
         env:
           # The runner is thrown away, so the containers need no cleaner, whose image is one more to pull from Docker Hub.
           TESTCONTAINERS_RYUK_DISABLED: "true"

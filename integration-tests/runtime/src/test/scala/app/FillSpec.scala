@@ -124,12 +124,12 @@ abstract class FillSpec extends RuntimeSuite {
   test("an instance whose first write was in flight when the view was added is filled before its next event, or an hour later") {
     val store          = newStore()
     val (older, late)  = (openOlder(store), store.node())
-    val (gate, sender) = (new Gate, Runtime(Restaurant, late).tap(_.close()))
+    val (gate, sender) = (new Gate(2), Runtime(Restaurant, late).tap(_.close()))
     late.before = { case Call.Write => gate.pass() }
     val writes         = List("bob", "cat").map(guest => start(order(sender, guest)).result)
     gate.waitUntilReached()
     order(older, "ann")
-    eventually(late.calls { case Call.Write => }, 2)
+    assertEquals(late.calls { case Call.Write => }, 2)
     val newer          = Runtime(Diner, store)
     useRuntimes(newer) {
       eventually(filled(newer.read(Visits("ann"))), Some(List("had 1 items and paid 0")))
@@ -147,7 +147,8 @@ abstract class FillSpec extends RuntimeSuite {
     val store  = newStore()
     // A pass goes through 100 instances at a time.
     val guests = (1 to 150).map(n => s"guest $n")
-    guests.foreach(pay(openOlder(store), _, 1))
+    val before = openOlder(store)
+    guests.foreach(pay(before, _, 1))
     val (a, b) = (store.node(), store.node())
     val model  = Model(Bill)(Income)
     crashAfter(120, a)(Runtime(model, a))
@@ -190,7 +191,8 @@ abstract class FillSpec extends RuntimeSuite {
   test("no command that several nodes send during a fill is lost or counted twice, even if some don't know the view") {
     val store  = newStore()
     val guests = (1 to 20).map(n => s"guest $n").toList
-    guests.foreach(pay(openOlder(store), _, 1, 2))
+    val before = openOlder(store)
+    guests.foreach(pay(before, _, 1, 2))
     val nodes  = List.fill(4)(store.node())
     val gate   = new Gate
     nodes.foreach(_.before = { case Call.Take => gate.pass() })

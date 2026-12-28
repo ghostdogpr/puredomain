@@ -22,7 +22,8 @@ abstract class BackgroundSpec extends RuntimeSuite {
   private val second: Duration = puredomain.second(1)
 
   // With one view, so that a test knows which one a runtime folds.
-  private val Activities = puredomain.Model(Points, Referral, Card)(Activity)
+  private val Activities                   = puredomain.Model(Points, Referral, Card)(Activity)
+  private given FormatsOf[Activities.type] = Formats.derived
 
   private def refer(runtime: Runtime[Activities.type], member: String, friend: String): Unit =
     Abort(runtime.send(Referral(member, Referral.Command.Refer(List(friend))))): Unit
