@@ -67,6 +67,21 @@ abstract class BackgroundSpec extends RuntimeSuite {
     }
   }
 
+  test("a runtime that is closed while it takes work gives it back") {
+    val (store, gate) = (newStore(), new Gate)
+    val sender        = Runtime(Alarms, store.node()).tap(_.close())
+    sender.send(Alarm("a", Alarm.Command.Set(early = false)), "ann")
+    store.before = { case Call.Take => gate.pass() }
+    val closed        = Runtime.withLease(longLease)(Alarms, store)
+    gate.waitUntilReached()
+    val (thread, end) = start(closed.close())
+    waitUntilParked(thread)
+    gate.open()
+    end.get(10, SECONDS)
+    assertEquals((store.claims, store.isHolding), (1, false))
+    useRuntimes(Runtime(Alarms, store.node()))(eventually(sender.read(Rings("a")), List("ann")))
+  }
+
   test("closing a runtime stops it before it finishes again a task that was given more to do, even if the store swallowed the interruption") {
     val store  = newStore()
     val sender = Runtime(Activities, store.node()).tap(_.close())

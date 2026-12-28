@@ -155,7 +155,9 @@ abstract class FillSpec extends RuntimeSuite {
     useRuntimes(after) {
       eventually(filled(after.read(Income("all"))), Some(150))
       assertEquals(guests.map(guest => after.read(Income(guest))).distinct, Vector(1))
-      assert(b.calls { case Call.Finish(_) => } < 60)
+      // One looks for instances before the fill. There are two pages, and only the one that `a` left in the middle is read again.
+      val lists = List(a, b).map(_.calls { case Call.List => })
+      assert(lists.sum <= 4, lists)
     }
   }
 
