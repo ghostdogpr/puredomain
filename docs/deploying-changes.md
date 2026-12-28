@@ -47,7 +47,7 @@ Look beyond the types the application reads on startup. A customer might retry a
 | Current state of an `Aggregate` or `StateMachine` | Load an existing instance and send its next command. Changing `initial` affects instances with no saved state. |
 | History and snapshot of an `EventSourced` aggregate | The runtime keeps using an old snapshot if it can decode it as the new `State`. Check that applying later events to that snapshot gives the same state as replaying the full history from `initial`. |
 | A [command sent with an id](./runtime.md#retrying-a-request) | Retry both an accepted request and a rejected one. The runtime looks up the saved rejection by type name, so removing or renaming that type breaks the retry. |
-| A view's values | Check that you can still read existing values or [rebuild the view](./events-and-views.md#adding-or-changing-a-view). Rebuilding requires a history for every source. |
+| A view's values | Check that you can still read existing values or [rebuild the view](./events-and-views.md#adding-or-changing-a-view). Each source needs a history or a `fill`. |
 | A [deadline](./time-and-deadlines.md#when-the-deadline-arrives) | The stored command and context must still decode. The rules in the version that runs the command decide what happens. |
 | A policy waiting to retry, or a [dead letter](./policies.md#dead-letters) | Check that the policy can still handle the old event. Keep [keys for capability calls](./policies.md#keeping-keys-stable) stable. For each instance or transaction, repeat earlier commands in the same order with their original contexts. If a command or context still differs on replay, the runtime refuses the send again. |
 
@@ -71,9 +71,11 @@ Test this in both directions. Have the new version load an old order. Then have 
 
 ## Background work during a rollout
 
-For views with a history, plan around [the rebuild window](./events-and-views.md#while-the-view-is-being-built). Wait until the new version can answer reads before directing those requests to it.
+When you add a view or raise its version, [stop the old servers within an hour](./events-and-views.md#while-the-view-is-being-built). Wait until the new version can answer reads before directing those requests to it.
 
-For a source without a history, an old server can miss sending events to a new view or to a case you just added. There's no history to fill that gap later. When both versions of the application write to the same view version, they also share its values. Both must preserve each other's data and agree on how to update it.
+For sources without a history, old servers running this version of PureDomain pass events to the new view during that hour, even if their model doesn't include it. For event-sourced aggregates, the new view can catch up from the history.
+
+If you add a case to an existing view without raising its version, the new case can miss events from old servers. Both versions of the application share the view's values, so they must preserve each other's data and agree on how to update it.
 
 For policies, both the server that accepts the command and the one that handles the event matter.
 

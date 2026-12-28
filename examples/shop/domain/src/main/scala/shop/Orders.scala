@@ -6,6 +6,11 @@ import puredomain.*
 object Orders extends View[(Customer, OrderId), Order.Status] {
   def initial = Order.Status.Open
 
+  override val fill = fromState(Order) {
+    case (order, Order.State(Some(customer), _, status)) if status != Order.Status.Open =>
+      at((customer, order))(_ => status)
+  }
+
   val on = from(Order) {
     case (order, Order.Event.Placed(customer, _, _))         =>
       at((customer, order))(_ => Order.Status.Placed)

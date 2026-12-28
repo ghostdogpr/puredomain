@@ -38,6 +38,7 @@ class InMemoryConcurrencySpec  extends ConcurrencySpec with InMemory
 class InMemoryTransactionsSpec extends TransactionsSpec with InMemory
 class InMemoryBackgroundSpec   extends BackgroundSpec with InMemory
 class InMemoryRebuildSpec      extends RebuildSpec with InMemory
+class InMemoryFillSpec         extends FillSpec with InMemory
 class InMemoryPoliciesSpec     extends PoliciesSpec with InMemory
 class InMemoryLagSpec          extends LagSpec with InMemory
 class InMemorySendingSpec      extends SendingSpec with InMemory

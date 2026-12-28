@@ -84,7 +84,7 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
     shared.get(keys).values.flatMap(_.text).toList ++ keys.toList.flatMap(shared.read(_, 0L, Int.MaxValue)).map(_.text)
   }
 
-  override def withFormats(formats: Formats[?, ?]): Store = {
+  def withFormats(formats: Formats[?, ?]): Store = {
     shared = shared.withFormats(formats)
     this
   }
@@ -129,6 +129,8 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
       }
     finally activity.release()
 
+  def ids(name: String): Vector[String] = reach(Call.List)(shared.ids(name))
+
   def lag(names: Set[String]): FiniteDuration = reach(Call.Lag)(shared.lag(names))
 
   private def leave(key: Key, delay: Option[FiniteDuration]): Unit = {
@@ -137,7 +139,7 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
   }
 
   private def callOn(keys: Set[Key], call: Call): Call =
-    if (call != Call.Renew && keys.forall(_.name.startsWith(WatchedStore.ofRebuilds))) Call.Rebuild else call
+    if (call != Call.Renew && keys.forall(key => WatchedStore.ofRebuilds.exists(key.name.startsWith))) Call.Rebuild else call
 
   // Whether a write that postpones `key` by `delay` keeps the task for a new lease.
   private def isRenewal(key: Key, delay: FiniteDuration): Boolean = Option(leases.get(key)).contains(delay)
@@ -160,7 +162,7 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
 
 object WatchedStore {
   // How the names of the keys of rebuilds start.
-  private val ofRebuilds = "[\"task\",\"rebuild\""
+  private val ofRebuilds = List("[\"task\",\"rebuild\"", "[\"additions\"")
 
   def isOfSnapshot(key: Key): Boolean = key.name.startsWith("[\"snapshot\"")
 

@@ -92,12 +92,12 @@ abstract class StoreSpec extends RuntimeSuite {
     val put            = Change(expect = Some(1L), put = Some("1"), wake = Some(Wake.Set(Some(1.hour))), rank = Some(Rank("1", None)))
     assert(store.write(Map(one -> put)))
     assert(!clear(1))
-    assertEquals(store.get(Set(one, two)), Map(one -> Value(2L, Some("1")), two -> Value(1L, Some("2"))))
+    assertEquals(store.get(Set(one, two)), Map(one -> Value(2L, Some("1"), Some("1")), two -> Value(1L, Some("2"))))
     assert(clear(2))
-    assertEquals(store.get(Set(one, two)), Map(one -> Value(3L, None), two -> Value(2L, Some("2"))))
+    assertEquals(store.get(Set(one, two)), Map(one -> Value(3L, None, Some("1")), two -> Value(2L, Some("2"))))
     assertEquals(store.list(one.name, None, isReversed = false, None, 10), Vector(Line(one.id, "1", None)))
     assert(store.write(Map(one -> Change(expect = Some(3L), put = Some("1")))))
-    assertEquals(store.get(Set(one)), Map(one -> Value(4L, Some("1"))))
+    assertEquals(store.get(Set(one)), Map(one -> Value(4L, Some("1"), Some("1"))))
   }
 
   test("keys with the same name or the same id are separate") {

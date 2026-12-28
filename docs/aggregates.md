@@ -152,7 +152,7 @@ Use `schedule` to [send a command to the same instance later](./time-and-deadlin
 
 ## Choosing between Aggregate and EventSourced
 
-Use `Aggregate` when the current state is enough. PureDomain stores the latest state. A command can change the state without emitting an event. A new view receives only the events the aggregate emits from then on.
+Use `Aggregate` when the current state is enough. PureDomain stores the latest state. A command can change the state without emitting an event. You can [fill a new view](./events-and-views.md#adding-or-changing-a-view) from the current states and keep it up to date with events.
 
 If the rules depend on a fixed set of stages, consider a [state machine](./state-machines.md). It also stores just the current state.
 

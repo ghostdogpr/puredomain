@@ -8,6 +8,7 @@ import puredomain.{EventId, Page, View}
 import puredomain.internal.{First, PageRequest}
 import puredomain.runtime.{Formats, RebuildInProgress, Store}
 import puredomain.runtime.Store.*
+import puredomain.runtime.internal.Records.Batch
 
 // Reads and folds the values of one version of a view, which has its own values and tasks. The values are written with
 // the progress of the task that folds them, so each event is folded once.
@@ -15,8 +16,10 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
   val view: View[K, A] = formats.view
 
   private val name: String = formats.versionName
-  // Each reader of an event-sourced aggregate adds its rebuild, before the first read.
-  private var rebuilds     = List.empty[Rebuild]
+  // Each reader adds its own one, before the first read.
+  private var fillers      = List.empty[Rebuild]
+
+  def rebuilds: List[Rebuild] = fillers
 
   def read(key: K): A = {
     checkFilled()
@@ -38,13 +41,12 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
 
   private def checkFilled(): Unit = if (!rebuilds.forall(_.isOver)) throw RebuildInProgress(formats.name)
 
-  def passes: List[(String, Work)] = rebuilds.flatMap(_.passes)
-
   // Folds the events of one aggregate into the view. The task has the name of both, so a runtime whose version of the
   // view doesn't read this aggregate leaves its events to the others.
-  final class Reader[I, Ev](source: Formats.Aggregate[?, I, ?, Ev, ?]) {
+  final class Reader[I, S, Ev](source: Formats.Aggregate[?, I, S, Ev, ?]) {
     private val folds   = source.handlers(view.on)
-    private val history = Option.when(source.evolution.nonEmpty)(Records.history(source.name))
+    private val fills   = source.stateHandlers(view.fill)
+    private val history = Option.when(source.evolution.nonEmpty)(source.content)
 
     val task: Task =
       new Task(view, List("events", name, source.name), Task.Most, history)(
@@ -52,10 +54,28 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
         text => Records.batch.decode(text).time
       )((turn, _) => finish(turn): Unit)
 
-    if (history.nonEmpty) rebuilds ::= new Rebuild(store, source.name, name)(foldAll)
+    fillers ::= new Rebuild(store, formats, source, task, fills.nonEmpty)((id, place, lease) =>
+      if (history.isEmpty) fillAll(id, place, lease) else foldAll(id, lease)
+    )
 
     // An event only has its id once it is saved.
     def matches(event: (I, Ev), time: Instant): Boolean = folds.exists(_(event)(EventId(time, "")).isDefined)
+
+    // Folds the instance `id` while the view is being filled. The first entry of its stream has the state that fills the
+    // view, so this adds one if there is none yet. It also saves the state again: the next write of a runtime that has
+    // cached it conflicts, and this runtime then learns about the view. `place` is that of a row that only the application wrote.
+    @tailrec def fillAll(id: String, place: Option[Int], running: Running): Unit = {
+      val (state, stream) = (stateOf(id), Key(task.streams, id))
+      val saved           = store.get(Set(state, stream))
+      val delivery        = for {
+        value <- saved.get(state) if !saved.contains(stream)
+        text  <- value.text
+        rank   = Option.when(value.rank.isEmpty)(Rank(place.fold(Ranks.ofState(running.time, id))(Ranks.ofRow(_, id)), None))
+      } yield task.delivery(id, Vector(Records.batch.encode(Batch(running.time, Vector.empty, Some(text))))) +
+        (state -> Change(expect = Some(value.version), put = Some(text), rank = rank))
+      running.proceed()
+      if (delivery.forall(store.write(_))) foldAll(id, running) else fillAll(id, place, running)
+    }
 
     @tailrec def foldAll(id: String, running: Running): Unit = {
       val turn = task.peek(store, id, Task.Most, running)
@@ -82,19 +102,30 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
       val origin   = Hash(Records.name(source.name, id)).take(32)
       val changes  = entries.flatMap { entry =>
         val batch = Records.batch.decode(entry.text)
-        batch.events.zipWithIndex.flatMap { (text, index) =>
-          val event                        = (instance, source.event.decode(text))
-          val eventId                      = EventId(Instant.ofEpochMilli(batch.time), s"$origin-${entry.position}-$index")
-          val matches: Vector[(K, A -> A)] = folds.iterator.flatMap(_(event)(eventId)).nextOption().getOrElse(Vector.empty)
-          matches.map { (key, change) =>
-            val at   = keyOf(key)
-            val rank = Rank(Ranks.ofValue(batch.time, entry.position, index, at.id), formats.first(key).map(formats.group.encode))
-            (key = at, value = (rank = rank, change = change))
-          }
+        val fill  = for {
+          text   <- batch.before.toVector if entry.position == 1
+          state   = (instance, source.state.decode(text))
+          rank    = store.get(Set(stateOf(id))).values.flatMap(_.rank).headOption.getOrElse(Ranks.ofState(batch.time, id))
+          change <- changesIn(fills.iterator.flatMap(_(state)))(Ranks.ofFill(rank, _))
+        } yield change
+        fill ++ batch.events.zipWithIndex.flatMap { (text, index) =>
+          val event   = (instance, source.event.decode(text))
+          val eventId = EventId(Instant.ofEpochMilli(batch.time), s"$origin-${entry.position}-$index")
+          changesIn(folds.iterator.flatMap(_(event)(eventId)))(Ranks.ofValue(batch.time, entry.position, index, _))
         }
       }
       changes.groupMap(_.key)(_.value)
     }
+
+    private def changesIn(matches: Iterator[Vector[(K, A -> A)]])(rankOf: String => String) = {
+      val changes: Vector[(K, A -> A)] = matches.nextOption().getOrElse(Vector.empty)
+      changes.map { (key, change) =>
+        val at = keyOf(key)
+        (key = at, value = (rank = Rank(rankOf(at.id), formats.first(key).map(formats.group.encode)), change = change))
+      }
+    }
+
+    private def stateOf(id: String): Key = Key(source.content, id)
 
     private def changesOf(folds: Map[Key, Vector[(rank: Rank, change: A -> A)]]): Map[Key, Change] = {
       val current = store.get(folds.keySet)

@@ -1,8 +1,5 @@
 package app
 
-import java.io.IOException
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit.SECONDS
 import java.util.concurrent.atomic.AtomicLong
 
 import scala.util.chaining.*
@@ -16,11 +13,6 @@ abstract class RebuildSpec extends RuntimeSuite {
   import Points.Command.Earn
   import RebuildSpec.*
   import WatchedStore.Call
-
-  // The result of `read`, or None while the view is being filled.
-  private def filled[A](read: => A): Option[A] =
-    try Some(read)
-    catch { case RebuildInProgress(_) => None }
 
   private def earn[W <: Subscriber](runtime: Runtime[? <: Model[Points.type, W]], member: String, points: Range): Unit =
     points.foreach(n => runtime.send(Points(member, Earn(n))): Unit)
@@ -52,15 +44,7 @@ abstract class RebuildSpec extends RuntimeSuite {
     val members = (1 to 150).map(n => s"member $n")
     members.foreach(earn(before, _, 1 to 2))
     val (a, b)  = (store.node(), store.node())
-    val stuck   = new CountDownLatch(1)
-    def folds   = a.calls { case Call.Finish(_) => }
-    a.before = {
-      case Call.Finish(_) if folds > 120 =>
-        stuck.countDown()
-        throw new IOException("crash")
-    }
-    useRuntimes(Runtime(Newer.Model, a))(assert(stuck.await(10, SECONDS)))
-    a.endLeases()
+    crashAfter(120, a)(Runtime(Newer.Model, a))
     val after   = Runtime(Newer.Model, b)
     useRuntimes(after) {
       eventually(members.map(member => filled(after.read(Newer.Earnings(member)))).distinct, List(Some(earned(1 to 2))))

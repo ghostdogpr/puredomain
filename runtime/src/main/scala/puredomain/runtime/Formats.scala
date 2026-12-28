@@ -20,7 +20,10 @@ final class Formats[G, W] @publicInBinary private[runtime] (
   // The name of the keys that keep the states or the values of `part`, and the formats of both, if the model lists it.
   private[puredomain] def recordsOf(part: StateKeeper | puredomain.View[?, ?]): Option[(name: String, id: Json[?], value: Json[?])] =
     views.find(_.view eq part).map(one => (Records.values(one.versionName), one.key, one.value)) orElse
-      aggregates.find(_.aggregate eq part).map(one => (Records.states(one.name), one.id, one.state))
+      aggregates.find(_.aggregate eq part).map(one => (one.content, one.id, one.state))
+
+  private[puredomain] def fillsFrom(aggregate: Decider): List[String] =
+    views.filter(_.view.fill.all.exists(_.aggregate eq aggregate)).map(_.name)
 }
 
 object Formats {
@@ -51,9 +54,17 @@ object Formats {
     private[runtime] val evolution: Option[EventSourced[?, ?] { type State = S; type Event = Ev }] =
       Some(aggregate).collect { case one: EventSourced[?, ?] => one }
 
+    // The name of the keys of the states, or of the histories of an event-sourced aggregate. A store that writes keys in
+    // order writes them before the receipts, so it finds early that an instance has changed, with nothing to undo.
+    private[runtime] val content: String = if (evolution.nonEmpty) Records.history(name) else Records.states(name)
+
     // The events are those of this aggregate, but the compiler can't tell.
     private[runtime] def handlers[R](on: Subscriber.Sources[Subscriber.Source[R]]): List[((I, Ev)) -> R] =
       on.all.filter(_.aggregate eq aggregate).map(_.handle.asInstanceOf[((I, Ev)) -> R])
+
+    // The same for its states.
+    private[runtime] def stateHandlers[R](fill: Subscriber.Sources[Subscriber.StateSource[R]]): List[((I, S)) -> R] =
+      fill.all.filter(_.aggregate eq aggregate).map(_.handle.asInstanceOf[((I, S)) -> R])
   }
 
   final class Transaction[C] @publicInBinary private[runtime] (

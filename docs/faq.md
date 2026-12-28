@@ -16,7 +16,7 @@ You can share a database with the rest of your application and [choose the names
 
 ## Do I need event sourcing to use a view?
 
-No. A regular `Aggregate` can emit events for views and policies. Choose `EventSourced` if you need to [build or rebuild a view](./events-and-views.md#adding-or-changing-a-view) from past events. For example, a sales report you add in June can include May's sales only if you kept the events from May.
+No. A regular `Aggregate` can emit events for views and policies. You can [build or rebuild a view](./events-and-views.md#adding-or-changing-a-view) from current states, for example to list the status of each customer's orders. Choose `EventSourced` when you need to replay past events, for example to count sales by month when the state doesn't keep sale dates.
 
 ## Can I change two aggregates together?
 

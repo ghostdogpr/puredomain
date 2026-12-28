@@ -60,13 +60,13 @@ object Runtime {
     * Several runtimes, on one node or on many, can share a store. The [[Json]] codec of each type of the model is
     * derived, unless a `JsonValueCodec` is given here.
     *
-    * It throws an exception that names each problem when the model can't run, such as when a capability is missing, and
-    * a [[StoreFailure]] when the store fails.
+    * It throws an exception that names each problem when the model can't run, such as when a capability is missing or
+    * when a new view needs a `fill`, and a [[StoreFailure]] when the store fails.
     *
     * A view that is new, or whose version was raised, is filled from the history of the event-sourced aggregates that
-    * it reads. It can miss the events that older nodes emit during a deploy until it reads the history a second time,
-    * an hour later. It doesn't look for them after that, so stop the older nodes within an hour. It never gets the
-    * events that they emit from the other aggregates.
+    * it reads, and from the states of the others with its `fill`. It can miss what older nodes save during a deploy
+    * until it goes through the instances a second time, an hour later. It doesn't look for it after that, so stop the
+    * older nodes within an hour.
     */
   def apply[G <: Handler, W <: Subscriber](model: Model[G, W], store: Store, capabilities: Any*)(
     using formats: Formats[G, W]

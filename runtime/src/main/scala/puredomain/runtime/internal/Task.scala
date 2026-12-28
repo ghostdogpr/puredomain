@@ -34,7 +34,7 @@ private[runtime] class Task(val part: Decider | Subscriber, names: List[String],
   // The names of its keys sort after those of the state and of the history, so that a store that writes keys in order
   // finds early that the instance has changed.
   val name: String       = Records.name("task", names*)
-  private val streams    = shared.getOrElse(Records.name("stream", names*))
+  val streams: String    = shared.getOrElse(Records.name("stream", names*))
   private val ownsStream = shared.isEmpty
 
   // The changes that wake the task for the instance `id`, and add `entries` to its stream unless it is a shared one. If

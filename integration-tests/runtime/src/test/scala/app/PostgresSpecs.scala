@@ -59,6 +59,7 @@ class PostgresConcurrencySpec  extends ConcurrencySpec with Postgres
 class PostgresTransactionsSpec extends TransactionsSpec with Postgres
 class PostgresBackgroundSpec   extends BackgroundSpec with Postgres
 class PostgresRebuildSpec      extends RebuildSpec with Postgres
+class PostgresFillSpec         extends FillSpec with Postgres
 class PostgresLagSpec          extends LagSpec with Postgres
 class PostgresSendingSpec      extends SendingSpec with Postgres
 class PostgresIsolationSpec    extends IsolationSpec with Postgres
