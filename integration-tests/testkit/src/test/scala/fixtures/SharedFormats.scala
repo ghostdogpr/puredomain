@@ -16,3 +16,6 @@ given FormatsOf[Jobs.type]      = Formats.derived
 given FormatsOf[Helpdesk.type]  = Formats.derived
 given FormatsOf[Wallet.type]    = Formats.derived
 given FormatsOf[Wiki.type]      = Formats.derived
+
+given FormatsOf[Banking.type]    = Formats.derived
+given FormatsOf[PayingOnce.type] = Formats.derived
