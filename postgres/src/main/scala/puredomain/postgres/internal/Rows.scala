@@ -11,10 +11,10 @@ final private[postgres] class Rows[I, V](table: Table[I, V]) {
   // The group of the states or of the values, that of the instances of an aggregate, and how those of the pages of a view
   // start.
   val (main: String, instances: Option[String], pages: Option[String]) = table.part match {
-    case Table.Part.OfAggregate(aggregate) =>
+    case Table.Part.OfAggregate(aggregate, _) =>
       val name = Keys.nameOf(aggregate)
       (Keys.contents(name), Some(Keys.instances(name)), None)
-    case Table.Part.OfView(view)           =>
+    case Table.Part.OfView(view)              =>
       val name = Keys.versionOf(Keys.nameOf(view), view)
       (Keys.values(name), None, Some(Keys.pages(name, None).init))
   }
@@ -26,7 +26,11 @@ final private[postgres] class Rows[I, V](table: Table[I, V]) {
 
   def find(id: String)(using DbCon): Option[String] = table.read(table.id.decode(id)).map(table.value.encode)
 
-  def ids(using DbCon): Vector[String] = table.ids.map(id => Keys.ascii(table.id.encode(id))).distinct
+  // Those of a view are all in the store.
+  def ids(using DbCon): Vector[String] = table.part match {
+    case Table.Part.OfAggregate(_, ids) => ids(summon[DbCon]).map(id => Keys.ascii(table.id.encode(id))).distinct
+    case Table.Part.OfView(_)           => Vector.empty
+  }
 
   def write(id: String, json: String)(using DbTx): Unit = table.write(table.id.decode(id), table.value.decode(json))
 

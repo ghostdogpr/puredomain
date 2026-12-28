@@ -15,11 +15,9 @@ import puredomain.Model
 import puredomain.postgres.{PostgresStore, Table}
 import puredomain.runtime.*
 
-class AccountTable extends Table(Account) {
+class AccountTable extends Table(Account, ids = sql"SELECT id FROM accounts ORDER BY id".query[String].run().map(AccountId(_))) {
   def read(id: AccountId)(using DbCon): Option[Account.State] =
     sql"SELECT balance, open FROM accounts WHERE id = ${id.value}".query[(Int, Boolean)].run().headOption.map(Account.State(_, _))
-
-  def ids(using DbCon): Vector[AccountId] = sql"SELECT id FROM accounts ORDER BY id".query[String].run().map(AccountId(_))
 
   def write(id: AccountId, account: Account.State)(using DbTx): Unit =
     sql"""INSERT INTO accounts (id, balance, open) VALUES (${id.value}, ${account.balance}, ${account.open})
@@ -36,28 +34,22 @@ object EarningsTable extends Table(Earnings) {
   def read(member: String)(using DbCon): Option[Int] =
     sql"SELECT points FROM earnings WHERE member = $member".query[Int].run().headOption
 
-  // Reading a value never needs all the keys.
-  def ids(using DbCon): Vector[String] = throw new UnsupportedOperationException
-
   def write(member: String, points: Int)(using DbTx): Unit =
     sql"""INSERT INTO earnings (member, points) VALUES ($member, $points)
           ON CONFLICT (member) DO UPDATE SET points = EXCLUDED.points""".update.run(): Unit
 }
 
-object BillTable extends Table(Bill) {
+object BillTable extends Table(Bill, ids = sql"SELECT guest FROM bills ORDER BY number".query[String].run()) {
   def read(guest: String)(using DbCon): Option[Bill.State] =
     sql"SELECT items, paid FROM bills WHERE guest = $guest".query[(Int, Int)].run().headOption.map(Bill.State(_, _))
-
-  def ids(using DbCon): Vector[String] = sql"SELECT guest FROM bills ORDER BY number".query[String].run()
 
   def write(guest: String, bill: Bill.State)(using DbTx): Unit =
     sql"""INSERT INTO bills (guest, items, paid) VALUES ($guest, ${bill.items}, ${bill.paid})
           ON CONFLICT (guest) DO UPDATE SET items = EXCLUDED.items, paid = EXCLUDED.paid""".update.run(): Unit
 }
 
-object CellTable extends Table(Cell) {
+object CellTable extends Table(Cell, ids = Vector.empty) {
   def read(id: String)(using DbCon): Option[Cell.State]      = None
-  def ids(using DbCon): Vector[String]                       = Vector.empty
   def write(id: String, state: Cell.State)(using DbTx): Unit = ()
 }
 
@@ -81,9 +73,8 @@ object Tills {
   object `Till/EU` extends Till
   object updates   extends Till
 
-  class TillTable(till: Till) extends Table(till) {
+  class TillTable(till: Till) extends Table(till, ids = Vector.empty) {
     export EarningsTable.{read, write}
-    def ids(using DbCon): Vector[String] = Vector.empty
   }
 }
 
@@ -228,7 +219,7 @@ class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
   }
 
   test("an event-sourced aggregate can't have a table") {
-    assert(compileErrors("abstract class PointsTable extends Table(Points)").contains("match arguments (fixtures.Points.type)"))
+    assert(compileErrors("abstract class PointsTable extends Table(Points, ids = Vector.empty)").contains("Required: puredomain.StateKeeper"))
   }
 
   test("an instance starts from the row that the application had before, and reads it again until a command changes it") {

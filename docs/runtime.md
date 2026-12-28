@@ -258,9 +258,6 @@ object SalesTable extends Table(Sales) {
           ON CONFLICT (sku) DO UPDATE SET
             reserved = EXCLUDED.reserved,
             sold = EXCLUDED.sold""".update.run()
-
-  def ids(using DbCon): Vector[Sku] =
-    sql"SELECT sku FROM sales ORDER BY sku".query[String].run().map(Sku(_))
 }
 
 PostgresStore(pool, tables = List(SalesTable))
@@ -270,11 +267,20 @@ The table holds the only copy of the counts. Your application creates it and is 
 
 `read` must return exactly what `write` was given. For example, if you store the items of a `Map` as rows, their order is lost unless a column keeps it.
 
-`ids` returns the ids of all the rows. The runtime uses them to [start from existing rows](#starting-from-existing-rows).
-
 If you give the runtime a `JsonValueCodec` for the id or the value instead of the derived one, give the same codec to the table.
 
-You can do the same for an `Aggregate` or a `StateMachine`. You can't keep an `EventSourced` aggregate in your own table. Instead, define a view with the data you want to query and give it a table. When you [raise the version of a view](./events-and-views.md#adding-or-changing-a-view), give the new version another table.
+You can do the same for an `Aggregate` or a `StateMachine`. Its table also takes `ids`, a query for the ids of all the rows, which the runtime uses to [start from existing rows](#starting-from-existing-rows).
+
+```scala ignore
+object OrderTable extends Table(
+      Order,
+      ids = sql"SELECT id FROM orders ORDER BY id".query[String].run().map(OrderId(_))
+    ) {
+  // read and write, as above
+}
+```
+
+You can't keep an `EventSourced` aggregate in your own table. Instead, define a view with the data you want to query and give it a table. When you [raise the version of a view](./events-and-views.md#adding-or-changing-a-view), give the new version another table.
 
 When you [delete an instance](#deleting-an-instance), `Table.delete` writes `initial` to its row. Override it with a SQL `DELETE` if you need to remove the row.
 
@@ -288,7 +294,7 @@ An `Aggregate` or a `StateMachine` starts from the rows that are already in its 
 
 - Before you start the runtime, stop the code that wrote to the table. If this code changes an order between the moment PureDomain reads it and its first write, its change is lost.
 - Existing rows have no past events and no scheduled commands. For example, if an order in the [shop](./shop.md) was already placed, the payment policy doesn't run for it, and it isn't cancelled after 30 minutes.
-- To [fill a view](./events-and-views.md#adding-or-changing-a-view) from an aggregate's table, the runtime reads the rows that `ids` returns. Rows PureDomain has never written come first in `oldest`, in the order `ids` returns them.
+- To [fill a view](./events-and-views.md#adding-or-changing-a-view) from an aggregate's table, the runtime reads the rows of the `ids` that you give to its table. Rows PureDomain has never written come first in `oldest`, in the order of `ids`.
 - A new view that reads the aggregate needs a `fill` if its table has rows. Without one, the runtime doesn't start.
 - The view's own table must be empty. The view ignores existing rows and overwrites them as it saves its values.
 
