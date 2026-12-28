@@ -65,7 +65,7 @@ trait Mailer {
 }
 object Mailer extends Capability[Mailer]
 
-object `Say thanks` extends Policy(Mailer) {
+object `Don't forget` extends Policy(Mailer) {
   val on = from(Points) { case (member, Points.Event.Spent(_)) => Mailer.mail(member) }
 }
 
@@ -149,13 +149,13 @@ class CoreSpec extends munit.FunSuite {
   }
 
   test("a model is drawn as a diagram with the names of its objects") {
-    val nodes = Model(Points)(LastEarned, `Say thanks`).mermaid.linesIterator.slice(1, 5).toList
+    val nodes = Model(Points)(LastEarned, `Don't forget`).mermaid.linesIterator.slice(1, 5).toList
     assertEquals(
       nodes,
       List(
         "  Points[\"Points<br><small>aggregate</small>\"]:::aggregate",
         "  LastEarned[\"LastEarned<br><small>view</small>\"]:::view",
-        "  s2{{\"Say thanks<br><small>policy</small>\"}}:::policy",
+        "  s2{{\"Don't forget<br><small>policy</small>\"}}:::policy",
         "  Mailer([\"Mailer<br><small>capability</small>\"]):::capability"
       )
     )
@@ -176,7 +176,7 @@ class CoreSpec extends munit.FunSuite {
       def implementation[T](capability: Capability[T]): T                                         =
         capability.find(List("not a mailer", mailer)).getOrElse(fail("no implementation"))
     }
-    assert(handle(`Say thanks`.on, Points.Event.Spent(1))(job))
+    assert(handle(`Don't forget`.on, Points.Event.Spent(1))(job))
     assertEquals(mailed, List("ann k-1"))
   }
 }

@@ -47,7 +47,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
   // the interruption. Returns how many calls the runtime made after this one, besides those that look for work and that
   // give it back.
   private def closeDuring(at: Call, store: WatchedStore, meanwhile: => Unit = ())(open: => AutoCloseable): Int = {
-    def calls  = store.calls { case call if call != Call.Take && call != Call.Renew => }
+    def calls  = store.calls { case call if call != Call.Take && call != Call.Sweep && call != Call.Renew => }
     val gate   = new Gate
     store.before = { case `at` if !gate.isReached => gate.passInterrupted() }
     val before = useRuntimes(open) {

@@ -23,7 +23,7 @@
 
   let room: HTMLDivElement
   let canvas: HTMLCanvasElement
-  let display: SplitFlap | null = null
+  let display = $state.raw<SplitFlap | null>(null)
   let layout = $state.raw<Layout>(measure(0))
   let isWelcome = $state(true)
   let section: HTMLElement
@@ -44,7 +44,7 @@
     }
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize)
     const flapWidth = Math.round(rem * 1.25 * 2) / 2
-    return { columns: [5, 14, 7, 2, 2, 11], rows: 10, flapWidth, flapHeight: Math.round(flapWidth * 1.66), columnGap: Math.round(rem * 0.875), rowGap: Math.round(rem * 0.375) }
+    return { columns: [5, 14, 8, 2, 2, 11], rows: 10, flapWidth, flapHeight: Math.round(flapWidth * 1.66), columnGap: Math.round(rem * 0.875), rowGap: Math.round(rem * 0.375) }
   }
 
   const isOver = (status: Status): boolean => status === 'Cancelled' || status === 'Departed'
@@ -87,17 +87,13 @@
   }
 
   onMount(async () => {
-    await document.fonts.load("600 32px 'Barlow Condensed'")
+    await document.fonts.load("600 32px 'Barlow Condensed'").catch(() => {})
     layout = measure(room.clientWidth)
     display = new SplitFlap(canvas, layout, isStill)
-    display.show(lines)
     setTimeout(() => (isWelcome = false), welcomeTime)
   })
 
-  $effect(() => {
-    const current = lines
-    display?.show(current)
-  })
+  $effect(() => display?.show(lines))
 
   const columnNames = $derived(wide.current ? ['Departs', 'Destination', 'Flight', 'Gate', 'Seats', 'Remarks'] : ['Departs', 'Destination', 'Remarks'])
 </script>

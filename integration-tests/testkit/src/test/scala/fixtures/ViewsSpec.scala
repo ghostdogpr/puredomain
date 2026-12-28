@@ -31,8 +31,9 @@ class ViewsSpec extends munit.FunSuite {
     assertEquals(runtime.read(LastChange("ann")), "changed")
   }
 
-  test("a view that throws fails the test that sends the command") {
+  test("a view that throws fails each call that has work for it") {
     val runtime = TestRuntime(Model(Task)(Tally))
+    assertEquals(intercept[IllegalStateException](runtime.send(Task("a", Task.Command.Add))).getMessage, "a broken tally")
     assertEquals(intercept[IllegalStateException](runtime.send(Task("a", Task.Command.Add))).getMessage, "a broken tally")
   }
 

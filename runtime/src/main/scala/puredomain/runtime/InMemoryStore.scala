@@ -51,7 +51,7 @@ final private[puredomain] class InMemoryStore(clock: () -> Long) extends Store {
     data = claims.foldLeft(data) {
       case (Data(rows, all), (key, times, row)) =>
         // Moves the row after those that are ready at the same time, so that one that is always ready doesn't hold them back.
-        Data(rows.updated(key, row), (all - key).updated(key, times.hold(now + lease.toMillis)))
+        Data(rows.updated(key, row), (all - key).updated(key, times.copy(held = now + lease.toMillis)))
     }
     claims.map((key, _, row) => (key, row))
   }
@@ -61,30 +61,26 @@ final private[puredomain] class InMemoryStore(clock: () -> Long) extends Store {
     data.times.iterator.collect { case (key, times) if groups.contains(key.group) => now - times.due }.foldLeft(0L)(_.max(_)).millis
   }
 
-  def nextTake(groups: Set[String]): Option[Long] =
-    data.times.iterator.collect { case (key, times) if groups.contains(key.group) => times.ready }.minOption
+  def nextTake: Option[Long] = data.times.valuesIterator.map(_.ready).minOption
 }
 
 private[puredomain] object InMemoryStore {
-  // Since when a row is due, from when it can be taken, and until when it is held.
-  final private case class Times(due: Long, ready: Long, lease: Long) {
-    def hold(end: Long): Times = copy(ready = due.max(end), lease = end)
+  // Since when a row is due, and until when it is held.
+  final private case class Times(due: Long, held: Long) {
+    def ready: Long = due.max(held)
   }
 
   private object Times {
-    val Never: Times = Times(Long.MaxValue, Long.MaxValue, Long.MinValue)
+    val Never: Times = Times(Long.MaxValue, Long.MinValue)
 
     def after(current: Times, change: Schedule, now: Long): Times = change match {
-      case Schedule.Wake(delay)      =>
-        val end = now + delay.toMillis
-        current.copy(current.due.min(end), current.ready.min(end).max(current.lease))
+      case Schedule.Wake(delay)      => current.copy(due = current.due.min(now + delay.toMillis))
       case Schedule.Set(Some(delay)) =>
         val end = now + delay.toMillis
-        val due = if (current.due == Never.due) end else current.due.max(end)
-        // Never before now, so that a row that is late again and again doesn't hold the others back.
-        Times(due, due.max(now), Never.lease)
+        // Held until now, so that a row that is late again and again isn't ready before the others.
+        Times(if (current.due == Never.due) end else current.due.max(end), held = now)
       case Schedule.Set(None)        => Never
-      case Schedule.Hold(delay)      => current.hold(now + delay.toMillis)
+      case Schedule.Hold(delay)      => current.copy(held = now + delay.toMillis)
     }
   }
 

@@ -7,7 +7,7 @@ import scala.annotation.tailrec
 import puredomain.{EventId, Page, View}
 import puredomain.internal.{First, PageRequest}
 import puredomain.runtime.{Formats, RebuildInProgress, Store}
-import puredomain.runtime.Store.Key
+import puredomain.runtime.Store.{Key, Row}
 import puredomain.runtime.internal.Records.{Batch, Before, Content}
 
 // Reads and folds the values of one version of a view, which has its own values and tasks. The values are written with
@@ -51,7 +51,7 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
     private val history = Option.when(source.evolution.nonEmpty)(source.name)
 
     val task: Task =
-      new Task(view, List("events", name, source.name), Task.Most, history)(
+      new Task(view, List("events", name, source.name), history)(
         id => s"Folding the events of ${source.name} $id into ${formats.name}",
         text => Records.batch.decode(text).time
       )((turn, _) => finish(turn): Unit)
@@ -133,7 +133,7 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
 
   // Each value is also in a row of the page of all the keys, and in one of the page of its group if it has one.
   private def save(changes: Map[String, Vector[Change]]): Write = {
-    val current = store.get(changes.keySet.map(rowOf))
+    val current = if (changes.isEmpty) Map.empty[Key, Row] else store.get(changes.keySet.map(rowOf))
     Write.all(changes.map { (key, all) =>
       val row     = rowOf(key)
       val before  = current.get(row)

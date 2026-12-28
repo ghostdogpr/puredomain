@@ -22,9 +22,6 @@ abstract private[puredomain] class Recipient(store: Store, queues: Queues) exten
 
   final def name: String = formats.name
 
-  // How a message shows an id. It is empty for a transaction, which has none.
-  protected def show(id: aggregate.Id): String
-
   // What a write that keeps something for the instance `id` without changing it also puts.
   protected def guard(id: String): Write
 
@@ -136,7 +133,7 @@ abstract private[puredomain] class Recipient(store: Store, queues: Queues) exten
       val isSame = isText(kept.command, formats.command, command) && isText(kept.context, formats.context, context)
       // The receipt is that of the same command, so its outcome has the types of this one.
       if (isSame) formats.outcomes(command).decode(kept.rejection, kept.outcome).asInstanceOf[Either[E, A]]
-      else throw IdReuse(name, show(request.id), as.text)
+      else throw IdReuse(name, Some(request.id).filterNot(_ == ()).fold("")(_.toString), as.text)
     }
 
     // Compares the texts too, since a codec can read a value back as a different one.

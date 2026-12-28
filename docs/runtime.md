@@ -218,12 +218,12 @@ By default, `PostgresStore` keeps everything in one table, `puredomain_rows`. To
 PostgresStore(pool, rows = "tbl_row")
 ```
 
-The two indexes have the name of the table followed by a suffix: `tbl_row_ready` and `tbl_row_due`.
+Postgres names the two indexes after the table and their columns: `tbl_row_group_ready_idx` and `tbl_row_group_due_idx`.
 
 The store preserves case. Set the schema on the JDBC connection. Passing `rows = "shop.tbl_row"` creates a table named `shop.tbl_row` in the current schema, including the dot.
 
 ::: warning Renaming an existing store
-Changing this argument doesn't move any data. If the store can't find a table with the new name, it creates an empty one. To keep your data, stop every server, rename the table and the indexes in Postgres, then restart all servers with the new name.
+Changing this argument doesn't move any data. If the store can't find a table with the new name, it creates an empty one. To keep your data, stop every server, rename the table in Postgres, then restart all servers with the new name.
 :::
 
 ### Using your own tables

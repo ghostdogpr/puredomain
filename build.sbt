@@ -36,18 +36,15 @@ Global / excludeLintKeys += scmInfo
 lazy val testJvm    = taskKey[Unit]("Run the JVM tests outside the stores job.")
 lazy val testStores = taskKey[Unit]("Run the tests that share the runtime fixtures.")
 
-lazy val storeProjects = inProjects(runtimeTests, zioTests, oxTests)
-lazy val testIfJvm     = Def.taskIf {
-  if (platform.value == "jvm") (Test / test).toTask("").value: Unit
-  else ()
-}
+lazy val storeProjects  = inProjects(runtimeTests, zioTests, oxTests)
+lazy val otherPlatforms = inProjects(core.js(scala3Version), core.native(scala3Version))
 
 lazy val root = project
   .in(file("."))
   .settings(
     publish / skip := true,
-    testJvm        := Def.uncached(testIfJvm.all(ScopeFilter(inAnyProject -- storeProjects)).value: Unit),
-    testStores     := Def.uncached(testIfJvm.all(ScopeFilter(storeProjects)).value: Unit)
+    testJvm        := Def.uncached((Test / test).toTask("").all(ScopeFilter(inAnyProject -- storeProjects -- otherPlatforms)).value: Unit),
+    testStores     := Def.uncached((Test / test).toTask("").all(ScopeFilter(storeProjects)).value: Unit)
   )
   .autoAggregate
 
@@ -99,7 +96,6 @@ lazy val runtimeTests = project
   .settings(
     applicationSettings,
     libraryDependencies ++= Seq(
-      "org.scalameta"     %% "munit"                     % munitVersion          % Test,
       "org.postgresql"     % "postgresql"                % postgresqlVersion     % Test,
       "org.testcontainers" % "testcontainers-postgresql" % testcontainersVersion % Test,
       "com.zaxxer"         % "HikariCP"                  % hikariVersion         % Test
@@ -141,13 +137,12 @@ lazy val shopApp = project
   .settings(
     applicationSettings,
     libraryDependencies ++= Seq(
-      "com.softwaremill.sttp.client4" %% "core"                 % sttpVersion  % Test,
+      "com.softwaremill.sttp.client4" %% "core"                 % sttpVersion % Test,
       "com.softwaremill.sttp.tapir"   %% "tapir-jsoniter-scala" % tapirVersion,
       "com.zaxxer"                     % "HikariCP"             % hikariVersion,
       "org.postgresql"                 % "postgresql"           % postgresqlVersion,
       // Tapir and HikariCP log through SLF4J, which prints nothing without a logger.
-      "org.slf4j"                      % "slf4j-simple"         % slf4jVersion,
-      "org.scalameta"                 %% "munit"                % munitVersion % Test
+      "org.slf4j"                      % "slf4j-simple"         % slf4jVersion
     ),
     // ReadmeSpec reads examples/shop/README.md, so an incremental `test` wouldn't run it again when the file changes.
     Test / test := Def.uncached((Test / testFull).value)
@@ -184,8 +179,7 @@ lazy val airportApp = project
       "com.softwaremill.sttp.tapir"   %% "tapir-netty-server-sync" % tapirVersion,
       "com.zaxxer"                     % "HikariCP"                % hikariVersion,
       "org.postgresql"                 % "postgresql"              % postgresqlVersion,
-      "org.slf4j"                      % "slf4j-simple"            % slf4jVersion,
-      "org.scalameta"                 %% "munit"                   % munitVersion % Test
+      "org.slf4j"                      % "slf4j-simple"            % slf4jVersion
     ),
     run / fork  := true,
     // As in shopApp, for the README of the airport.
@@ -197,12 +191,9 @@ lazy val compileTests = project
   .dependsOn(testkit)
   .settings(applicationSettings)
   .settings(
-    libraryDependencies ++= Seq(
-      "org.scala-lang" %% "scala3-compiler" % scalaNextVersion % Test,
-      "org.scalameta"  %% "munit"           % munitVersion     % Test
-    ),
+    libraryDependencies += "org.scala-lang" %% "scala3-compiler" % scalaNextVersion % Test,
     // They share a compiler, which is single-threaded.
-    Test / testForkedParallel := false,
+    Test / testForkedParallel               := false,
     // Faster for such a short run.
     Test / javaOptions += "-XX:TieredStopAtLevel=1",
     // sbt 2 runs forked tests in a worker JVM whose `java.class.path` holds only the worker, so the build passes the
@@ -214,7 +205,7 @@ lazy val compileTests = project
     },
     // The harness compiles snippets against the library without referring to it, so an incremental `test` wouldn't run
     // it again when the library changes.
-    Test / test               := Def.uncached((Test / testFull).value)
+    Test / test                             := Def.uncached((Test / testFull).value)
   )
 
 lazy val commonSettings = Def.settings(
@@ -256,8 +247,9 @@ lazy val applicationSettings = Def.settings(
   commonSettings,
   runtimeSettings,
   testSettings,
-  publish / skip := true,
-  scalaVersion   := scalaNextVersion
+  publish / skip                         := true,
+  scalaVersion                           := scalaNextVersion,
+  libraryDependencies += "org.scalameta" %% "munit" % munitVersion % Test
 )
 
 lazy val testSettings = Def.settings(

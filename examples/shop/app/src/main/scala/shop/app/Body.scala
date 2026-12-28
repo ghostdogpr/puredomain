@@ -56,6 +56,7 @@ object Body {
   given delivery: JsonValueCodec[Delivery] = JsonCodecMaker.make(
     CodecMakerConfig
       .withDiscriminatorFieldName(Some("status"))
+      .withRequireDiscriminatorFirst(false)
       .withAdtLeafClassNameMapper(name => JsonCodecMaker.enforce_snake_case(JsonCodecMaker.simpleClassName(name)))
   )
 

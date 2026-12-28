@@ -13,9 +13,10 @@ import puredomain.runtime.Store.Key
 // The keys of all that a runtime stores. A group is a JSON array of what it is about, and an id is the JSON text of the
 // id of an instance or of the key of a view, so both stay readable.
 //
-// A store such as Postgres writes rows in the order of their groups, and saves a round trip if no row whose version it
-// checks comes after one that it changes. So the words that start the groups sort in the order in which the runtime
-// needs them: "aggregate", "command", "delivery", "task", then "work".
+// A store such as Postgres locks rows in the order of their groups, and saves a round trip if the rows whose versions it
+// checks come before the others, and if only the last of them can be new. So the words that start the groups sort in the
+// order in which the runtime needs them: "aggregate", "command", "delivery", "task", "value", "view page", "work command",
+// then "work". The rows that a write removes come last, so two folds of a value could deadlock if its pages came before it.
 private[puredomain] object Keys {
   private val Most = 500
 
@@ -57,13 +58,13 @@ private[puredomain] object Keys {
   def deliveries(task: List[String]): String             = group("delivery" :: task*)
   def tasks(task: List[String]): String                  = group("task" :: task*)
   def work(task: List[String], id: String): String       = group("work" :: task ::: List(id)*)
-  def values(view: String): String                       = group("view", view)
+  def values(view: String): String                       = group("value", view)
   def pages(view: String, first: Option[String]): String = group("view page" :: view :: first.toList*)
   def letters(policy: String): String                    = group("dead letter", policy)
 
   // The outcomes of the commands that the application sends, and those of the commands that a policy sends for a job.
   val Outcomes: String                                = group("command")
-  def outcomesOf(job: String): String                 = group("command", job)
+  def outcomesOf(job: String): String                 = group("work command", job)
   // How the ids of the outcomes of an instance start.
   def ownerOf(name: String, id: String): String       = join(name, short(id, Most / 5)).init + ","
   def outcome(owner: String, command: String): String = owner + short(join(command).tail, Most / 5)
@@ -84,5 +85,5 @@ private[puredomain] object Keys {
   // its name.
   def nameOf(part: AnyRef): String = NameTransformer.decode(part.getClass.getSimpleName.replaceFirst("(\\$\\d+)?\\$$", ""))
 
-  def versionOf(name: String, view: View[?, ?]): String = s"$name/${view.version}"
+  def versionOf(view: View[?, ?]): String = s"${nameOf(view)}/${view.version}"
 }

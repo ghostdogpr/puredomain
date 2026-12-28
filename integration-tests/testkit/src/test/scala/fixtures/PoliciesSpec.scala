@@ -109,6 +109,12 @@ class PoliciesSpec extends munit.FunSuite {
     runtime.send(Refund("ann", Refund.Command.Ask(5)))
     assertEquals(runtime.deadLetters.map(l => (l.error, l.attempts)), List(("java.lang.IllegalStateException: the bank is down", 1)))
     assertEquals(notices.keys.toList, Nil)
+
+    val asserting = new Transfers { def transfer(to: String, amount: Int)(using CallKey): String = throw new AssertionError("unexpected") }
+    val other     = TestRuntime(PayingOnce, asserting, notices)
+    intercept[AssertionError](other.send(Refund("ann", Refund.Command.Ask(5))))
+    other.advance(1.second)
+    assertEquals(other.deadLetters.map(l => (l.error, l.attempts)), List(("java.lang.AssertionError: unexpected", 1)))
   }
 
   test("an onFailure that fails is tried again with its own key and the default retries, then its event is a dead letter, whose replay runs on") {

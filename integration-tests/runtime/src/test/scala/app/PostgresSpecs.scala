@@ -2,6 +2,8 @@ package app
 
 import java.util.concurrent.TimeUnit.SECONDS
 
+import scala.concurrent.duration.*
+
 import com.augustnagro.magnum.{sql, SqlLiteral, Transactor}
 import fixtures.{Account, AccountId, Bank, Points}
 
@@ -34,11 +36,14 @@ class PostgresStoreSpec extends StoreSpec with Postgres {
   }
 
   test("a store with another name for its table creates it, with its indexes") {
-    val names = relations { dataSource =>
+    // Postgres cuts a name to 63 characters.
+    val long     = "t" * 70
+    val names    = relations { dataSource =>
       PostgresStore(dataSource): Unit
-      PostgresStore(dataSource, rows = "Tbl\"Row.s"): Unit
+      List("Tbl\"Row.s", long, long).foreach(name => PostgresStore(dataSource, rows = name): Unit)
     }
-    assertEquals(names, Set("puredomain_rows", "Tbl\"Row.s").flatMap(name => Set("", "_pkey", "_ready", "_due").map(name + _)))
+    val suffixes = Set("", "_pkey", "_group_ready_idx", "_group_due_idx")
+    assertEquals(names, Set("puredomain_rows", "Tbl\"Row.s", long).flatMap(name => suffixes.map(suffix => name.take(63 - suffix.length) + suffix)))
   }
 
   for ((what, put) <- List(("checks", Map.empty[Key, String]), ("changes", Map(Key("1", "1") -> "3"))))
@@ -59,6 +64,23 @@ class PostgresStoreSpec extends StoreSpec with Postgres {
       assert(store.write(expect = Map(key -> 0L), put = Map(key -> "5")))
       assertEquals(store.get(Set(key)), Map(key -> Row(1L, "5")))
     }
+
+  test("a write that waited for a change of the times of a row still finds the version that it expects") {
+    val pool   = newPool()
+    val keys   = List(Key("1", "1"), Key("2", "1"))
+    val store  = newStore(pool)
+    assert(store.write(put = keys.map(_ -> "2").toMap))
+    val table  = SqlLiteral(s"\"${tableName.replace("\"", "\"\"")}\"")
+    val isDone = Transactor(pool).transact {
+      sql"""UPDATE $table SET held = 1, due = 1 WHERE "group" = '1'""".update.run(): Unit
+      val isDone = start(store.write(expect = keys.map(_ -> 1L).toMap, put = keys.map(_ -> "3").toMap)).result
+      waiterOf(sql"SELECT pg_backend_pid()".query[Int].run().head): Unit
+      isDone
+    }
+    assertEquals(isDone.get(10, SECONDS), true)
+    assertEquals(store.get(keys.toSet), keys.map(_ -> Row(2L, "3")).toMap)
+    assertEquals(store.take(Set("1"), 1.minute, limit = 1), Vector(keys.head -> Row(3L, "3")))
+  }
 }
 
 // A name that Postgres would change or refuse without quotes.

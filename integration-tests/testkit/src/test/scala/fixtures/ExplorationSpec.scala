@@ -205,6 +205,13 @@ class ExplorationSpec extends munit.FunSuite {
     )
   }
 
+  test("exploring reports a command that was never accepted, even if one of another group has its name") {
+    assertEquals(
+      Basket.explore().summary,
+      "Basket a: reached 2 states with the supplied samples. No new states after 1 command. Never accepted: Add."
+    )
+  }
+
   test("exploring a state machine reports the states and transitions that the samples never reached") {
     assertNoDiff(
       Order.explore(maxStates = 20).summary,
@@ -537,6 +544,21 @@ object Gallery extends Aggregate[String, Unit] {
 
   def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
     case Command.Hang(picture) => update(_ => picture.pixels)
+  }
+}
+
+object Basket extends Aggregate[String, Unit] {
+  type State = Boolean
+
+  sealed trait Command[+E, +A]
+  enum Items[+E, +A]   extends Command[E, A] { case Add extends Items[Nothing, Unit]              }
+  enum Coupons[+E, +A] extends Command[E, A] { case Add(code: String) extends Coupons[Unit, Unit] }
+
+  def initial: State = false
+
+  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
+    case Items.Add         => update(_ => true)
+    case Coupons.Add(code) => ensure(code == "WELCOME10", ())
   }
 }
 

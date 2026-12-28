@@ -20,16 +20,16 @@ function vectorOf(latitude: number, longitude: number): Vector {
   return [Math.cos(lat) * Math.sin(lon), Math.sin(lat), Math.cos(lat) * Math.cos(lon)]
 }
 
-function dotsOfLand(): Float32Array {
+function dotsOfLand(): Vector[] {
   const bytes = Uint8Array.from(atob(land), character => character.charCodeAt(0))
-  const dots: number[] = []
+  const dots: Vector[] = []
   let bit = 0
   for (let latitude = -58; latitude <= 84; latitude += 1.5) {
     const count = Math.round((360 * Math.cos(latitude * radians)) / 1.5)
     for (let i = 0; i < count; i++, bit++)
-      if (((bytes[bit >> 3] ?? 0) >> (bit & 7)) & 1) dots.push(...vectorOf(latitude, -180 + (360 * i) / count))
+      if (((bytes[bit >> 3] ?? 0) >> (bit & 7)) & 1) dots.push(vectorOf(latitude, -180 + (360 * i) / count))
   }
-  return Float32Array.from(dots)
+  return dots
 }
 
 // Where the sun is overhead, to the degree.
@@ -40,9 +40,9 @@ function sunAt(time: number): Vector {
   return vectorOf(-23.4 * Math.cos(((day + 10) * 2 * Math.PI) / 365), (12 - hours) * 15)
 }
 
-function angleBetween(a: Vector, b: Vector): number {
-  return Math.acos(Math.min(1, Math.max(-1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2])))
-}
+const product = (a: Vector, b: Vector): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+const angleBetween = (a: Vector, b: Vector): number => Math.acos(Math.min(1, Math.max(-1, product(a, b))))
 
 // The point of the route at `t`, from 0 at the hub to 1 at the destination, above the ground.
 function routeAt(from: Vector, to: Vector, angle: number, t: number): Vector {
@@ -120,7 +120,7 @@ export class Globe {
     }
 
     this.#drawSphere(x, y, radius, appear)
-    this.#drawLand(x, y, radius, appear, [sinLat, cosLat, sinLon, cosLon])
+    this.#drawLand(project, radius, appear)
     if (this.airport.board) this.#drawRoutes(this.airport.board, project, x, y, radius, time)
   }
 
@@ -166,24 +166,18 @@ export class Globe {
     context.stroke()
   }
 
-  #drawLand(x: number, y: number, radius: number, appear: number, [sinLat, cosLat, sinLon, cosLon]: [number, number, number, number]): void {
+  #drawLand(project: (point: Vector) => Vector, radius: number, appear: number): void {
     const context = this.#context
-    const dots = this.#dots
     const sun = sunAt(this.airport.now())
     const size = Math.max(1.3, radius / 170)
-    const shown = dots.length * appear
     context.fillStyle = '#f3e4c4'
-    for (let i = 0; i < shown; i += 3) {
-      const vx = dots[i] ?? 0
-      const vy = dots[i + 1] ?? 0
-      const vz = dots[i + 2] ?? 0
-      const depth = vx * sinLon + vz * cosLon
-      const front = vy * sinLat + depth * cosLat
+    for (const dot of this.#dots.slice(0, Math.ceil(this.#dots.length * appear))) {
+      const [x, y, front] = project(dot)
       if (front <= 0.02) continue
-      const daylight = Math.min(1, Math.max(0, (vx * sun[0] + vy * sun[1] + vz * sun[2] + 0.12) * 3))
+      const daylight = Math.min(1, Math.max(0, (product(dot, sun) + 0.12) * 3))
       context.globalAlpha = (0.2 + 0.62 * daylight) * Math.min(1, front * 2.4)
-      const dot = size * (0.55 + 0.45 * front)
-      context.fillRect(x + radius * (vx * cosLon - vz * sinLon) - dot / 2, y - radius * (vy * cosLat - depth * sinLat) - dot / 2, dot, dot)
+      const width = size * (0.55 + 0.45 * front)
+      context.fillRect(x - width / 2, y - width / 2, width, width)
     }
     context.globalAlpha = 1
   }

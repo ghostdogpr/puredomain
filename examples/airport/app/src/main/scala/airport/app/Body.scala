@@ -31,7 +31,7 @@ object Body {
   given seat: JsonValueCodec[Seat]                          = JsonCodecMaker.make
   given sky: JsonValueCodec[Sky]                            = JsonCodecMaker.makeWithoutDiscriminator
   given status: JsonValueCodec[Status]                      = JsonCodecMaker.makeWithoutDiscriminator
-  given board: JsonValueCodec[Board]                        = JsonCodecMaker.make(CodecMakerConfig.withInlineOneValueClasses(true))
+  given board: JsonValueCodec[Board]                        = JsonCodecMaker.make(CodecMakerConfig.withInlineOneValueClasses(true).withTransientEmpty(false))
   given flight: JsonValueCodec[Flight]                      = JsonCodecMaker.make(CodecMakerConfig.withDiscriminatorFieldName(Some("state")))
   given notifications: JsonValueCodec[Vector[Notification]] = JsonCodecMaker.make
 

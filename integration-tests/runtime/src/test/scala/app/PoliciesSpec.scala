@@ -734,7 +734,6 @@ abstract class PoliciesSpec extends RuntimeSuite {
         gate.waitUntilReached()
         sender.delete(Refund, "ann")
         gate.open()
-        // It handles this event once it is done with the other one.
         sender.send(Refund("ann", Ask(20)))
         eventually(sender.query(Refund.transfers("ann")), List("t-ann-20"))
         eventually(node.outcomes, 0)

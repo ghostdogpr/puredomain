@@ -55,12 +55,13 @@ final private[runtime] class Rebuild(store: Store, view: Formats.View[?, ?], sou
   }
 
   def run(store: Store, lease: Leases#Lease): Unit = {
-    val claim   = lease.accept()
+    val claim   = lease.claim
     // Starts from the newest one, or it could follow the new instances forever. The first page also has all the states that
     // are only in a table of the application, whose version is 0.
     val lines   = store.list(instances, Records.pass.decode(claim.text).last, isReversed = true, Task.Most)
+    val done    = lines.map(_._2.text).grouped(Task.Most).flatMap(task.withoutEntries(store, _)).toSet
     lease.proceed()
-    lines.foreach((rank, row) => foldOne(row.text, rank, lease))
+    lines.foreach((rank, row) => if (!done(row.text)) foldOne(row.text, rank, lease))
     val isOver  = lines.count(_._2.version > 0) < Task.Most
     val removal =
       if (isOver && hasStates && claim.key == second) changeAdditions(store.get(Set(additions)))(_.filterNot(_.task == task.names))

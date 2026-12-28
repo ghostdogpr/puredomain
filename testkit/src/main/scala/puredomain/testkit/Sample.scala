@@ -28,6 +28,9 @@ final class Sample[A] private (
     * The samples before `check` and `explore` add extra values for numbers in commands.
     */
   def values: List[A] = choose(Coverage.All, _ => Nil)
+
+  private def in(part: Int): Sample[A] =
+    new Sample(first, (coverage, others) => choose(coverage, place => others(part :: place)), templates.map(_.in(part)))
 }
 
 object Sample {
@@ -66,21 +69,17 @@ object Sample {
     )
 
   @publicInBinary private[testkit] def sum[A](first: Sample[? <: A], more: List[Sample[? <: A]]): Sample[A] = {
-    val cases = (first :: more).zipWithIndex
-    new Sample(
-      first.first,
-      (coverage, others) => cases.flatMap((sample, i) => sample.choose(coverage, place => others(i :: place))),
-      cases.flatMap((sample, i) => sample.templates.map(_.in(i)))
-    )
+    val cases = (first :: more).zipWithIndex.map(_.in(_))
+    new Sample(first.first, (coverage, others) => cases.flatMap(_.choose(coverage, others)), cases.flatMap(_.templates))
   }
 
   @publicInBinary private[testkit] def product[A](samples: List[Sample[?]], make: Product -> A): Sample[A] = {
-    val fields                                                 = samples.zipWithIndex
+    val fields                                                 = samples.zipWithIndex.map(_.in(_))
     def build(values: List[Any])                               = make(Tuple.fromArray(values.toArray))
     def accept(values: List[Any]): Option[A]                   = Try(build(values)).toOption
-    val templates                                              = Combinations.of(samples.map(_.templates), Coverage.Each)(Template.product(_)(accept))
+    val templates                                              = Combinations.of(fields.map(_.templates), Coverage.Each)(Template.product(_)(accept))
     def all(coverage: Coverage, others: Place => List[BigInt]) =
-      Combinations.of(fields.map((sample, i) => sample.choose(coverage, place => others(i :: place))), coverage)(accept)
+      Combinations.of(fields.map(_.choose(coverage, others)), coverage)(accept)
 
     val first = all(Coverage.All, _ => Nil).headOption.orElse(templates.headOption.map(_.value)).getOrElse(build(samples.map(_.first)))
     new Sample(

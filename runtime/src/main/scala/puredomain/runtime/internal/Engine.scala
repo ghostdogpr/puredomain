@@ -26,9 +26,8 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
   private val problems = Members.problems(model, capabilities)
   if (problems.nonEmpty) throw new IllegalArgumentException(problems.mkString("\n"))
 
-  private val policies   = model.policies.map(entryOf(formats.policies)(_.policy, _))
   private val background = new Background
-  private val letters    = new DeadLetters(store, policies.map(_.name), clock)
+  private val letters    = new DeadLetters(store, model.policies.map(Keys.nameOf), clock)
   private val queues     = new Queues
   private val values     = model.subscribers.collect {
     case view: View[?, ?] => new ViewValues(entryOf(formats.views)(_.view, view), store, queues)
@@ -40,7 +39,7 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
   private def openInstances[C, I, S, Ev, Cmd](one: Formats.Aggregate[C, I, S, Ev, Cmd]): Instances[?] = {
     def reads(subscriber: Subscriber) = subscriber.on.all.exists(_.aggregate eq one.aggregate)
     val folds                         = values.filter(value => reads(value.view)).map(value => new value.Reader(one))
-    val jobs                          = policies.filter(format => reads(format.policy)).map(new Jobs(_, one, this, letters, background, isTest))
+    val jobs                          = model.policies.filter(reads).map(new Jobs(_, one, this, letters, background, isTest))
     new Instances[one.aggregate.type](one.aggregate)(store, one, folds, jobs, letters, background, queues, clock, lease, isTest)
   }
 
@@ -57,13 +56,13 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
   private val works                    = tasks ++ rebuilds.flatMap(_.passes)
   private val leases                   = new Leases(works, store, background, clock, lease, isTest)
 
-  def groups: Set[String] = works.keySet
-
-  def send[E, A](request: Request[?, E, A], context: request.aggregate.Context): Either[E, A] =
-    recipientOf(request.aggregate).send(request, context, _ => None)
-
-  def send[E, A](request: Request[?, E, A], context: request.aggregate.Context, id: String): Either[E, A] =
-    recipientOf(request.aggregate).send(request, context, owner => Some(CommandId(id, Key(Keys.Outcomes, Keys.outcome(owner, id)), keepOutcomes)))
+  def send[E, A](request: Request[?, E, A], context: request.aggregate.Context, id: String | None.type): Either[E, A] = {
+    def commandId(owner: => String): Option[CommandId] = id match {
+      case id: String => Some(CommandId(id, Key(Keys.Outcomes, Keys.outcome(owner, id)), keepOutcomes))
+      case None       => None
+    }
+    recipientOf(request.aggregate).send(request, context, commandId(_))
+  }
 
   def query[E, A](query: Query[?, E, A], context: query.aggregate.Context): Either[E, A] = {
     val instances = instancesOf(query.aggregate)
@@ -141,10 +140,6 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
 }
 
 private[puredomain] object Engine {
-  type ForModel[M <: Model[?, ?]] = M match {
-    case Model[g, w] => Engine[g, w]
-  }
-
   // How long a runtime keeps a task without renewing its lease. After that, any runtime can take the task again.
   private val Lease = 10.seconds
   // How long to wait when no task is due, and when the store fails.

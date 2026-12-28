@@ -13,19 +13,19 @@ import puredomain.runtime.internal.Records.{GiveUp, Job, Letter}
 // Handles the events of one aggregate for one policy. After a failure or a crash, a job runs again from the start with
 // the same keys, and the later events of the same instance wait for it.
 final private[runtime] class Jobs[I, Ev](
-  format: Formats.Policy,
+  policy: Policy[?],
   source: Formats.Aggregate[?, I, ?, Ev, ?],
   engine: Engine[?, ?],
   letters: DeadLetters,
   background: Background,
   isTest: Boolean
 ) {
-  import format.{name, policy}
+  private val name      = Keys.nameOf(policy)
   private val on        = source.handlers(policy.on)
   private val onFailure = source.handlers(policy.onFailure)
 
   val task: Task =
-    new Task(policy, List("policy", name, source.name), limit = 1, isMarked = true)(
+    new Task(policy, List("policy", name, source.name), isMarked = true)(
       id => s"$name's handling of an event of ${source.name} $id",
       text => Records.job.decode(text).time
     )(handle)
@@ -59,7 +59,15 @@ final private[runtime] class Jobs[I, Ev](
       if (giveUp.nonEmpty || !isLast) handle(first)
       else if (Decider.attempt(matches((id, event))) == Success(false)) complete(first)
       // It gives up before its last attempt, so that this attempt never runs twice, even after a crash.
-      else first.giveUp(lease, attempt, "The last attempt was interrupted.").foreach(handle)
+      else
+        first.giveUp(lease, attempt, "The last attempt was interrupted.").foreach { turn =>
+          try handle(turn)
+          catch {
+            case error: AssertionError =>
+              turn.giveUp(lease, attempt, repair(error.toString)): Unit
+              throw error
+          }
+        }
 
     // When the store fails, the exception leaves the job to its lease, and it is taken again. When a send is refused
     // because another command has its number, the policy gives up at once, since trying again changes nothing. In

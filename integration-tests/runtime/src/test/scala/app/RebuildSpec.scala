@@ -48,7 +48,7 @@ abstract class RebuildSpec extends RuntimeSuite {
     val after   = Runtime(Newer.Model, b)
     useRuntimes(after) {
       eventually(members.map(member => filled(after.read(Newer.Earnings(member)))).distinct, List(Some(earned(1 to 2))))
-      assertEquals(b.calls { case Call.Read => }, 50)
+      assertEquals(b.calls { case Call.Read => }, 30)
       assertEquals(b.calls { case Call.Finish(_) => }, 30)
     }
   }

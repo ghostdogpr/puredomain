@@ -21,7 +21,7 @@ object Combinations {
       val entries    = fields.zipWithIndex.map((field, i) => field.zipWithIndex.map((value, j) => (value, i + j * fields.size)))
       val random     = new Random(0)
       val candidates =
-        rows(entries, fields.map(_.size).max)(identity) :::
+        rows(entries, fields.map(_.size).maxOption.getOrElse(0))(identity) :::
           byRank(entries).take(maxCandidates / 4).toList :::
           rows(entries, maxCandidates / 4)(random.shuffle(_))
       val groups     = mutable.HashMap.empty[List[Int], Int]

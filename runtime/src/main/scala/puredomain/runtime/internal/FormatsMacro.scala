@@ -138,7 +138,6 @@ object FormatsMacro {
           '{
             new Formats.Aggregate[context, id, state, ev, command](
               $itself,
-              ${ Expr(name) },
               $contexts,
               $ids,
               $states,
@@ -157,7 +156,6 @@ object FormatsMacro {
             val outcome = $each
             new Formats.Transaction[command](
               ${ Ref(one).asExprOf[Transaction[?] { type Command = command }] },
-              ${ Expr(one.name) },
               ${ format[command](s"${one.name}'s Command") },
               _ => outcome
             )
@@ -176,7 +174,7 @@ object FormatsMacro {
             case _                  => ('{ (_: key) => None }, none[First[key]])
           }
           val values         = format[value](s"${one.name}'s values")
-          '{ new Formats.View[key, value](${ Ref(one).asExprOf[View[key, value]] }, ${ Expr(one.name) }, $keys, $first, $group, $values) }
+          '{ new Formats.View[key, value](${ Ref(one).asExprOf[View[key, value]] }, $keys, $first, $group, $values) }
       }
 
     val (transactions, aggregates) = Members.objects(TypeRepr.of[G])(abortUnknown).partition(_.termRef <:< TypeRepr.of[Transaction[?]])
@@ -195,8 +193,7 @@ object FormatsMacro {
       new Formats[G, W](
         ${ Expr.ofList(aggregates.filter(isStatic).map(aggregate)) },
         ${ Expr.ofList(transactions.filter(isStatic).map(transaction)) },
-        ${ Expr.ofList(views.filter(isStatic).map(view)) },
-        ${ Expr.ofList(policies.filter(isStatic).map(one => '{ new Formats.Policy(${ Ref(one).asExprOf[Policy[?]] }, ${ Expr(one.name) }) })) }
+        ${ Expr.ofList(views.filter(isStatic).map(view)) }
       )
     }
     if (problems.nonEmpty) report.errorAndAbort(problems.reverse.distinct.mkString("This model can't be stored:\n- ", "\n- ", ""))

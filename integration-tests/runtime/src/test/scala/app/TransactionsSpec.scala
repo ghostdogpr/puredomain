@@ -198,7 +198,7 @@ abstract class TransactionsSpec extends RuntimeSuite {
     }
   }
 
-  test("a transaction that catches a failure of the store saves nothing") {
+  test("a transaction that catches a failure of the store or of a codec saves nothing") {
     val store = newStore()
     val bank  = Runtime(Banks, store)
     useRuntimes(bank) {
@@ -206,6 +206,8 @@ abstract class TransactionsSpec extends RuntimeSuite {
       Abort(bank.send(Account(bob, Command.Deposit(1)))): Unit
       store.before = { case Call.Get => throw new IOException("connection refused") }
       intercept[StoreFailure](Abort(bank.send(Careless(bob, alice)))): Unit
+      store.before = PartialFunction.empty
+      intercept[CodecFailure](Abort(bank.send(Careless(bob, AccountId("\ud83d"))))): Unit
       assertEquals(store.calls { case Call.Write => }, 1)
     }
   }
