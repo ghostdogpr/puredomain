@@ -65,6 +65,12 @@ abstract class StoreSpec extends RuntimeSuite {
     assert(store.write(expect = Map(one -> 2L)))
     assert(!store.write(expect = Map(one -> 1L)))
     assert(store.write())
+    def change(expect: (Key, Long)*)    = store.write(expect.toMap, put = expect.map((key, _) => key -> "3").toMap, schedule = Map(first -> now))
+    assert(!change(first -> 1L, one -> 1L))
+    assert(!change(first -> 1L, one -> 2L, two -> 0L))
+    assertEquals(store.get(Set(first, one, two)), Map(first -> Row(1L, "1"), one -> Row(2L, "2"), two -> Row(1L, "2")))
+    assert(change(first -> 1L, one -> 2L, last -> 0L))
+    assertEquals(store.get(Set(first, one, last)), Map(first -> Row(2L, "3"), one -> Row(3L, "3"), last -> Row(1L, "3")))
   }
 
   test("a put adds 1 to the version and keeps the times, and a change of the times keeps the text and the version") {
@@ -242,6 +248,11 @@ abstract class StoreSpec extends RuntimeSuite {
     // A row that isn't due can be held too.
     set(never, Schedule.Hold(1.hour), now)
     assertEquals(takeOne, None)
+    val last                    = key("last")
+    schedule(store, two, never)
+    schedule(store, last, Schedule.Hold(1.hour), now)
+    assertEquals(store.get(Set(two, last)), Map(two -> Row(1L, ""), last -> Row(1L, "")))
+    assertEquals(take(store, two, last)(), None)
   }
 
   test("a row that is always late doesn't hold the others back") {

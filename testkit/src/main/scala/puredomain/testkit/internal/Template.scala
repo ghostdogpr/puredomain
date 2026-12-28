@@ -30,13 +30,11 @@ object Template {
         Combinations.byRank(numbers.map(n => (n.start :: n.simple).distinct)).take(maxCombinations)
     }
 
-  def product[A](parts: List[Template[Any]])(build: List[Any] -> Option[A]): Option[Template[A]] = {
-    val fields = parts.zipWithIndex.map(_.in(_))
-    Template(fields.flatMap(_.numbers)) { values =>
-      val args = fields.flatMap(_.make(values))
-      Option.when(args.size == fields.size)(args).flatMap(build)
+  def product[A](parts: List[Template[Any]])(build: List[Any] -> Option[A]): Option[Template[A]] =
+    Template(parts.flatMap(_.numbers)) { values =>
+      val args = parts.flatMap(_.make(values))
+      Option.when(args.size == parts.size)(args).flatMap(build)
     }
-  }
 }
 
 final case class Number(place: Place, start: BigInt, min: BigInt, max: BigInt) {

@@ -12,11 +12,6 @@ import puredomain.internal.TransitionTrees.{peel, transitions}
 // compile error at the user's line.
 private[puredomain] object MachineReader {
 
-  private enum Family(val label: String) {
-    case States   extends Family("states")
-    case Commands extends Family("commands")
-  }
-
   final class Reader[S: Type, C: Type, E: Type](using val q: Quotes) {
     import q.reflect.*
 
@@ -47,7 +42,7 @@ private[puredomain] object MachineReader {
     private def isGrouping(symbol: Symbol): Boolean =
       symbol.flags.is(Flags.Sealed) && (symbol.flags.is(Flags.Abstract) || symbol.flags.is(Flags.Trait))
 
-    private def casesOf(t: TypeRepr, family: Family): List[Case] = {
+    private def casesOf(t: TypeRepr, family: String): List[Case] = {
       // Phase[Draft] doesn't have the cases of Phase[A] that extend Phase[Paid].
       def isPossible(c: Case): Boolean       = t.dealias match {
         case applied: AppliedType => c.tpe <:< applied || (c.tpe.typeArgs.nonEmpty && applies(c, applied))
@@ -57,18 +52,18 @@ private[puredomain] object MachineReader {
         // A sealed type with a local or anonymous subclass lists itself as a child.
         if (c == symbol)
           report.errorAndAbort(
-            s"A local or anonymous class extends ${c.name}, so its ${family.label} aren't all known: declare each as a case.",
+            s"A local or anonymous class extends ${c.name}, so its $family aren't all known: declare each as a case.",
             position(c)
           )
         else if (isGrouping(c)) leaves(c)
         else if (c.isClassDef && c.flags.is(Flags.Sealed))
           report.errorAndAbort(
-            s"${c.name} must be abstract or final, so that each of the ${family.label} is one case.",
+            s"${c.name} must be abstract or final, so that each of the $family is one case.",
             position(c)
           )
         else if (c.flags.is(Flags.Trait))
           report.errorAndAbort(
-            s"${c.name} must be sealed, so that each of the ${family.label} is one case.",
+            s"${c.name} must be sealed, so that each of the $family is one case.",
             position(c)
           )
         else List(caseOf(c, t.dealias))
@@ -76,7 +71,7 @@ private[puredomain] object MachineReader {
       val symbol                             = t.dealias.typeSymbol
       if (!isGrouping(symbol) && !symbol.flags.is(Flags.Enum))
         report.errorAndAbort(
-          s"${show(t)} must be an enum, a sealed trait or a sealed abstract class, so that its ${family.label} are known.",
+          s"${show(t)} must be an enum, a sealed trait or a sealed abstract class, so that its $family are known.",
           position(symbol)
         )
       // A case under two sealed groups is reached twice.
@@ -84,27 +79,22 @@ private[puredomain] object MachineReader {
       cases.foreach { c =>
         cases.find(d => d.symbol != c.symbol && c.tpe <:< d.tpe).foreach { d =>
           report.errorAndAbort(
-            s"${c.name} extends ${d.name}, another of the ${family.label}, so that a value of it would be both: each of the ${family.label} must be one case.",
+            s"${c.name} extends ${d.name}, another of the $family, so that a value of it would be both: each of the $family must be one case.",
             position(c.symbol)
           )
         }
       }
-      cases
-    }
-
-    private def distinctCases(cases: List[Case], family: Family): List[Case] = {
-      val each = cases.foldLeft(List.empty[Case])((kept, c) => if (kept.exists(_.tpe =:= c.tpe)) kept else kept :+ c)
-      each.groupBy(_.name).values.flatMap(_.distinctBy(_.symbol).drop(1)).foreach { c =>
+      cases.groupBy(_.name).values.flatMap(_.drop(1)).foreach { c =>
         report.error(
-          s"Another of the ${family.label} is named ${c.name}: give it another name, since the graph names them.",
+          s"Another of the $family is named ${c.name}: give it another name, since the graph names them.",
           position(c.symbol)
         )
       }
-      each
+      cases
     }
 
-    private val states: List[Case]   = distinctCases(casesOf(TypeRepr.of[S], Family.States), Family.States)
-    private val commands: List[Case] = distinctCases(casesOf(TypeRepr.of[C], Family.Commands), Family.Commands)
+    private val states: List[Case]   = casesOf(TypeRepr.of[S], "states")
+    private val commands: List[Case] = casesOf(TypeRepr.of[C], "commands")
 
     private def within(all: List[Case], t: TypeRepr): List[Case] =
       union(t).flatMap(d => all.filter(c => c.tpe <:< d || d <:< c.tpe || applies(c, d))).distinct
@@ -130,13 +120,15 @@ private[puredomain] object MachineReader {
 
     // An expression inlined from an inline method is reported at the user's call.
     private def leaves(t: Term, call: Option[Position] = None): List[Leaf] = t match {
-      case _ if t.tpe <:< TypeRepr.of[Nothing] => Nil
-      case Inlined(None, _, body)              => leaves(body)
-      case Inlined(Some(_), _, body)           => leaves(body, call.orElse(Some(t.pos)))
-      case Block(_, e)                         => leaves(e, call)
-      case If(_, a, b)                         => leaves(a, call) ++ leaves(b, call)
-      case Match(_, cs)                        => cs.flatMap(c => leaves(c.rhs, call))
-      case _                                   => List((term = t, at = call.getOrElse(t.pos)))
+      case _ if t.tpe <:< TypeRepr.of[Nothing]           => Nil
+      case Inlined(None, _, body)                        => leaves(body)
+      case Inlined(Some(_), _, body)                     => leaves(body, call.orElse(Some(t.pos)))
+      case Block(_, e)                                   => leaves(e, call)
+      case If(_, a, b)                                   => leaves(a, call) ++ leaves(b, call)
+      case Match(_, cs)                                  => cs.flatMap(c => leaves(c.rhs, call))
+      case Try(body, cs, _)                              => leaves(body, call) ++ cs.flatMap(c => leaves(c.rhs, call))
+      case Typed(e, _) if TypeRepr.of[S] <:< t.tpe.widen => leaves(e, call)
+      case _                                             => List((term = t, at = call.getOrElse(t.pos)))
     }
 
     private type Leaf = (term: Term, at: Position)

@@ -62,15 +62,19 @@ final class PostgresStore private (transactor: Transactor, rows: SqlLiteral, tab
     def isChange(key: Key) = put.contains(key) || schedule.contains(key) || remove.contains(key)
     // Every write locks its rows in the same order, so that two of them don't deadlock.
     val keys               = (expect.keySet ++ put.keySet ++ schedule.keySet).toList.sortBy(key => (key.group, key.id))
-    val steps: List[Part]  = keys.map(key => Part.Step(stepOf(key, expect.get(key), texts.get(key), remove.contains(key), schedule.get(key))))
     // They wait for the other rows. In a single statement, they miss a row that another write inserts while this one waits
     // for a lock. The runtime then always expects the version of a row that this other write changes.
     val removals           = (remove -- expect.keySet).groupMap(_.group)(_.id).toList.map(Part.Removal(_, _))
-    val parts              = steps ++ removals
-    // A single statement can commit by itself if a conflict leaves nothing to roll back, which saves a round trip. This is
-    // the case when it expects no version after its first change.
-    val isAlone            = put.keys.forall(key => !appTables.isUsed(key.group)) && parts.size <= MostParts &&
-      keys.dropWhile(!isChange(_)).drop(1).forall(!expect.contains(_))
+    // A single statement can commit by itself if a conflict leaves nothing to roll back, which saves a round trip. So it
+    // only locks the rows that come before the last one that it expects, and changes them at the end.
+    val checks             = keys.take(keys.lastIndexWhere(expect.contains))
+    val isAlone            = put.keys.forall(key => !appTables.isUsed(key.group)) &&
+      keys.size + checks.count(isChange) + removals.size <= MostParts && checks.forall(expect.get(_).exists(_ > 0))
+    val locks: List[Key]   = if (isAlone) checks else Nil
+    def change(key: Key)   = Part.Step(stepOf(key, expect.get(key), texts.get(key), remove.contains(key), schedule.get(key)))
+    val parts: List[Part]  =
+      locks.map(key => Part.Step(stepOf(key, expect.get(key), None, isRemoved = false, None))) ++
+        (keys.drop(locks.size) ++ locks.filter(isChange)).map(change) ++ removals
     // The commit is included, since it checks the deferred constraints.
     try
       if (isAlone) single.connect(run(parts))
@@ -110,8 +114,8 @@ final class PostgresStore private (transactor: Transactor, rows: SqlLiteral, tab
     val changes                 = (text.map(text => sql"version = r.version + 1, text = $text") ++ times.map(_.changes)).reduceOption((a, b) => sql"$a, $b")
     def where(version: Long)    = sql"""r."group" = ${key.group} AND r.id = ${key.id} AND r.version = $version AND $follows"""
     def insert(otherwise: Frag) =
-      sql"""INSERT INTO $rows AS r ("group", id, version, text, due, ready)
-            SELECT ${key.group}, ${key.id}, 1, ${text.getOrElse("")}, ${times.fold(Null)(_.due)}, ${times.fold(Null)(_.ready)}
+      sql"""INSERT INTO $rows AS r ("group", id, version, text, due, held)
+            SELECT ${key.group}, ${key.id}, 1, ${text.getOrElse("")}, ${times.fold(Null)(_.due)}, ${times.fold(Null)(_.held)}
             WHERE $follows ON CONFLICT ("group", id) DO $otherwise RETURNING 1"""
     (expect, changes) match {
       case (Some(0), _)                    => insert(sql"NOTHING")
@@ -123,20 +127,14 @@ final class PostgresStore private (transactor: Transactor, rows: SqlLiteral, tab
   }
 
   // The times of a new row, and what changes in the times of another one. `least` and `greatest` ignore NULL.
-  private def timesOf(schedule: Schedule): (due: Frag, ready: Frag, changes: Frag) = {
+  private def timesOf(schedule: Schedule): (due: Frag, held: Frag, changes: Frag) = {
     def endOf(delay: FiniteDuration) = sql"$Now + ${delay.toMillis}"
     schedule match {
-      case Schedule.Wake(delay)      =>
-        val end = endOf(delay)
-        (end, end, sql"due = least(r.due, $end), ready = greatest(least(r.ready, $end), r.held)")
-      case Schedule.Set(Some(delay)) =>
-        val end = endOf(delay)
-        // Never ready before now, so that a row that is late again and again doesn't hold the others back.
-        (end, sql"greatest($end, $Now)", sql"due = greatest(r.due, $end), held = NULL, ready = greatest(r.due, $end, $Now)")
-      case Schedule.Set(None)        => (Null, Null, sql"due = NULL, held = NULL, ready = NULL")
-      case Schedule.Hold(delay)      =>
-        val end = endOf(delay)
-        (Null, Null, sql"held = $end, ready = CASE WHEN r.due IS NOT NULL THEN greatest(r.due, $end) END")
+      case Schedule.Wake(delay)      => (endOf(delay), Null, sql"due = least(r.due, ${endOf(delay)})")
+      // Held until now, so that a row that is late again and again isn't ready before the others.
+      case Schedule.Set(Some(delay)) => (endOf(delay), Now, sql"due = greatest(r.due, ${endOf(delay)}), held = $Now")
+      case Schedule.Set(None)        => (Null, Null, sql"due = NULL, held = NULL")
+      case Schedule.Hold(delay)      => (Null, endOf(delay), sql"held = ${endOf(delay)}")
     }
   }
 
@@ -145,7 +143,7 @@ final class PostgresStore private (transactor: Transactor, rows: SqlLiteral, tab
   // once, since it would lock other rows each time.
   def take(groups: Set[String], lease: FiniteDuration, limit: Int): Vector[(Key, Row)] = attempt {
     single.connect {
-      sql"""UPDATE $rows SET held = $Now + ${lease.toMillis}, ready = $Now + ${lease.toMillis}, version = version + 1
+      sql"""UPDATE $rows SET held = $Now + ${lease.toMillis}, version = version + 1
             WHERE ctid = ANY (ARRAY(
               SELECT place FROM json_array_elements_text(${Texts.encode(Random.shuffle(groups.toList))}::json) AS groups (candidate)
               CROSS JOIN LATERAL (
@@ -175,8 +173,7 @@ object PostgresStore {
     * blocks the calling thread, so wrap it in `ZIO.attemptBlocking` with ZIO.
     *
     * `rows` is the name of the table, used exactly as given, case included. Another name makes a new, empty table. To keep
-    * the data of an application when the name changes, first stop its nodes, then rename the table and its indexes. Each
-    * index has the name of the table followed by a suffix, such as `_ready`.
+    * the data of an application when the name changes, first stop its nodes, then rename the table.
     *
     * `tables` are those of the application, for the aggregates and the views that it keeps in its own ones. What the
     * store has already saved as JSON moves there when it next changes. Stop the nodes that run without a table before

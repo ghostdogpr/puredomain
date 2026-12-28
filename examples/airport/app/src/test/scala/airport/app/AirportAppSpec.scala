@@ -4,6 +4,7 @@ import scala.annotation.tailrec
 import scala.concurrent.duration.*
 
 import airport.*
+import com.github.plokhotnyuk.jsoniter_scala.core.writeToString
 import ox.{par, supervised}
 import sttp.client4.*
 import sttp.model.{Method, Uri}
@@ -52,6 +53,11 @@ class AirportAppSpec extends munit.FunSuite {
       eventually(client.get("/flights/103")._1 == 200)
       check(client)
     }
+  }
+
+  test("a board without flights has an empty list of departures") {
+    val board = writeToString(Body.board(Departures.Board(Map.empty)))
+    assert(board.endsWith(""""departures":[]}"""), board)
   }
 
   testAirport("ann finds a flight on the board, books a seat, gives it up, and can't board before the time") { airport =>

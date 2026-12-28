@@ -100,13 +100,12 @@ object Store {
 
     /**
       * The row is due at the end of `delay`, or later if it already was, and nobody holds it. Without a delay, it is never
-      * due, and this is only given for a row that exists.
+      * due.
       */
     case Set(delay: Option[FiniteDuration])
 
     /**
-      * Nobody else takes the row until the end of `delay`, which replaces that of an earlier hold. It stays due. This is
-      * only given for a row that exists.
+      * Nobody else takes the row until the end of `delay`, which replaces that of an earlier hold. It stays due.
       */
     case Hold(delay: FiniteDuration)
   }

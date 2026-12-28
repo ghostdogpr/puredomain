@@ -27,14 +27,13 @@ final private[runtime] case class Entry(id: String, text: String)
 // of the task, which says when to continue, and a group with the entries to handle. It also has a head, a row whose
 // version changes each time that entries are added, so that a turn doesn't miss them when it ends.
 //
-// A turn handles at most `limit` entries. A task that reads the history of an aggregate gives its name as `history`, and
-// never adds or removes entries. `part` is what it works for, and `timeOf` reads when an entry was due. If it `isMarked`,
-// each turn that ends leaves its version in a mark, so that a runtime that is late to read its entries doesn't take the
-// next ones.
+// It runs with at most `Most` entries in a turn, or with one if it `isMarked`. A task that reads the history of an
+// aggregate gives its name as `history`, and never adds or removes entries. `part` is what it works for, and `timeOf`
+// reads when an entry was due. If it `isMarked`, each turn that ends leaves its version in a mark, so that a runtime that
+// is late to read its entries doesn't take the next ones.
 private[runtime] class Task(
   val part: Decider | Subscriber,
   val names: List[String],
-  limit: Int,
   private val history: Option[String] = None,
   private val isMarked: Boolean = false
 )(
@@ -67,10 +66,10 @@ private[runtime] class Task(
   }
 
   def run(store: Store, lease: Leases#Lease): Unit = {
-    val claim = lease.accept()
+    val claim = lease.claim
     val head  = Key(heads, claim.key.id)
     val id    = if (Keys.isHash(claim.key)) store.get(Set(head)).get(head).fold("")(_.text) else claim.key.id
-    turn(store, claim, id, limit, lease, isPeek = false).foreach(body(_, lease))
+    turn(store, claim, id, if (isMarked) 1 else Task.Most, lease, isPeek = false).foreach(body(_, lease))
   }
 
   // The turn for the instance `id`, without taking the task. Another runtime can do the same work at the same time, and
@@ -84,8 +83,17 @@ private[runtime] class Task(
     }
   }
 
+  def withoutEntries(store: Store, ids: Vector[String]): Set[String] = {
+    val rows = store.get(ids.flatMap(id => List(headOf(id), Keys.of(group, id))).toSet)
+    ids.filter { id =>
+      rows.get(headOf(id)).exists(head => rows.get(Keys.of(group, id)).exists(row => progressIn(row.text).position == head.version))
+    }.toSet
+  }
+
+  private def progressIn(text: String): Progress = if (text.isEmpty) Progress() else Records.progress.decode(text)
+
   private def turn(store: Store, claim: Claim, id: String, limit: Int, running: Running, isPeek: Boolean): Option[Task.Turn] = {
-    val progress        = if (claim.text.isEmpty) Progress() else Records.progress.decode(claim.text)
+    val progress        = progressIn(claim.text)
     val after           = history.map(_ => Keys.entry(progress.position))
     // Reads one more, to know whether there are others, and the mark, which comes first.
     val rows            = store.list(entriesOf(id), after, isReversed = false, limit + (if (isMarked) 2 else 1))
@@ -192,14 +200,7 @@ private[runtime] object Task {
     def release(): Unit = save(progress, Schedule.Hold(Duration.Zero)).saveTo(store): Unit
 
     // It always puts the progress, so that a late renewal of the lease conflicts.
-    private def save(progress: Progress, schedule: Schedule): Write = {
-      // A turn that wasn't taken can create the row, which is then only due if another entry comes next.
-      val isDue = schedule match {
-        case Schedule.Set(delay) => delay.nonEmpty
-        case _                   => false
-      }
-      Write.change(claim.key, claim.version, Records.progress.encode(progress)) ++
-        Write(schedule = if (claim.version > 0 || isDue) SeqMap(claim.key -> schedule) else SeqMap.empty)
-    }
+    private def save(progress: Progress, schedule: Schedule): Write =
+      Write.change(claim.key, claim.version, Records.progress.encode(progress)) ++ Write(schedule = SeqMap(claim.key -> schedule))
   }
 }

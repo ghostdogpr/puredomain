@@ -130,7 +130,7 @@ trait ShopAppSpec extends munit.FunSuite {
       shop.post(s"/orders/$order/items", """{"sku":"tea","quantity":1}""")
       shop.post(s"/orders/$order/checkout", "", key = s"checkout-$order")
       eventually(shop.get(s"/orders/$order"), (200, paid(order, "ready")))
-      assertEquals(shop.patch(s"/orders/$order/delivery", """{"status":"packed","parcels":1}""", customer = "warehouse"), (204, ""))
+      assertEquals(shop.patch(s"/orders/$order/delivery", """{"parcels":1,"status":"packed"}""", customer = "warehouse"), (204, ""))
     }
     assertEquals(shop.patch("/orders/44/delivery", """{"status":"cancelled","reason":"broken"}""", customer = "warehouse"), (204, ""))
     assertEquals(shop.patch("/orders/45/delivery", """{"status":"shipped","tracking":"XY124"}""", customer = "warehouse"), (204, ""))

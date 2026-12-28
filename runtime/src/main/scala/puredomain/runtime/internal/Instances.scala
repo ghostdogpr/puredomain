@@ -43,12 +43,13 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
   private val saves = ConcurrentHashMap.newKeySet[String]
 
   // The views that were added lately, as of the last state that this runtime has read, with the version of their key.
-  private val additions = new AtomicReference((version = 0L, tasks = List.empty[Addition]))
+  private val additions    = new AtomicReference((version = 0L, tasks = List.empty[Addition]))
+  private val additionsKey = Keys.additions(name)
 
   // Sends the commands that the instances schedule. It takes its turn before it reads them, since the command that runs
   // can schedule others.
   private val firing: Task =
-    new Task(aggregate, List("scheduled", name), Task.Most)(
+    new Task(aggregate, List("scheduled", name))(
       id => s"A command scheduled by $name $id",
       // Any of the entries that aren't read may be the oldest, so this keeps the due time.
       _ => 0L
@@ -74,8 +75,6 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
   private def guardOf(id: String): Key = Keys.of(Keys.guards(name), id)
 
   protected def guard(id: String): Write = Write(put = Map(guardOf(id) -> ""))
-
-  protected def show(id: aggregate.Id): String = id.toString
 
   protected def keysOf(id: String): Set[Key] = Set(keyOf(id))
 
@@ -199,14 +198,12 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
 
   private def snapshotOf(id: String): Key = Keys.of(Keys.snapshots(name), id)
 
-  private def readSnapshot(id: String): Option[Current] = {
-    val key = snapshotOf(id)
+  private def snapshotIn(row: Row): Option[Current] = {
+    val snapshot = Records.snapshot.decode(row.text)
     for {
-      row     <- store.get(Set(key)).get(key)
-      snapshot = Records.snapshot.decode(row.text)
-      json    <- snapshot.state
+      json  <- snapshot.state
       // It fails when the type of the state has changed too much. The whole history then gives the state.
-      state   <- Try(formats.state.decode(json)).toOption
+      state <- Try(formats.state.decode(json)).toOption
     } yield Instance(snapshot.position, state)
   }
 
@@ -230,8 +227,12 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
     def first   = Instance(0L, aggregate.initial, isNew = true)
     val current = formats.evolution match {
       case Some(evolution) =>
-        val base = cached.orElse(readSnapshot(id)).getOrElse(first)
-        store.list(Keys.history(name, id), Some(Keys.entry(base.version)), isReversed = false, Int.MaxValue).foldLeft(base) {
+        val saved    = if (cached.isEmpty) store.get(Set(keyOf(id), snapshotOf(id))) else Map.empty[Key, Row]
+        val base     = cached.orElse(saved.get(snapshotOf(id)).flatMap(snapshotIn)).getOrElse(first)
+        val isLatest = cached.isEmpty && saved.get(keyOf(id)).fold(0L)(_.version) == base.version
+        val entries  =
+          if (isLatest) Vector.empty else store.list(Keys.history(name, id), Some(Keys.entry(base.version)), isReversed = false, Int.MaxValue)
+        entries.foldLeft(base) {
           case (last, (at, row)) =>
             val events = Records.batch.decode(row.text).events
             if (events.isEmpty) Instance(Keys.versionIn(at), aggregate.initial, isNew = true)
@@ -264,9 +265,8 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
   // Also reads the views that were added lately, at the same time. A write that expects this version then conflicts if one
   // of the views that it doesn't know has read the state since.
   private def readState(id: String, others: Key*): Map[Key, Row] = {
-    val at    = Keys.additions(name)
-    val saved = store.get(Set(keyOf(id), at) ++ others)
-    saved.get(at).foreach { row =>
+    val saved = store.get(Set(keyOf(id), additionsKey) ++ others)
+    saved.get(additionsKey).foreach { row =>
       additions.updateAndGet(last => if (row.version > last.version) (row.version, Records.additions.decode(row.text)) else last): Unit
     }
     saved

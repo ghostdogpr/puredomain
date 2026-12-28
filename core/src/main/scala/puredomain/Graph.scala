@@ -68,7 +68,7 @@ object Graph {
   // such as `end`. After a line that ends with `direction`, it also misreads a name that starts with a direction, such as
   // the LR of `LRU`.
   private def isPlain(name: String): Boolean =
-    name.matches("[A-Z][a-zA-Z0-9_]*") && !name.matches("(?i)(tb|bt|rl|lr).*") && !Keywords.exists(_.equalsIgnoreCase(name))
+    name.matches("[A-Z][a-zA-Z0-9_]*") && !name.matches("(?i)(tb|td|bt|rl|lr).*") && !Keywords.exists(_.equalsIgnoreCase(name))
 
   // Escapes the characters that end a label, start a comment, or are read as Markdown or a formula. It also escapes the
   // space after `direction`, since Mermaid reads `direction LR` as a setting of the diagram.

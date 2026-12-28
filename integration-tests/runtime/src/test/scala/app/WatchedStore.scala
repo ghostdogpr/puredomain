@@ -79,7 +79,7 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
     shared.write(schedule = keys.asScala.map(_ -> change).toMap): Unit
 
   // How many of the outcomes that this node saved, or found already saved, still exist.
-  def outcomes: Int = shared.get(keysOfWrites.flatten.filter(isOf(_, "command")).toSet).size
+  def outcomes: Int = shared.get(keysOfWrites.flatten.filter(key => isOf(key.group, "command", "work command")).toSet).size
 
   // The texts that the keys of its writes still have.
   def texts: List[String] = shared.get(keysOfWrites.flatten.toSet).values.map(_.text).toList
@@ -144,11 +144,11 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
   // Whether a write that holds `key` for `delay` keeps the task for a new lease.
   private def isRenewal(key: Key, delay: FiniteDuration): Boolean = Option(leases.get(key)).contains(delay)
 
-  // A write that ends a turn puts the progress. It also sets when the task is due or holds it for a retry, unless the turn
-  // wasn't taken. A retry without a delay counts as a plain `Write`, since it can't be told apart from a release.
+  // A write that ends a turn puts the progress, and sets when the task is due or holds it for a retry. A retry without a
+  // delay counts as a plain `Write`, since it can't be told apart from a release.
   private def callOf(put: Map[Key, String], remove: Set[Key], schedule: Map[Key, Schedule]): Call = {
     val isFinish = put.keySet.filter(isOf(_, "task")).exists { key =>
-      schedule.get(key).forall {
+      schedule.get(key).exists {
         case Schedule.Hold(delay) => delay > Duration.Zero && !isRenewal(key, delay)
         case Schedule.Set(_)      => true
         case Schedule.Wake(_)     => false

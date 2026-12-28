@@ -80,9 +80,21 @@ object Model {
   private[puredomain] def distinctMembers[M <: AnyRef](members: List[M]): List[M] =
     members.foldLeft(List.empty[M])((kept, member) => if (kept.exists(_ eq member)) kept else kept :+ member)
 
-  // A class that is declared in a method has a number after its name, and a space or a dash in a name is encoded.
-  private[puredomain] def nameOf(part: Class[?]): String =
-    part.getName.replace("$u0020", " ").replace("$minus", "-").split("[.$]").filterNot(_.forall(_.isDigit)).lastOption.getOrElse("?")
+  // Safe mode doesn't allow NameTransformer.
+  private val Symbols = List("tilde" -> "~", "eq" -> "=", "less" -> "<", "greater" -> ">", "bang" -> "!", "hash" -> "#", "percent" -> "%") ++
+    List("up" -> "^", "amp" -> "&", "bar" -> "|", "times" -> "*", "div" -> "/", "plus" -> "+", "colon" -> ":") ++
+    List("qmark" -> "?", "at" -> "@", "bslash" -> "\\")
+  private val Code    = raw"\$$u([0-9A-F]{4})".r
+
+  // A class that is declared in a method has a number after its name. Symbols are only decoded in the simple name,
+  // since the `$bar` of a path can also start the name of a nested `barter`.
+  private[puredomain] def nameOf(part: Class[?]): String = {
+    val simple  = part.getSimpleName
+    val decoded = Symbols.foldLeft(simple) { case (name, (code, symbol)) => name.replace("$" + code, symbol) }
+    val path    = part.getName.replaceFirst(".*\\.", "").replace(simple, decoded).replace("$minus", "-")
+    val name    = Code.replaceAllIn(path, code => Integer.parseInt(code.group(1), 16).toChar.toString)
+    name.split('$').filterNot(word => word.forall(_.isDigit) && word != simple.stripSuffix("$")).lastOption.getOrElse("?")
+  }
 
   private val TransactionStyle = Graph.style("transaction", "#f9c89b", "#c77b30")
   private val Styles           = List(

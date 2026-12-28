@@ -62,6 +62,7 @@ class RuntimesSpec extends CompileSuite {
     check("Customer", ", 5", "The aggregate or state machine reads a Customer as its context, and this is an Int.")
     check("Unit", ", Customer(\"ann\")", "The aggregate or state machine reads no context, so send this without one.")
     assertApplicationErrors(serve("Person", (", Customer(\"ann\")", ", User(\"bob\")")))
+    check("Unit", ", \"1\"", "The aggregate or state machine reads no context, so send this without one.")
     // The second argument is read as the context.
     assertApplicationErrors(serve("String", (", \"ann\"", ", \"ann\"")))
   }

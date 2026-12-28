@@ -106,7 +106,7 @@
     position: relative;
     width: 17rem;
     height: 56rem;
-    margin: 1rem auto 0;
+    margin: 5.5rem auto 0;
     animation: arrive 1.5s cubic-bezier(0.16, 0.8, 0.24, 1) both;
     filter: drop-shadow(0 1.5rem 2.5rem rgb(0 0 0 / 0.6));
   }
@@ -257,16 +257,6 @@
 
     .cabin {
       top: 11rem;
-    }
-
-    .wings {
-      top: 17rem;
-    }
-  }
-
-  @media (min-width: 1160px) {
-    .aircraft {
-      margin-top: 5.5rem;
     }
   }
 

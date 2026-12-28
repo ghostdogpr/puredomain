@@ -21,8 +21,6 @@ final private[runtime] class Transactions[T <: Transaction[?]](val aggregate: T)
   clock: () -> Long
 ) extends Recipient(store, queues) {
 
-  protected def show(id: Unit): String = ""
-
   protected def guard(id: String): Write = Write.Nothing
 
   protected def keysOf(id: String): Set[Key] = Set.empty
@@ -44,12 +42,13 @@ final private[runtime] class Transactions[T <: Transaction[?]](val aggregate: T)
     // This is a member of these instances, whose name is in its key, but the compiler can't tell.
     def open(aggregate: Decider)(id: aggregate.Id): aggregate.RuntimeInstance = {
       failure.foreach(error => throw error)
-      val instances = engine.instancesOf(aggregate)
-      val text      = instances.encode(id)
-      val key       = instances.keyOf(text)
-      def member    = known.get(key).fold(instances.member(id, text, isLatest = last.isEmpty, now))(_.renew(now))
-      try members.getOrElseUpdate(key, member).asInstanceOf[aggregate.RuntimeInstance]
-      catch {
+      try {
+        val instances = engine.instancesOf(aggregate)
+        val text      = instances.encode(id)
+        val key       = instances.keyOf(text)
+        def member    = known.get(key).fold(instances.member(id, text, isLatest = last.isEmpty, now))(_.renew(now))
+        members.getOrElseUpdate(key, member).asInstanceOf[aggregate.RuntimeInstance]
+      } catch {
         case error: Throwable =>
           failure = Some(error)
           throw error

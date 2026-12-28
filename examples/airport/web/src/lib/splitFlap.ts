@@ -29,9 +29,10 @@ interface Flap {
   index: number
   left: number
   top: number
-  from: string
+  // Their places on the drum.
+  from: number
   tone: Tone
-  to: string
+  to: number
   toTone: Tone
   // How many flips are left, with the one that is under way, which started at `start`.
   flips: number
@@ -46,10 +47,7 @@ export function heightOf(layout: Layout): number {
   return layout.rows * layout.flapHeight + (layout.rows - 1) * layout.rowGap
 }
 
-function characterBefore(character: string, flips: number): string {
-  const at = Math.max(0, drum.indexOf(character))
-  return drum[(at - (flips % drum.length) + drum.length) % drum.length] ?? ' '
-}
+const placeBefore = (place: number, flips: number): number => (place - flips + drum.length) % drum.length
 
 // A split-flap display on a canvas. Each flap turns through the characters of its drum until it shows its own.
 export class SplitFlap {
@@ -81,7 +79,7 @@ export class SplitFlap {
     this.#glyphs.clear()
     this.#flaps = Array.from({ length: rows }, (_, row) =>
       places.map((place, at) => ({
-        ...(before[row]?.[at] ?? { from: ' ', tone: 'plain', to: ' ', toTone: 'plain', flips: 0, start: 0 }),
+        ...(before[row]?.[at] ?? { from: 0, tone: 'plain', to: 0, toTone: 'plain', flips: 0, start: 0 }),
         ...place,
         left: at * flapWidth + place.column * columnGap,
         top: row * (flapHeight + rowGap)
@@ -101,17 +99,17 @@ export class SplitFlap {
     this.#flaps.forEach((flaps, row) =>
       flaps.forEach((flap, at) => {
         const { text, tone } = lines[row]?.[flap.column] ?? { text: '', tone: 'plain' as const }
-        const character = (text[flap.index] ?? ' ').toUpperCase()
-        if (flap.to !== character || (flap.toTone !== tone && character !== ' ')) this.#turn(flap, character, tone, now + row * 34 + at * 9)
+        const place = Math.max(0, drum.indexOf((text[flap.index] ?? ' ').toUpperCase()))
+        if (flap.to !== place || (flap.toTone !== tone && place > 0)) this.#turn(flap, place, tone, now + row * 34 + at * 9)
       })
     )
     this.#run()
   }
 
-  #turn(flap: Flap, character: string, tone: Tone, start: number): void {
-    const distance = (drum.indexOf(character) - drum.indexOf(flap.from) + drum.length) % drum.length
+  #turn(flap: Flap, place: number, tone: Tone, start: number): void {
+    const distance = (place - flap.from + drum.length) % drum.length
     const isTurning = flap.flips > 0
-    flap.to = character
+    flap.to = place
     flap.toTone = tone
     // A flip that started long ago ends before it is drawn.
     flap.flips = this.isStill ? 1 : Math.max(1, Math.min(mostFlips - Math.floor(Math.random() * 4), distance || drum.length))
@@ -134,7 +132,7 @@ export class SplitFlap {
         while (flap.flips > 0 && now - flap.start >= flipTime) {
           flap.flips--
           flap.start += flipTime
-          flap.from = flap.flips === 0 ? flap.to : characterBefore(flap.to, flap.flips)
+          flap.from = placeBefore(flap.to, flap.flips)
           flap.tone = flap.toTone
         }
         this.#draw(flap, now)
@@ -158,7 +156,7 @@ export class SplitFlap {
       return
     }
 
-    const after = this.#glyph(flap.flips === 1 ? flap.to : characterBefore(flap.to, flap.flips - 1), flap.toTone)
+    const after = this.#glyph(placeBefore(flap.to, flap.flips - 1), flap.toTone)
     // The next character is behind the flap that falls, whose shadow slides over the lower half.
     context.drawImage(after, 0, 0, width, half, x, y, width, half)
     context.drawImage(before, 0, half, width, height - half, x, y + half, width, height - half)
@@ -185,8 +183,8 @@ export class SplitFlap {
     context.fillRect(x - lean / 2, isUpper ? y + half - length : y + half, width + lean, length)
   }
 
-  #glyph(character: string, tone: Tone): HTMLCanvasElement {
-    const key = tone + character
+  #glyph(place: number, tone: Tone): HTMLCanvasElement {
+    const key = tone + place
     const known = this.#glyphs.get(key)
     if (known) return known
     const scale = this.#scale
@@ -218,7 +216,7 @@ export class SplitFlap {
     context.font = `600 ${this.#layout.flapHeight * 0.86 * scale}px 'Barlow Condensed'`
     context.textAlign = 'center'
     context.textBaseline = 'alphabetic'
-    context.fillText(character, width / 2, height * 0.8, width * 0.94)
+    context.fillText(drum[place] ?? ' ', width / 2, height * 0.8, width * 0.94)
 
     context.fillStyle = 'rgba(255, 246, 226, 0.09)'
     context.fillRect(0, 0, width, scale)

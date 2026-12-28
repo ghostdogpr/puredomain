@@ -218,8 +218,8 @@ trait Decider extends Handler {
     call: Reader[Call[Context, Id]]
   ): Unit = {
     // `now` is in whole milliseconds, so a time between two of them is rounded up.
-    val due = at.plusNanos(999_999).toEpochMilli
-    schedule(Duration(due - now.toEpochMilli))(command)
+    val due = if (at <= now) now else if (at >= Decider.Latest) Decider.Latest else at.plusNanos(999_999)
+    schedule(Duration(due.toEpochMilli - now.toEpochMilli))(command)
   }
 
   /**
@@ -249,6 +249,7 @@ trait Decider extends Handler {
 }
 
 object Decider {
+  private val Latest = Instant.ofEpochMilli(Long.MaxValue)
 
   // Unlike Try, it also catches fatal errors, such as a stack overflow.
   private[puredomain] inline def attempt[A](inline work: A): Try[A] =

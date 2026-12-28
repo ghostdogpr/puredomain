@@ -24,7 +24,7 @@ import puredomain.runtime.internal.Engine
   * Its methods block the calling thread until the store answers, so call them from virtual threads. They throw a
   * [[RuntimeFailure]] when they can't do their work, such as when the store fails.
   */
-final class Runtime[M <: Model[?, ?]] private[puredomain] (private val engine: Engine.ForModel[M]) extends AutoCloseable {
+final class Runtime[M <: Model[?, ?]] private[puredomain] (private val engine: Engine[?, ?]) extends AutoCloseable {
 
   /**
     * Stops the background work. The other runtimes that share the store continue it, or else the next one does.
@@ -89,20 +89,13 @@ object Runtime {
       * Sends `request` with `context`, and returns its reply or rejects through the `Abort` in scope. Commands that are
       * sent to one instance at the same time, by any runtime, have the same effect as if they were sent one after the
       * other.
+      *
+      * With an `id`, it sends `request` once. If it is sent again to the same instance with the same `id` and the same
+      * context, it isn't applied again and has the same outcome. If the `id` was used for another command or with
+      * another context, it throws an [[IdReuse]]. The `id` is new again once the outcome is removed, as [[Settings]]
+      * says.
       */
-    def send[D <: Handler, E, A, C](request: Request[D, E, A], context: C)(
-      using @unused listed: Model.Lists[G, D],
-      reads: Model.Reads[request.aggregate.Context, C],
-      covers: Covers[E]
-    ): A =
-      covers(runtime.engine.send(request, reads.context(context)))
-
-    /**
-      * Sends `request` once. If it is sent again to the same instance with the same `id` and the same context, it isn't
-      * applied again and has the same outcome. If the `id` was used for another command or with another context, it
-      * throws an [[IdReuse]]. The `id` is new again once the outcome is removed, as [[Settings]] says.
-      */
-    def send[D <: Handler, E, A, C](request: Request[D, E, A], context: C, id: String)(
+    def send[D <: Handler, E, A, C](request: Request[D, E, A], context: C = (), id: String | None.type = None)(
       using @unused listed: Model.Lists[G, D],
       reads: Model.Reads[request.aggregate.Context, C],
       covers: Covers[E]
@@ -110,44 +103,15 @@ object Runtime {
       covers(runtime.engine.send(request, reads.context(context), id))
 
     /**
-      * Sends `request` to an aggregate that reads no context.
-      */
-    def send[D <: Handler, E, A](request: Request[D, E, A])(
-      using @unused listed: Model.Lists[G, D],
-      reads: Model.Reads[request.aggregate.Context, Unit],
-      covers: Covers[E]
-    ): A =
-      runtime.send(request, ())
-
-    /**
-      * Sends `request` once, to an aggregate that reads no context.
-      */
-    def send[D <: Handler { type Context = Unit }, E, A](request: Request[D, E, A], id: String)(
-      using @unused listed: Model.Lists[G, D],
-      covers: Covers[E]
-    ): A =
-      runtime.send(request, (), id)
-
-    /**
       * Asks `query` with `context`, and returns its reply or rejects through the `Abort` in scope. It sees every
       * command that has already returned, in any runtime that shares the store.
       */
-    def query[D <: Decider, E, A, C](query: Query[D, E, A], context: C)(
+    def query[D <: Decider, E, A, C](query: Query[D, E, A], context: C = ())(
       using @unused listed: Model.Lists[G, D],
       reads: Model.Reads[query.aggregate.Context, C],
       covers: Covers[E]
     ): A =
       covers(runtime.engine.query(query, reads.context(context)))
-
-    /**
-      * Asks `query` to an aggregate that reads no context.
-      */
-    def query[D <: Decider, E, A](query: Query[D, E, A])(
-      using @unused listed: Model.Lists[G, D],
-      reads: Model.Reads[query.aggregate.Context, Unit],
-      covers: Covers[E]
-    ): A =
-      runtime.query(query, ())
 
     /**
       * The value of a key of a view, as in `read(Sales(tea))`. Views are updated in the background, so it may not show

@@ -29,9 +29,30 @@ class ModelsSpec extends munit.FunSuite {
         |  classDef capability fill:#f7c0cb,stroke:#c0566e,color:#1d1a16""".stripMargin
     )
   }
+
+  test("a part has the name of its object, whatever its characters and the object that holds it") {
+    val parts = Model(Task)(`Don't forget!`, Office.barter, Office.`check-in`, Office.`2025`).mermaid.linesIterator.slice(2, 6).toList
+    assertEquals(parts.map(_.replaceFirst(".*\"(.*)<br>.*", "$1")), List("Don't forget!", "barter", "check-in", "2025"))
+  }
+}
+
+object `Don't forget!` extends Policy() {
+  val on = from(Task) { case _ => () }
 }
 
 object Office {
+  object barter extends Policy() {
+    val on = from(Task) { case _ => () }
+  }
+
+  object `check-in` extends Policy() {
+    val on = from(Task) { case _ => () }
+  }
+
+  object `2025` extends Policy() {
+    val on = from(Task) { case _ => () }
+  }
+
   object Mail extends Policy(fixtures.Mail) {
     val on = from(Task) { case (task, Task.Event.Added) => fixtures.Mail.write(task, "at the office") }
   }

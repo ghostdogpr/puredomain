@@ -242,7 +242,7 @@ class StateMachinesSpec extends munit.FunSuite {
 
   test("a state whose name is a word or an id of Mermaid is declared with an id") {
     // Mermaid draws _Muted_ in italics, and misreads the LR of LRU after a line that ends with "direction".
-    for (name <- List("Note", "root", "root_start", "_Muted_", "LRU")) {
+    for (name <- List("Note", "root", "root_start", "_Muted_", "LRU", "TDesk")) {
       val graph = puredomain.Graph(name, List(name, "Noted"), List(puredomain.Graph.Transition(name, "Save", List("Noted"), Nil)))
       assert(graph.mermaid.linesIterator.contains(s"  state \"${name.replace("_", "#95;")}\" as s0"), graph.mermaid)
       assert(graph.mermaid.linesIterator.contains("  s0 --> Noted : Save"), graph.mermaid)

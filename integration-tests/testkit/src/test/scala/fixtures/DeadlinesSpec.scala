@@ -45,6 +45,7 @@ class DeadlinesSpec extends munit.FunSuite {
   test("a command scheduled in many centuries leaves the others of its instance to be sent") {
     val runtime = TestRuntime(Alarms)
     runtime.send(Alarm("tea", Alarm.Command.Ring(runtime.now + Int.MaxValue.days)))
+    runtime.send(Alarm("tea", Alarm.Command.Ring(Instant.MAX)))
     runtime.send(Alarm("tea", Alarm.Command.Ring(runtime.now + 1.day)))
     runtime.advance(400.days)
     assertEquals(runtime.state(Alarm, "tea").rings, 1)
@@ -80,6 +81,8 @@ class DeadlinesSpec extends munit.FunSuite {
     assertEquals(rings("mug"), 1)
     ringAt("cup", noon)
     assertEquals(rings("cup"), 1)
+    ringAt("jar", Instant.MIN)
+    assertEquals(rings("jar"), 1)
   }
 
   test("a scheduled command that throws fails the test that advances to its time") {

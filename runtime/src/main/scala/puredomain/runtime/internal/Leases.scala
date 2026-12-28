@@ -21,12 +21,12 @@ final private[runtime] class Leases(
   private val renewAfter = duration.toNanos / 3
   private val stopAfter  = duration.toNanos * 9 / 10
   private val tick       = duration / 50
-  private var leases     = Map.empty[Key, Lease]
+  private var leases     = Set.empty[Lease]
 
   // Time doesn't pass in a test, which can wait in a debugger.
   private def now: Long = if (isTest) 0L else System.nanoTime()
 
-  private def all: Iterable[Lease] = synchronized(leases).values
+  private def all: Iterable[Lease] = synchronized(leases)
 
   // While a task that was stopped still runs, this runtime leaves its group to the others.
   private def freeGroups: Set[String] = {
@@ -34,26 +34,22 @@ final private[runtime] class Leases(
     works.keySet.filter(group => running.get(group).forall(tasks => tasks.size < Leases.Places && !tasks.exists(_.isLost)))
   }
 
-  // Returns the tasks to start. A row that already runs here gets its new claim instead, unless its lease ended while the
-  // store was slow to answer.
+  // Returns the tasks to start. A row whose lease ended here while the store was slow to answer isn't one of them, since its
+  // task may still run.
   def take(limit: Int = Leases.Places): Vector[Lease] = {
     val groups = freeGroups
     if (groups.isEmpty) Vector.empty
     else {
       val start  = now
-      val claims = store.take(groups, duration, limit).map((key, row) => Claim(key, row.version, row.text))
+      val claims = store.take(groups, duration, limit)
       synchronized {
-        claims.flatMap { claim =>
-          leases.get(claim.key) match {
-            case Some(lease) =>
-              if (!lease.isOver) lease.offer(claim, start)
-              None
-            case None        =>
-              val lease = works.get(claim.key.group).map(new Lease(_, claim, start))
-              leases ++= lease.map(claim.key -> _)
-              lease
-          }
-        }
+        val lost  = leases.filter(_.isOver).map(_.key)
+        val tasks = for {
+          (key, row) <- claims if !lost(key)
+          work       <- works.get(key.group)
+        } yield new Lease(work, Claim(key, row.version, row.text), start)
+        leases ++= tasks
+        tasks
       }
     }
   }
@@ -65,7 +61,7 @@ final private[runtime] class Leases(
   }
 
   // It ends at the first failure, since each write could block. The other leases then end by themselves.
-  def giveBack(): Unit = Decider.attempt(all.foreach(lease => renewal(lease.claim, Duration.Zero).saveTo(store): Unit)): Unit
+  def giveBack(): Unit = Decider.attempt(all.foreach(_.giveBack())): Unit
 
   // Conflicts once the turn has ended, since every write that ends a turn changes the version of the row.
   private def renewal(claim: Claim, delay: FiniteDuration): Write =
@@ -76,47 +72,34 @@ final private[runtime] class Leases(
     val key: Key          = current.key
     private var thread    = Option.empty[Thread]
     private var isStopped = false
-    private var newer     = Option.empty[Claim]
     // The claim that a renewal is writing.
     private var pending   = Option.empty[Claim]
     private var failure   = Option.empty[Throwable]
 
     def time: Long = clock()
 
-    def claim: Claim = synchronized(newer.getOrElse(current))
-
-    def accept(): Claim = synchronized {
-      current = claim
-      newer = None
-      current
-    }
-
-    def offer(claim: Claim, time: Long): Unit = synchronized {
-      newer = Some(claim)
-      restart(time)
-    }
+    def claim: Claim = synchronized(current)
 
     def isLost: Boolean = synchronized(isStopped)
 
     private def describe: String = work.describe(key.id)
 
-    // Runs until no other claim has come. A task that `close` interrupts stays, to be given back.
+    def giveBack(): Unit = renewal(claim, Duration.Zero).saveTo(store): Unit
+
+    // A task that `close` interrupts stays, to be given back.
     def run(): Unit = {
       synchronized { thread = Some(Thread.currentThread()) }
-      var isAgain = true
-      while (isAgain)
-        try {
-          // Clears an interruption that a previous run may have left.
-          proceed()
-          work.run(store, this)
-        } catch {
-          case error: Throwable if !isTest =>
-            if (!isLost) background.log(s"$describe failed. It is taken again in $duration.", error)
-        } finally
-          Leases.this.synchronized {
-            isAgain = background.isRunning && synchronized(!isStopped && newer.nonEmpty)
-            if (!isAgain && background.isRunning) leases -= key
-          }
+      try {
+        // Clears an interruption that a previous run may have left.
+        proceed()
+        work.run(store, this)
+      } catch {
+        case error: Throwable if !isTest =>
+          if (!isLost) background.log(s"$describe failed. It is taken again in $duration.", error)
+        case error: Throwable            =>
+          giveBack()
+          throw error
+      } finally Leases.this.synchronized(if (background.isRunning) leases -= this)
     }
 
     // Throws if the runtime is closing or if the task was stopped, even if user code or a store has swallowed the

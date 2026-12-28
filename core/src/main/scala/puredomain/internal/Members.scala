@@ -10,25 +10,20 @@ private[puredomain] object Members {
 
   // One message for each problem that keeps a runtime from running `model` with these capabilities.
   def problems(model: Model[?, ?], capabilities: Seq[Any]): List[String] = {
-    def isListed(handler: Handler): Boolean        = model.handlers.exists(_ eq handler)
     def name(member: Handler | Subscriber): String = Model.nameOf(member.getClass)
 
-    val unlisted = for {
-      subscriber <- model.subscribers
-      from       <- subscriber.on.all
-      if !isListed(from.aggregate)
-    } yield s"${name(subscriber)} reads events from ${name(from.aggregate)}. Add ${name(from.aggregate)} to this model."
-    val apart    = for {
-      transaction <- model.transactions
-      aggregate   <- transaction.header
-      if !isListed(aggregate)
-    } yield s"${name(transaction)} changes ${name(aggregate)}. Add ${name(aggregate)} to this model."
+    def unlisted(member: Handler | Subscriber, verb: String, handler: Handler): Option[String] =
+      Option.unless(model.handlers.exists(_ eq handler))(s"${name(member)} $verb ${name(handler)}. Add ${name(handler)} to this model.")
+
+    val sources  = model.subscribers.flatMap(one => one.on.all.flatMap(from => unlisted(one, "reads events from", from.aggregate)))
+    val changed  = model.transactions.flatMap(one => one.header.flatMap(unlisted(one, "changes", _)))
     val missing  = model.policies.flatMap { policy =>
-      policy.header.collect {
-        case handler: Handler if !isListed(handler)                             =>
-          s"${name(policy)} sends commands to ${name(handler)}. Add ${name(handler)} to this model."
-        case capability: Capability[?] if capability.find(capabilities).isEmpty =>
-          s"${name(policy)} needs ${article(Model.nameOf(capability.implementationClass))}. Give the runtime one."
+      policy.header.flatMap {
+        case handler: Handler          => unlisted(policy, "sends commands to", handler)
+        case capability: Capability[?] =>
+          Option.when(capability.find(capabilities).isEmpty)(
+            s"${name(policy)} needs ${article(Model.nameOf(capability.implementationClass))}. Give the runtime one."
+          )
       }
     }
     val invalid  = model.policies.flatMap { policy =>
@@ -59,7 +54,7 @@ private[puredomain] object Members {
       case aggregate: EventSourced[?, ?] if aggregate.snapshotEvery < 1 =>
         s"${name(aggregate)}'s snapshotEvery is ${aggregate.snapshotEvery}, and must be at least 1."
     }
-    (unlisted ++ apart ++ missing ++ invalid ++ fills ++ versions ++ counts).distinct
+    (sources ++ changed ++ missing ++ invalid ++ fills ++ versions ++ counts).distinct
   }
 
   def union(using q: Quotes)(t: q.reflect.TypeRepr): List[q.reflect.TypeRepr] = {
@@ -93,11 +88,10 @@ private[puredomain] object Members {
   // for it.
   def objects(using q: Quotes)(members: q.reflect.TypeRepr)(unknown: String => Nothing): List[q.reflect.Symbol] = {
     import q.reflect.*
-    def in(t: TypeRepr): List[Symbol] = union(t).flatMap {
+    union(members).map {
       // An object that a model lists comes as its module class.
-      case one if one.typeSymbol.flags.is(Flags.Module) => List(one.typeSymbol.companionModule)
+      case one if one.typeSymbol.flags.is(Flags.Module) => one.typeSymbol.companionModule
       case other                                        => unknown(other.show(using Printer.TypeReprShortCode))
     }
-    in(members)
   }
 }

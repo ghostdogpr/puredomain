@@ -340,6 +340,12 @@ class StateMachinesSpec extends CompileSuite {
         members = "private inline def playing(at: Int): State = Playing(at)\n  private inline def restart(at: Int): State = playing(at + 1)"
       )
     )
+    assertCompiles(
+      machine(
+        transitions = "case Idle => { case Start => next(0) }\n    case Playing(at) => { case Pause => next(at) }",
+        members = "private inline def next(at: Int): State = if (at > 9) Done else Playing(at + 1)"
+      )
+    )
     assertErrors(lost, graphError(lost, "case Lost" -> "Lost can't be reached from the initial state."))
     assertCompiles(
       machine(transitions = """case Idle => { case Start => Playing(0) }
@@ -349,6 +355,10 @@ class StateMachinesSpec extends CompileSuite {
                               |        val next: Done.type = Done
                               |        next
                               |    }""".stripMargin)
+    )
+    assertCompiles(
+      machine(transitions = """case Idle        => { case Start => try Playing(id.toInt) catch { case _: NumberFormatException => Done } }
+                              |    case Playing(at) => { case Stop => Done }""".stripMargin)
     )
   }
 

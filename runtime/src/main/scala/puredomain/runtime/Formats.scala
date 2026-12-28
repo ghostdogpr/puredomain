@@ -13,8 +13,7 @@ import puredomain.runtime.internal.{Codecs, FormatsMacro, Keys}
 final class Formats[G, W] @publicInBinary private[runtime] (
   private[runtime] val aggregates: List[Formats.Aggregate[?, ?, ?, ?, ?]],
   private[runtime] val transactions: List[Formats.Transaction[?]],
-  private[runtime] val views: List[Formats.View[?, ?]],
-  private[runtime] val policies: List[Formats.Policy]
+  private[runtime] val views: List[Formats.View[?, ?]]
 )
 
 object Formats {
@@ -34,7 +33,6 @@ object Formats {
     private[runtime] val aggregate: Decider {
       type Context = C; type Id = I; type State = S; type Event = Ev; type AnyCommand = Cmd
     },
-    private[runtime] val name: String,
     private[runtime] val context: Json[C],
     private[runtime] val id: Json[I],
     private[runtime] val state: Json[S],
@@ -42,6 +40,8 @@ object Formats {
     private[runtime] val command: Json[Cmd],
     private[runtime] val outcomes: Cmd -> Outcomes
   ) extends Recipient[C, I, Cmd] {
+    private[runtime] val name: String = Keys.nameOf(aggregate)
+
     private[runtime] val evolution: Option[EventSourced[?, ?] { type State = S; type Event = Ev }] =
       Some(aggregate).collect { case one: EventSourced[?, ?] => one }
 
@@ -59,26 +59,24 @@ object Formats {
 
   final class Transaction[C] @publicInBinary private[runtime] (
     private[runtime] val transaction: puredomain.Transaction[?] { type Command = C },
-    private[runtime] val name: String,
     private[runtime] val command: Json[C],
     private[runtime] val outcomes: C -> Outcomes
   ) extends Recipient[Unit, Unit, C] {
+    private[runtime] val name: String        = Keys.nameOf(transaction)
     private[runtime] val context: Json[Unit] = new Json(Codecs.unit)
     private[runtime] val id: Json[Unit]      = context
   }
 
   final class View[K, A] @publicInBinary private[runtime] (
     private[runtime] val view: puredomain.View[K, A],
-    private[runtime] val name: String,
     private[runtime] val key: Json[K],
     private[runtime] val first: K -> Option[First[K]],
     private[runtime] val group: Json[First[K]],
     private[runtime] val value: Json[A]
   ) {
-    private[runtime] def versionName: String = Keys.versionOf(name, view)
+    private[runtime] def name: String        = Keys.nameOf(view)
+    private[runtime] def versionName: String = Keys.versionOf(view)
   }
-
-  final class Policy @publicInBinary private[runtime] (private[runtime] val policy: puredomain.Policy[?], private[runtime] val name: String)
 
   // A rejection is stored with the name of its type, among those that the command declares.
   final class Outcomes @publicInBinary private[runtime] (reply: Json[?], rejections: List[Rejection]) {

@@ -11,20 +11,21 @@ const pollInterval = 1000
 const noticeTime = 9000
 
 export class Airport {
+  #number = $state(Number(location.hash.slice(1)) || null)
+  #answer = $state.raw<Flight | null>(null)
+
   board = $state.raw<Board | null>(null)
-  flight = $state.raw<Flight | null>(null)
+  selected = $derived<Departure | null>(this.board?.departures.find(departure => departure.flight === this.#number) ?? null)
+  flight = $derived<Flight | null>(this.#answer?.flight === this.selected?.flight ? this.#answer : null)
   isDown = $state(false)
   isBusy = $state(false)
   notices = $state<Notice[]>([])
-  selected = $state.raw<Departure | null>(null)
   time = $state(Date.now())
 
   #clockOffset = 0
   #seen: Set<string> | null = null
   #isOpen = false
   #requests = 0
-  #rejections = 0
-  #wanted = Number(location.hash.slice(1)) || null
 
   now = (): number => Date.now() + this.#clockOffset
 
@@ -41,12 +42,10 @@ export class Airport {
   }
 
   select(flight: number | null): void {
-    const before = this.selected
-    this.selected = this.board?.departures.find(departure => departure.flight === flight) ?? null
-    if (this.selected?.flight === before?.flight) return
-    this.flight = null
-    this.#requests++
-    history.replaceState(null, '', this.selected ? `#${this.selected.flight}` : location.pathname)
+    if (flight === this.#number) return
+    this.#number = flight
+    this.#answer = null
+    history.replaceState(null, '', flight === null ? location.pathname : `#${flight}`)
     void this.#loadFlight().catch(() => {})
   }
 
@@ -71,8 +70,6 @@ export class Airport {
     try {
       this.board = await api.board()
       this.#clockOffset = Date.parse(this.board.now) - Date.now()
-      this.select(this.#wanted ?? this.selected?.flight ?? null)
-      this.#wanted = null
       await this.#loadFlight()
       await this.#loadNotices()
       this.isDown = false
@@ -91,7 +88,7 @@ export class Airport {
   async #show(answer: Promise<Flight>): Promise<void> {
     const request = ++this.#requests
     const flight = await answer
-    if (request === this.#requests) this.flight = flight
+    if (request === this.#requests) this.#answer = flight
   }
 
   // The notifications that arrived before the page was opened aren't shown again.
@@ -113,7 +110,7 @@ export class Airport {
       await this.#show(request(wanted))
     } catch (error) {
       const text = error instanceof Rejection ? error.message : 'The tower doesn’t answer. Try again in a moment.'
-      if (this.selected?.flight === wanted) this.#notify({ id: `rejection-${++this.#rejections}`, flight: null, text, isBad: true })
+      if (this.selected?.flight === wanted) this.#notify({ id: `rejection-${this.#requests}`, flight: null, text, isBad: true })
     } finally {
       this.isBusy = false
       void this.#loadFlight().catch(() => {})

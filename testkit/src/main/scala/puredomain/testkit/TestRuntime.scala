@@ -28,7 +28,7 @@ import puredomain.runtime.internal.Engine
   * names the rule. The call also fails when a view or a scheduled command throws, or when an assertion fails in a fake
   * and the policy doesn't catch it.
   */
-final class TestRuntime[M <: Model[?, ?]] private (open: (Store, () -> Long) -> Engine.ForModel[M]) {
+final class TestRuntime[M <: Model[?, ?]] private (open: (Store, () -> Long) -> Engine[?, ?]) {
   // In milliseconds since 1970. `end` is the time that `advance` goes to.
   private var time      = 0L
   private var end       = 0L
@@ -83,7 +83,7 @@ final class TestRuntime[M <: Model[?, ?]] private (open: (Store, () -> Long) -> 
 
   @tailrec private def runToEnd(): Unit = {
     engine.runNext()
-    val next = store.nextTake(engine.groups).filter(_ <= end)
+    val next = store.nextTake.filter(_ <= end)
     // The next wake time can be in the past, and the time doesn't go back.
     time = next.fold(end)(_.max(time))
     if (next.nonEmpty) runToEnd()
@@ -106,58 +106,25 @@ object TestRuntime {
 
     /**
       * Sends `request` with `context`, and returns its reply or its rejection.
+      *
+      * With an `id`, it sends `request` once. If it is sent again to the same instance with the same `id` and the same
+      * context, it isn't applied again and has the same outcome. If the `id` was used for another command or with
+      * another context, it throws an [[puredomain.runtime.IdReuse]].
       */
-    def send[D <: Handler, E, A, C](request: Request[D, E, A], context: C)(
-      using @unused listed: Model.Lists[G, D],
-      reads: Model.Reads[request.aggregate.Context, C]
-    ): Either[E, A] =
-      runtime.settle(runtime.engine.send(request, reads.context(context)))
-
-    /**
-      * Sends `request` once. If it is sent again to the same instance with the same `id` and the same context, it isn't
-      * applied again and has the same outcome. If the `id` was used for another command or with another context, it
-      * throws an [[puredomain.runtime.IdReuse]].
-      */
-    def send[D <: Handler, E, A, C](request: Request[D, E, A], context: C, id: String)(
+    def send[D <: Handler, E, A, C](request: Request[D, E, A], context: C = (), id: String | None.type = None)(
       using @unused listed: Model.Lists[G, D],
       reads: Model.Reads[request.aggregate.Context, C]
     ): Either[E, A] =
       runtime.settle(runtime.engine.send(request, reads.context(context), id))
 
     /**
-      * Sends `request` to an aggregate that reads no context.
-      */
-    def send[D <: Handler, E, A](request: Request[D, E, A])(
-      using @unused listed: Model.Lists[G, D],
-      reads: Model.Reads[request.aggregate.Context, Unit]
-    ): Either[E, A] =
-      runtime.send(request, ())
-
-    /**
-      * Sends `request` once, to an aggregate that reads no context.
-      */
-    def send[D <: Handler { type Context = Unit }, E, A](request: Request[D, E, A], id: String)(
-      using @unused listed: Model.Lists[G, D]
-    ): Either[E, A] =
-      runtime.send(request, (), id)
-
-    /**
       * Asks `query` with `context`, and returns its reply or its rejection.
       */
-    def query[D <: Decider, E, A, C](query: Query[D, E, A], context: C)(
+    def query[D <: Decider, E, A, C](query: Query[D, E, A], context: C = ())(
       using @unused listed: Model.Lists[G, D],
       reads: Model.Reads[query.aggregate.Context, C]
     ): Either[E, A] =
       runtime.engine.query(query, reads.context(context))
-
-    /**
-      * Asks `query` to an aggregate that reads no context.
-      */
-    def query[D <: Decider, E, A](query: Query[D, E, A])(
-      using @unused listed: Model.Lists[G, D],
-      reads: Model.Reads[query.aggregate.Context, Unit]
-    ): Either[E, A] =
-      runtime.query(query, ())
 
     /**
       * The value of a key of a view, as in `read(Sales(tea))`.
@@ -172,7 +139,7 @@ object TestRuntime {
     /**
       * Shows what sending `request` with `context` would do, and changes nothing. It doesn't check the invariants.
       */
-    def inspect[D <: Decider, E, A, C](request: Request[D, E, A], context: C)(
+    def inspect[D <: Decider, E, A, C](request: Request[D, E, A], context: C = ())(
       using @unused listed: Model.Lists[G, D],
       reads: Model.Reads[request.aggregate.Context, C]
     ): Inspection[request.aggregate.State, E, A, request.aggregate.Event] = {
@@ -181,15 +148,6 @@ object TestRuntime {
       val decision = request.aggregate.run(before, target.callOf(reads.context(context), request.id))(request.decision.decide)
       Inspection(before, decision.outcome, decision.after, decision.events)
     }
-
-    /**
-      * Inspects `request` for an aggregate that reads no context.
-      */
-    def inspect[D <: Decider, E, A](request: Request[D, E, A])(
-      using @unused listed: Model.Lists[G, D],
-      reads: Model.Reads[request.aggregate.Context, Unit]
-    ): Inspection[request.aggregate.State, E, A, request.aggregate.Event] =
-      runtime.inspect(request, ())
 
     /**
       * The current state of the instance `id` of `aggregate`.
