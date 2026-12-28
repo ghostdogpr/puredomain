@@ -47,7 +47,7 @@ abstract class PoliciesSpec extends RuntimeSuite {
     val finish = new Gate
     node.before = {
       // A poll that reaches the store after endLeases could reclaim the job for the closed runtime.
-      case Call.Take if node.isHolding => new Gate().pass()
+      case Call.Take if node.isHolding => throw new IOException("crash")
       case Call.Finish(_)              => finish.pass()
       // A runtime that crashes gives nothing back.
       case Call.Renew                  => throw new IOException("crash")

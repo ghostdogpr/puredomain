@@ -1,5 +1,6 @@
 package app
 
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
 import scala.concurrent.duration.*
@@ -92,7 +93,7 @@ abstract class DeletionSpec extends RuntimeSuite {
     val deleting      = Runtime(Loyalty, node).tap(_.close())
     (1 to 101).foreach(n => Abort(loyalty.send(Referral("ann", Referral.Command.Refer(List(s"friend $n"))))): Unit)
     // The other runtime only handles the first part, after the deletion has read how far the view is.
-    other.before = { case Call.Take if other.claims > 0 => new Gate().pass() }
+    other.before = { case Call.Take if other.claims > 0 => throw new IOException("crash") }
     val isFirst       = new AtomicBoolean(true)
     node.before = {
       case Call.Read if isFirst.getAndSet(false) =>

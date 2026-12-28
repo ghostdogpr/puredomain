@@ -225,11 +225,12 @@ abstract class FillSpec extends RuntimeSuite {
     val store = newStore()
     val older = openOlder(store)
     order(older, "ann", "bob")
-    holdFills(store): Unit
+    val gate  = holdFills(store)
     useRuntimes(Runtime(Diner, store)) {
       val nodes = List.fill(2)(store.node())
       nodes.zip(List("ann", "bob")).foreach((node, guest) => pay(Runtime(Restaurant, node).tap(_.close()), guest, 1))
       val keys  = nodes.map(_.keysOfWrites.flatten.toSet)
+      gate.open()
       assert(keys.forall(_.nonEmpty))
       assertEquals(keys(0) & keys(1), Set.empty)
     }

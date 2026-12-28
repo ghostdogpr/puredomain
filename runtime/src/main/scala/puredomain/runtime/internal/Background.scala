@@ -12,17 +12,19 @@ final private[runtime] class Background {
   import Background.*
 
   @volatile private var running = true
-  // Each with what it waits for between its steps, if it has any.
+  // The one that takes the tasks has `ends`, which wakes it.
   private var threads           = Map.empty[Thread, Option[Semaphore]]
   // Has a permit for each task that ended since the last step started. A step can't use one up by accident while it waits
   // for something else, as it could with `unpark`.
   private val ends              = new Semaphore(0)
 
   // Runs `step` until `close`, each time after the delay that the previous one returned, or sooner if a task ends.
-  def start(step: () => FiniteDuration): Unit = repeat("puredomain-runtime", ends)(step)
+  def start(step: () => FiniteDuration): Unit = repeat("puredomain-runtime", Some(ends))(step)
 
-  // It checks `running` before it waits, so that it never misses the permit of `close`. An interruption only ends the wait.
-  def repeat(name: String, wakes: Semaphore = new Semaphore(0))(step: () => FiniteDuration): Unit = fork(name, Some(wakes)) { () =>
+  // It checks `running` before it waits, since a store can swallow the interruption of `close`, and so that it never misses
+  // its permit. Any other interruption only ends the wait.
+  def repeat(name: String, ends: Option[Semaphore] = None)(step: () => FiniteDuration): Unit = fork(name, ends) { () =>
+    val wakes = ends.getOrElse(new Semaphore(0))
     while (running)
       try {
         wakes.drainPermits(): Unit
@@ -53,8 +55,8 @@ final private[runtime] class Background {
   // handling that closes its own runtime does neither, since the others may wait for it. It is stopped at its next call
   // or send.
   //
-  // A step has some time to end before it is interrupted. A store can go on with a `take` after an interruption, and
-  // nobody would then have the tasks until their leases end.
+  // The thread that takes the tasks has some time to end before it is interrupted. A store can go on with a `take` after an
+  // interruption, and nobody would then have the tasks until their leases end.
   def close(last: () => Unit): Unit = {
     val current = Thread.currentThread()
     val all     = synchronized {
@@ -90,7 +92,7 @@ final private[runtime] class Background {
 }
 
 private object Background {
-  // How long a step has to end once the runtime is closed.
+  // How long a `take` has to end once the runtime is closed.
   private val Grace = 3.seconds
 
   private lazy val logger = System.getLogger("puredomain.runtime")

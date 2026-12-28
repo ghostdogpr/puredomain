@@ -107,7 +107,7 @@ abstract class IsolationSpec extends RuntimeSuite {
     val sender           = Runtime(Parcels, store.node(), FakeMailbox(), carrier).tap(_.close())
     ids.foreach(send(sender, _, puredomain.hours(1)))
     // The runtime can't look for work again while a handling runs.
-    store.before = { case Call.Take if store.isHolding => new Gate().pass() }
+    store.before = { case Call.Take if store.isHolding => throw new IOException("the store can't be reached") }
     useRuntimes(Runtime(Parcels, store, FakeMailbox(), carrier))(eventually(carrier.parcels.sorted, ids))
   }
 

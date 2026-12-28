@@ -141,6 +141,8 @@ object Postgres {
     // Some applications disable it, and a change that isn't in a transaction is then lost.
     config.setAutoCommit(false)
     config.setMaximumPoolSize(8)
+    // In seconds. A test then fails with the error of the store if Postgres doesn't answer.
+    config.addDataSourceProperty("socketTimeout", "10")
     config.setMinimumIdle(0)
     isolation.foreach(config.setTransactionIsolation)
     options.foreach(config.addDataSourceProperty("options", _))
