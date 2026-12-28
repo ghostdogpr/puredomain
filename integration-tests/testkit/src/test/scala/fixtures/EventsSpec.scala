@@ -1,5 +1,6 @@
 package fixtures
 
+import puredomain.{EventSourced, Model}
 import puredomain.testkit.*
 
 class EventsSpec extends munit.FunSuite {
@@ -32,4 +33,24 @@ class EventsSpec extends munit.FunSuite {
     assertEquals(runtime.send(Points("ann", Points.Command.Spend(2))), Right(3))
     assertEquals(runtime.state(Points, "ann"), Points.State(3))
   }
+
+  test("a runtime fails when an event-sourced aggregate saves its state after less than one event, with its other problems") {
+    assertNoDiff(
+      intercept[IllegalArgumentException](TestRuntime(Model(Never)(Earnings))).getMessage,
+      """|Earnings reads events from Points. Add Points to this model.
+         |Never's snapshotEvery is 0, and must be at least 1.
+         |""".stripMargin
+    )
+  }
+}
+
+object Never extends EventSourced[String, Unit] {
+  type State = Int
+  enum Command[+E, +A] { case Tick extends Command[Nothing, Unit] }
+
+  override val snapshotEvery = 0
+
+  def initial: State                                     = 0
+  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match { case Command.Tick => () }
+  def evolve(state: State, event: Event): State          = state
 }

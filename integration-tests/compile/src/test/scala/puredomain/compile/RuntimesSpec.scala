@@ -119,13 +119,14 @@ class RuntimesSpec extends CompileSuite {
         |final class Seat(row: Int)
         |object Texts { opaque type Reason = Seat; opaque type Note = Seat }
         |
-        |object Booking extends Aggregate[Seat, Seat] {
+        |object Booking extends EventSourced[Seat, Seat] {
         |  final class State(val check: Int => Boolean)
         |  case class Taken()
         |  type Event = Texts.Note
         |  enum Command[+E, +A] { case Book extends Command[Taken | Seat, Seat]; case Leave extends Command[Texts.Reason, Unit] }
         |  def initial = new State(_ => true)
         |  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match { case Command.Book => id; case Command.Leave => () }
+        |  def evolve(state: State, event: Event): State = state
         |}
         |object Bookings extends View[Seat, Int => Int] {
         |  def initial = identity

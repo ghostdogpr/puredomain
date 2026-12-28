@@ -2,7 +2,7 @@ package puredomain.runtime
 
 import scala.annotation.publicInBinary
 
-import puredomain.{Decider, StateKeeper, Subscriber}
+import puredomain.{Decider, EventSourced, StateKeeper, Subscriber}
 import puredomain.internal.{First, Handler}
 import puredomain.runtime.internal.{Codecs, FormatsMacro, Records}
 
@@ -20,7 +20,7 @@ final class Formats[G, W] @publicInBinary private[runtime] (
   // The name of the keys that keep the states or the values of `part`, and the formats of both, if the model lists it.
   private[puredomain] def recordsOf(part: StateKeeper | puredomain.View[?, ?]): Option[(name: String, id: Json[?], value: Json[?])] =
     views.find(_.view eq part).map(one => (Records.values(one.versionName), one.key, one.value)) orElse
-      aggregates.find(_.aggregate eq part).flatMap(one => one.state.toOption.map((Records.states(one.name), one.id, _)))
+      aggregates.find(_.aggregate eq part).map(one => (Records.states(one.name), one.id, one.state))
 }
 
 object Formats {
@@ -36,8 +36,6 @@ object Formats {
     private[runtime] val outcomes: Cmd -> Outcomes
   }
 
-  // `state` is how to compute the state from the events for an event-sourced aggregate, and the format of the state for
-  // any other one.
   final class Aggregate[C, I, S, Ev, Cmd] @publicInBinary private[runtime] (
     private[runtime] val aggregate: Decider {
       type Context = C; type Id = I; type State = S; type Event = Ev; type AnyCommand = Cmd
@@ -45,11 +43,13 @@ object Formats {
     private[runtime] val name: String,
     private[runtime] val context: Json[C],
     private[runtime] val id: Json[I],
-    private[runtime] val state: Either[(S, Ev) -> S, Json[S]],
+    private[runtime] val state: Json[S],
     private[runtime] val event: Json[Ev],
     private[runtime] val command: Json[Cmd],
     private[runtime] val outcomes: Cmd -> Outcomes
   ) extends Recipient[C, I, Cmd] {
+    private[runtime] val evolution: Option[EventSourced[?, ?] { type State = S; type Event = Ev }] =
+      Some(aggregate).collect { case one: EventSourced[?, ?] => one }
 
     // The events are those of this aggregate, but the compiler can't tell.
     private[runtime] def handlers[R](on: Subscriber.Sources[Subscriber.Source[R]]): List[((I, Ev)) -> R] =

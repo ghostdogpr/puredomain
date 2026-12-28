@@ -136,7 +136,7 @@ val sales = shop.read(Sales(Sku("tea")))
 
 Suppose the shop adds a `Profile` aggregate for customers' contact details. To delete Ann's profile, call `shop.delete(Profile, ann)` from the application. Commands, policies and transactions can't delete instances.
 
-`delete` removes the instance's state or history, its scheduled commands, its [dead letters](./policies.md#dead-letters) and the outcomes of commands the application sent to it with an id. The next use of the instance starts from `initial`.
+`delete` removes the instance's stored state. For an `EventSourced` instance, it removes both the history and the [snapshot](./aggregates.md#snapshots). It also removes scheduled commands, [dead letters](./policies.md#dead-letters) and the outcomes of commands the application sent to the instance with an id. The next use of the instance starts from `initial`.
 
 `Runtime` and [`TestRuntime`](./testing.md#testing-a-retry) return once deletion is complete. On [`ZioRuntime`](#zio), the effect succeeds at that point. If deletion fails, call `delete` again.
 
@@ -267,7 +267,7 @@ The table holds the only copy of the counts. Your application creates it and is 
 
 `read` must return exactly what `write` was given. For example, if you store the items of a `Map` as rows, their order is lost unless a column keeps it.
 
-You can do the same for an `Aggregate` or a `StateMachine`. An `EventSourced` aggregate has no stored state, so define a view with the data you want to query. When you [raise the version of a view](./events-and-views.md#adding-or-changing-a-view), give the new version another table.
+You can do the same for an `Aggregate` or a `StateMachine`. You can't keep an `EventSourced` aggregate in your own table. Instead, define a view with the data you want to query and give it a table. When you [raise the version of a view](./events-and-views.md#adding-or-changing-a-view), give the new version another table.
 
 When you [delete an instance](#deleting-an-instance), `Table.delete` writes `initial` to its row. Override it with a SQL `DELETE` if you need to remove the row.
 

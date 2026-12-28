@@ -14,12 +14,13 @@ import puredomain.runtime.Store.*
 // The connection of one node to a store that it shares with others. A test can count its calls, and make them fail or
 // wait. It has the formats of its last runtime. `activity` gets a permit after each write and each take.
 class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
-  import WatchedStore.Call
+  import WatchedStore.{isOfSnapshot, Call}
 
   private var shared = open()
   private val made   = new ConcurrentLinkedQueue[Call]
   private val active = new AtomicInteger
   private val count  = new AtomicInteger
+  private val length = new AtomicInteger
 
   private val writes = new ConcurrentLinkedQueue[Set[Key]]
 
@@ -33,6 +34,9 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
   def isIdle: Boolean = active.get == 0
 
   def claims: Int = count.get
+
+  // How many entries of streams it has read.
+  def entries: Int = length.get
 
   // Runs before each operation. An exception that it throws makes the operation fail with a StoreFailure.
   @volatile var before: PartialFunction[Call, Unit] = PartialFunction.empty
@@ -90,7 +94,11 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
     shared.get(keys)
   }
 
-  def read(stream: Key, after: Long, limit: Int): Vector[Entry] = reach(Call.Read)(shared.read(stream, after, limit))
+  def read(stream: Key, after: Long, limit: Int): Vector[Entry] = reach(Call.Read) {
+    val entries = shared.read(stream, after, limit)
+    length.addAndGet(entries.size): Unit
+    entries
+  }
 
   def list(name: String, group: Option[String], isReversed: Boolean, after: Option[String], limit: Int): Vector[Line] =
     reach(Call.List)(shared.list(name, group, isReversed, after, limit))
@@ -143,7 +151,8 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
       case (key, Change(put = Some(_), wake = Some(Wake.Postpone(delay)))) => delay > Duration.Zero && !isRenewal(key, delay)
       case _                                                               => false
     }
-    if (all.forall { case Change(put = None, append = Vector(), wake = Some(Wake.Postpone(_))) => true; case _ => false }) Call.Renew
+    if (changes.keySet.forall(isOfSnapshot)) Call.Snapshot
+    else if (all.forall { case Change(put = None, append = Vector(), wake = Some(Wake.Postpone(_))) => true; case _ => false }) Call.Renew
     else if (!isFinish) Call.Write
     else Call.Finish(all.flatMap(_.trim).maxOption.getOrElse(0L))
   }
@@ -153,6 +162,8 @@ object WatchedStore {
   // How the names of the keys of rebuilds start.
   private val ofRebuilds = "[\"task\",\"rebuild\""
 
+  def isOfSnapshot(key: Key): Boolean = key.name.startsWith("[\"snapshot\"")
+
   enum Call {
     case Get, Read, List, Take, Lag, Write
 
@@ -161,6 +172,9 @@ object WatchedStore {
 
     // A write that only postpones a task, to renew its lease or to give it back.
     case Renew
+
+    // A write that saves a snapshot.
+    case Snapshot
 
     // The write that ends a turn, unless it is a retry without a delay. `last` is the position of the last entry that it
     // removes, or 0 if it removes none.

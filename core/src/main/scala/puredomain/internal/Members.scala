@@ -49,7 +49,11 @@ private[puredomain] object Members {
             s"$prefix it reads ${name(aggregate)}, which keeps no history. Only views of EventSourced aggregates can be rebuilt."
         }
     }
-    (unlisted ++ apart ++ missing ++ invalid ++ versions).distinct
+    val counts   = model.aggregates.collect {
+      case aggregate: EventSourced[?, ?] if aggregate.snapshotEvery < 1 =>
+        s"${name(aggregate)}'s snapshotEvery is ${aggregate.snapshotEvery}, and must be at least 1."
+    }
+    (unlisted ++ apart ++ missing ++ invalid ++ versions ++ counts).distinct
   }
 
   def union(using q: Quotes)(t: q.reflect.TypeRepr): List[q.reflect.TypeRepr] = {

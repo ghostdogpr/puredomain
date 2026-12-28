@@ -2,18 +2,19 @@ package puredomain.runtime.internal
 
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 import scala.annotation.tailrec
 import scala.concurrent.duration.*
-import scala.util.{Failure, Success}
+import scala.util.{Failure, Success, Try}
 
 import puredomain.{Decider, Request, Step}
 import puredomain.internal.Call
 import puredomain.runtime.{Formats, Store, StoreFailure}
 import puredomain.runtime.Store.*
-import puredomain.runtime.internal.Cache.Snapshot
+import puredomain.runtime.internal.Cache.Instance
 import puredomain.runtime.internal.Recipient.{Attempt, Members}
-import puredomain.runtime.internal.Records.{Batch, Deadline, Job}
+import puredomain.runtime.internal.Records.{Batch, Deadline, Job, Snapshot}
 
 // Decides the commands and answers the queries of one aggregate, on states that it caches or loads. `folds` and `jobs`
 // do the work of the views and of the policies that read its events.
@@ -29,13 +30,19 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
   lease: FiniteDuration,
   isTest: Boolean
 ) extends Recipient(store, queues) {
-  private type Current = Snapshot[aggregate.State]
+  private type Current = Instance[aggregate.State]
 
   private val cache = new Cache[String, aggregate.State]
 
+  // A test saves no snapshot.
+  private val interval = formats.evolution.filterNot(_ => isTest).map(_.snapshotEvery)
+
+  // The instances whose snapshot is being saved, each by one thread at a time.
+  private val saves = ConcurrentHashMap.newKeySet[String]
+
   // The key of the state, or of the history of an event-sourced instance. A store that writes keys in order writes it
   // before the receipts, so it finds early that the instance has changed, with nothing to undo.
-  private val content: String = if (formats.state.isLeft) Records.history(formats.name) else Records.states(formats.name)
+  private val content: String = if (formats.evolution.nonEmpty) Records.history(formats.name) else Records.states(formats.name)
 
   // Sends the commands that the instances schedule. It takes its turn before it reads them, since the command that runs
   // can schedule others.
@@ -120,14 +127,17 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
     val drops       = (firings :: handlings).flatMap(_.completion(Vector.empty, None))
     val deadLetters = letters.of(name, key.id)
     val policyJobs  = handlings.flatMap(_.entries).map(entry => Records.job.decode(entry.text)) ++ deadLetters.map(_.letter.job)
-    // The key stays with its version, since other runtimes can have an older state in their caches.
-    val deletion    = formats.state match {
-      case Left(_)  => append(key, version, Vector(Records.batch.encode(Batch(clock(), Vector.empty)))).copy(trim = Some(version))
-      case Right(_) => Change(expect = Some(version), clear = true)
-    }
+    // The keys stay with their versions, since other runtimes can have an older state in their caches or save it later.
+    val deletion    =
+      if (formats.evolution.isEmpty) List(key -> Change(expect = Some(version), clear = true))
+      else {
+        val history  = append(key, version, Vector(Records.batch.encode(Batch(clock(), Vector.empty)))).copy(trim = Some(version))
+        val snapshot = Change(put = Some(Records.snapshot.encode(Snapshot(version + 1, None))))
+        List(key -> history, snapshotOf(key.id) -> snapshot)
+      }
     val receipts    = Records.receiptsOf(name, key.id) :: policyJobs.map(Records.receiptsOf(_))
-    if (store.write((key -> deletion :: drops ::: deadLetters.map(_.removal)).toMap, receipts.toSet))
-      cache.put(key.id, Snapshot(version + 1, aggregate.initial)): Unit
+    if (store.write((deletion ::: drops ::: deadLetters.map(_.removal)).toMap, receipts.toSet))
+      cache.put(key.id, Instance(version + 1, aggregate.initial)): Unit
     else deleteAll(key)
   }
 
@@ -135,24 +145,57 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
   private def append(history: Key, version: Long, batch: Vector[String]): Change =
     Change(expect = Some(version), append = batch, rank = Option.when(version == 0)(Rank(Ranks.ofHistory(history.id), None)))
 
+  private def remember(id: String, instance: Current): Current =
+    if (interval.exists(instance.events >= _)) {
+      saveSnapshot(id, instance)
+      cache.put(id, instance.copy(events = 0))
+    } else cache.put(id, instance)
+
+  private def snapshotOf(id: String): Key = Key(Records.snapshots(name), id)
+
+  private def readSnapshot(id: String): Option[Current] = {
+    val key = snapshotOf(id)
+    for {
+      text    <- store.get(Set(key)).get(key).flatMap(_.text)
+      snapshot = Records.snapshot.decode(text)
+      json    <- snapshot.state
+      // It fails when the type of the state has changed too much. The whole history then gives the state.
+      state   <- Try(formats.state.decode(json)).toOption
+    } yield Instance(snapshot.position, state)
+  }
+
+  private def saveSnapshot(id: String, instance: Current): Unit =
+    if (background.isRunning && saves.add(id)) background.fork("puredomain-snapshot") { () =>
+      val key = snapshotOf(id)
+      try {
+        val last = store.get(Set(key)).get(key)
+        if (last.flatMap(_.text).forall(Records.snapshot.decode(_).position <= instance.version)) {
+          val text = Records.snapshot.encode(Snapshot(instance.version, Some(formats.state.encode(instance.state))))
+          store.write(Map(key -> Change(expect = Some(last.fold(0L)(_.version)), put = Some(text)))): Unit
+        }
+      } catch {
+        case error: Throwable => background.log(s"Saving a snapshot of $name $id failed. It is tried again after more events.", error)
+      } finally saves.remove(id): Unit
+    }
+
   // Only decodes the stored state if it isn't the cached one.
   private def readLatest(key: Key): Current = {
     val cached  = cache.get(key.id)
-    val base    = cached.getOrElse(Snapshot(0L, aggregate.initial))
-    val current = formats.state match {
-      case Left(evolve)  =>
-        val entries = store.read(key, base.version, Int.MaxValue)
-        val state   = entries.foldLeft(base.state) { (state, entry) =>
+    def first   = Instance(0L, aggregate.initial)
+    val current = formats.evolution match {
+      case Some(evolution) =>
+        val base = cached.orElse(readSnapshot(key.id)).getOrElse(first)
+        store.read(key, base.version, Int.MaxValue).foldLeft(base) { (last, entry) =>
           val events = Records.batch.decode(entry.text).events
-          if (events.isEmpty) aggregate.initial else events.map(formats.event.decode).foldLeft(state)(evolve)
+          if (events.isEmpty) Instance(entry.position, aggregate.initial)
+          else last.copy(entry.position, events.map(formats.event.decode).foldLeft(last.state)(evolution.evolve), last.events + events.size)
         }
-        Snapshot(entries.lastOption.fold(base.version)(_.position), state)
-      case Right(format) =>
-        store.get(Set(key)).get(key).filterNot(state => cached.exists(_.version == state.version)).fold(base) { state =>
-          Snapshot(state.version, state.text.fold(aggregate.initial)(format.decode))
+      case None            =>
+        store.get(Set(key)).get(key).filterNot(state => cached.exists(_.version == state.version)).fold(cached.getOrElse(first)) { state =>
+          Instance(state.version, state.text.fold(aggregate.initial)(formats.state.decode))
         }
     }
-    cache.put(key.id, current)
+    remember(key.id, current)
   }
 
   def member(id: aggregate.Id, key: Key, isLatest: Boolean, now: => Instant): Member =
@@ -188,7 +231,7 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
     private def isChanged: Boolean = events.nonEmpty || (state.asInstanceOf[AnyRef] ne first.state.asInstanceOf[AnyRef])
 
     // Once its changes are saved, which adds one value or one entry to its key.
-    def keep(): Unit = cache.put(key.id, Snapshot(if (isChanged) version + 1 else version, state)): Unit
+    def keep(): Unit = remember(key.id, if (isChanged) first.copy(version + 1, state, first.events + events.size) else first): Unit
 
     def changesNothing: Boolean = !isChanged && deadlines.isEmpty
 
@@ -214,10 +257,10 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
                 textsFor(policy.matches).map(event => Records.job.encode(Job(UUID.randomUUID().toString, now.toEpochMilli, event))).toVector
               Option.when(entries.nonEmpty)(policy.task.delivery(key.id, entries))
             }
-      val change     = formats.state match {
-        case Left(_)       => if (events.isEmpty) Change(expect = Some(version)) else append(key, version, batch)
-        case Right(format) => Change(expect = Some(version), put = Option.when(isChanged)(format.encode(state)))
-      }
+      val change     =
+        if (formats.evolution.isEmpty) Change(expect = Some(version), put = Option.when(isChanged)(formats.state.encode(state)))
+        else if (events.isEmpty) Change(expect = Some(version))
+        else append(key, version, batch)
       // Tests run the tasks in this order.
       (key -> change) :: (deliver(key.id)(deadlines).toList ::: deliveries).flatten
     }

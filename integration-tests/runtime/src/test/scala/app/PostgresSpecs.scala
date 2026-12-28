@@ -63,6 +63,7 @@ class PostgresLagSpec          extends LagSpec with Postgres
 class PostgresSendingSpec      extends SendingSpec with Postgres
 class PostgresIsolationSpec    extends IsolationSpec with Postgres
 class PostgresDeletionSpec     extends DeletionSpec with Postgres
+class PostgresSnapshotsSpec    extends SnapshotsSpec with Postgres
 
 // The outcomes of policies stay as long as they are needed, even if the store keeps those of the application for no time.
 class PostgresPoliciesSpec extends PoliciesSpec with Postgres {
