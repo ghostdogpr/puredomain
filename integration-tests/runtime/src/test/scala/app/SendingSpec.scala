@@ -106,15 +106,16 @@ abstract class SendingSpec extends RuntimeSuite {
     c.close()
     d.close()
     assertEquals(c.send(earn, id = "1"), 5)
-    // A new command doesn't look for a receipt.
-    assertEquals(store.calls { case Call.Get => }, 0)
+    // A new command only looks for a snapshot, and not for a receipt.
+    assertEquals(store.calls { case Call.Get => }, 1)
     other.before = { case Call.Read => throw new IOException("no history") }
     assertEquals(d.send(earn, id = "1"), 5)
     assertEquals(intercept[StoreFailure](d.send(earn, id = "2")).cause.getMessage, "no history")
     // The first failure is the one that is reported.
     other.before = {
-      case Call.Read => throw new IOException("no history")
-      case Call.Get  => throw new IOException("no receipt")
+      case Call.Read =>
+        other.before = { case Call.Get => throw new IOException("no receipt") }
+        throw new IOException("no history")
     }
     assertEquals(intercept[StoreFailure](d.send(earn, id = "1")).cause.getMessage, "no history")
     other.before = { case Call.Write => throw new IOException("read only") }

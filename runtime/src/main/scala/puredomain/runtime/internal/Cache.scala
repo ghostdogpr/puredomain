@@ -13,21 +13,22 @@ final private[runtime] class Cache[K, S] {
   private val entries = new ConcurrentHashMap[K, Entry[S]]
   private val swept   = new AtomicLong(System.nanoTime())
 
-  def get(key: K): Option[Snapshot[S]] = Option(entries.get(key)).map(_.snapshot)
+  def get(key: K): Option[Instance[S]] =
+    Option(entries.get(key)).filter(System.nanoTime() - _.usedAt <= Keep.toNanos).map(_.instance)
 
-  // Keeps the newest of the two snapshots. It never keeps the version 0, since the state can then come from a table of
+  // Keeps the newest of the two states. It never keeps the version 0, since the state can then come from a table of
   // the application, which can still change it.
-  def put(key: K, snapshot: Snapshot[S]): Snapshot[S] = {
+  def put(key: K, instance: Instance[S]): Instance[S] = {
     val now  = System.nanoTime()
-    if (snapshot.version > 0)
+    if (instance.version > 0)
       entries.merge(
         key,
-        Entry(snapshot, now),
-        (old, next) => if (old.snapshot.version > next.snapshot.version) old.copy(usedAt = now) else next
+        Entry(instance, now),
+        (old, next) => if (old.instance.version > next.instance.version) old else next
       ): Unit
     val last = swept.get
     if (now - last > Keep.toNanos && swept.compareAndSet(last, now)) entries.values.removeIf(e => now - e.usedAt > Keep.toNanos): Unit
-    snapshot
+    instance
   }
 }
 
@@ -36,7 +37,8 @@ private[runtime] object Cache {
   // How long an instance stays after its last use.
   private val Keep = 1.minute
 
-  final case class Snapshot[+S](version: Long, state: S)
+  // `events` counts those since the last snapshot.
+  final case class Instance[+S](version: Long, state: S, events: Int = 0)
 
-  final private case class Entry[+S](snapshot: Snapshot[S], usedAt: Long)
+  final private case class Entry[+S](instance: Instance[S], usedAt: Long)
 }

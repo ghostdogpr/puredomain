@@ -156,7 +156,7 @@ Use `Aggregate` when the current state is enough. PureDomain stores the latest s
 
 If the rules depend on a fixed set of stages, consider a [state machine](./state-machines.md). It also stores just the current state.
 
-Use `EventSourced` when you need the history. Every state change goes through an event. PureDomain keeps those events and can use them to populate a new view or rebuild an existing one. The runtime can recover the current state by replaying the events in order from `initial`.
+Use `EventSourced` when you need the history. Every state change goes through an event. PureDomain keeps the full history to [populate a new view or rebuild an existing one](./events-and-views.md#adding-or-changing-a-view).
 
 Commands, rules, queries and deadlines work the same way with both kinds of aggregate. In an event-sourced aggregate, `emit` changes state by calling `evolve` immediately. There is no `update` or `set`.
 
@@ -185,3 +185,11 @@ def evolve(state: State, event: Event): State = event match {
 ```
 
 `evolve` receives only the previous state and the event. If it needs a value from `id`, `context` or `now`, include that value in the event when you emit it.
+
+### Snapshots
+
+The runtime automatically saves the state of each `EventSourced` instance in the background. To load the instance, it starts from the latest saved state, called a **snapshot**, and replays only the events that came after it. Without a snapshot, it replays the full history from `initial`.
+
+By default, the runtime saves a snapshot every 100 events per instance. If an existing history already has that many events, the runtime saves the first snapshot the next time it loads the instance. To change the interval, add `override val snapshotEvery = 1000` to the aggregate. The interval must be at least 1.
+
+As with `Aggregate`, `State` needs a [JSON codec](./runtime.md#opening-and-closing-a-runtime). PureDomain derives it by default. The runtime keeps using any snapshot it can read, even [after you change `initial` or `evolve`](./deploying-changes.md#what-can-survive-a-release).

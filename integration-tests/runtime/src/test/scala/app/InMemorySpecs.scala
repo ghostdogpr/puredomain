@@ -43,3 +43,4 @@ class InMemoryLagSpec          extends LagSpec with InMemory
 class InMemorySendingSpec      extends SendingSpec with InMemory
 class InMemoryIsolationSpec    extends IsolationSpec with InMemory
 class InMemoryDeletionSpec     extends DeletionSpec with InMemory
+class InMemorySnapshotsSpec    extends SnapshotsSpec with InMemory

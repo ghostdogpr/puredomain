@@ -52,6 +52,12 @@ trait EventSourced[I, C] extends Commands[I, C] {
   def evolve(state: State, event: Event): State
 
   /**
+    * After how many events of an instance a runtime saves its state again, so that it doesn't read the whole history to
+    * load it. A saved state stays in use when `initial` or `evolve` changes, unless it can't be read as a `State` any more.
+    */
+  def snapshotEvery: Int = 100
+
+  /**
     * Records `event` and updates the state with `evolve`.
     */
   final protected def emit(event: Event)(using @implicitNotFound(Decider.outsideDecision) sourcing: Emission): Unit =

@@ -44,7 +44,7 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
   // view doesn't read this aggregate leaves its events to the others.
   final class Reader[I, Ev](source: Formats.Aggregate[?, I, ?, Ev, ?]) {
     private val folds   = source.handlers(view.on)
-    private val history = Option.when(source.state.isLeft)(Records.history(source.name))
+    private val history = Option.when(source.evolution.nonEmpty)(Records.history(source.name))
 
     val task: Task =
       new Task(view, List("events", name, source.name), Task.Most, history)(

@@ -38,7 +38,7 @@ import puredomain.internal.{Call, Deadline}
   * A command can also read `id`, `context` and `now`, emit events with `emit`, and send a command to its own instance
   * later with `schedule`. A rejected command changes nothing, emits nothing and schedules nothing.
   *
-  * A runtime only stores the current state. An [[EventSourced]] aggregate keeps its history instead.
+  * A runtime only stores the current state. It also keeps the history of an [[EventSourced]] aggregate.
   */
 trait Aggregate[I, C] extends Commands[I, C] with StateKeeper {
 

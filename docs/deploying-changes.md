@@ -6,7 +6,7 @@ A new version of the application starts with orders, reservations and unfinished
 
 PureDomain uses the names of aggregates, state machines, views and policies in the store. Renaming `Inventory` to `Stock` leaves the product histories under `Inventory`. A request to `Stock` can then see an empty warehouse.
 
-`Aggregate` and `StateMachine` store the latest state, while `EventSourced` stores a history under a different key. Switching between these storage formats requires migrating existing instances.
+`Aggregate` and `StateMachine` store the latest state. `EventSourced` stores the history and the latest [snapshot](./aggregates.md#snapshots) under separate keys. Switching between these storage formats requires migrating existing instances.
 
 Names also identify unfinished work. A runtime that only knows a renamed `Fulfillment` won't pick up pending payments or list dead letters under its old name. Renaming `Order` leaves scheduled cancellations and the [saved outcomes of commands sent with an id](./runtime.md#retrying-a-request) behind. Account for outstanding work before renaming or removing a component.
 
@@ -45,11 +45,15 @@ Look beyond the types the application reads on startup. A customer might retry a
 | What the store keeps | What to check before a release |
 | --- | --- |
 | Current state of an `Aggregate` or `StateMachine` | Load an existing instance and send its next command. Changing `initial` affects instances with no saved state. |
-| History of an `EventSourced` aggregate | Run old events through the new `evolve`. A change to `initial` or `evolve` can change the state the same history produces. |
+| History and snapshot of an `EventSourced` aggregate | The runtime keeps using an old snapshot if it can decode it as the new `State`. Check that applying later events to that snapshot gives the same state as replaying the full history from `initial`. |
 | A [command sent with an id](./runtime.md#retrying-a-request) | Retry both an accepted request and a rejected one. The runtime looks up the saved rejection by type name, so removing or renaming that type breaks the retry. |
 | A view's values | Check that you can still read existing values or [rebuild the view](./events-and-views.md#adding-or-changing-a-view). Rebuilding requires a history for every source. |
 | A [deadline](./time-and-deadlines.md#when-the-deadline-arrives) | The stored command and context must still decode. The rules in the version that runs the command decide what happens. |
 | A policy waiting to retry, or a [dead letter](./policies.md#dead-letters) | Check that the policy can still handle the old event. Keep [keys for capability calls](./policies.md#keeping-keys-stable) stable. For each instance or transaction, repeat earlier commands in the same order with their original contexts. If a command or context still differs on replay, the runtime refuses the send again. |
+
+Changing `initial` leaves an existing snapshot untouched. A fix to `evolve` applies only to events after the snapshot. For example, suppose you add `sold: Int = 0` to `Inventory.State` and count sales in `evolve`. Even if the shop sold three boxes of tea before the snapshot, `sold` starts at zero when the runtime reads it.
+
+There's no setting to force a full replay. If the runtime can't decode the snapshot, it replays the whole history from `initial` with the new code.
 
 ## Rolling out a change
 

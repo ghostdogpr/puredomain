@@ -3,7 +3,7 @@ package puredomain.runtime.internal
 import scala.deriving.Mirror
 import scala.quoted.*
 
-import puredomain.{Decider, EventSourced, NotAllowed, Policy, StateMachine, Transaction, View}
+import puredomain.{Decider, NotAllowed, Policy, StateMachine, Transaction, View}
 import puredomain.internal.{First, Members}
 import puredomain.runtime.{Formats, Json}
 
@@ -119,9 +119,7 @@ object FormatsMacro {
         case ('[context], '[id], '[state], '[ev], '[command]) =>
           val contexts = format[context](s"$name's context")
           val ids      = format[id](s"$name's Id")
-          val states   =
-            if (is[EventSourced[?, ?]]) '{ Left(${ Ref(one).asExprOf[EventSourced[?, ?] { type State = state; type Event = ev }] }.evolve) }
-            else '{ Right(${ format[state](s"$name's State") }) }
+          val states   = format[state](s"$name's State")
           val events   = if (isDeclared(event)) format[ev](s"$name's Event") else none[ev]
           val commands = format[command](s"$name's Command")
           val results  =

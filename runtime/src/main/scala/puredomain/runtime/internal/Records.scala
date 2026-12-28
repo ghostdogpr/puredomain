@@ -30,6 +30,9 @@ private[runtime] object Records {
   // The events that one command emitted, or none where the instance was deleted. `time` is in milliseconds.
   final case class Batch(time: Long, events: Vector[String])
 
+  // The state after the entry at `position` of a history, or none where the instance was deleted.
+  final case class Snapshot(position: Long, state: Option[String])
+
   val receipt: Json[Receipt]   = Json.derived
   val deadline: Json[Deadline] = Json.derived
   val batch: Json[Batch]       = Json.derived
@@ -37,6 +40,7 @@ private[runtime] object Records {
   val progress: Json[Progress] = Json.derived
   val letter: Json[Letter]     = Json.derived
   val pass: Json[PassProgress] = Json.derived
+  val snapshot: Json[Snapshot] = Json.derived
 
   private val names: Json[List[String]] = Json.derived
 
@@ -53,4 +57,6 @@ private[runtime] object Records {
   def values(view: String): String = name("view", view)
 
   def history(aggregate: String): String = name("history", aggregate)
+
+  def snapshots(aggregate: String): String = name("snapshot", aggregate)
 }
