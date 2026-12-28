@@ -29,8 +29,8 @@ final case class IdReuse(aggregate: String, instance: String, id: String)
   )
 
 /**
-  * The view is still being filled from the history of the aggregates that it reads, because it is new or its version
-  * was raised. It can be read once this is done.
+  * The view is still being filled from the aggregates that it reads, because it is new or its version was raised. It can
+  * be read once this is done.
   */
 final case class RebuildInProgress(view: String)
-  extends RuntimeFailure(s"$view is being filled from the history of the aggregates that it reads, and can't be read yet.", null)
+  extends RuntimeFailure(s"$view is being filled from the aggregates that it reads, and can't be read yet.", null)

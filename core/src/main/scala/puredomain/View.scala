@@ -35,12 +35,17 @@ import puredomain.internal.{Listing, PageRequest}
   * come in any order, and their times can be equal or come from different clocks.
   *
   * When a view is added to a model, a runtime fills it from the history of the [[EventSourced]] aggregates that it
-  * reads. The other aggregates have no history, so the view only gets the events that they emit from then on.
+  * reads. The other aggregates have no history, so `fill` says what the view gets from their current states.
   */
 trait View[K, V] extends Subscriber {
   final type Key    = K
   final type Value  = V
   final type Source = Subscriber.Source[EventId -> Option[Vector[(K, V -> V)]]]
+
+  /**
+    * The current states of one aggregate, and what they give to the view.
+    */
+  final type StateSource = Subscriber.StateSource[Option[Vector[(K, V -> V)]]]
 
   /**
     * The value of a key that no event has changed.
@@ -49,13 +54,25 @@ trait View[K, V] extends Subscriber {
 
   /**
     * The version of what this view computes. Raise it when `on` or `initial` changes, as in `override val version = 2`,
-    * and a runtime computes the view again from the history. All the aggregates that the view reads must then be
-    * [[EventSourced]].
+    * and a runtime computes the view again. Each aggregate that the view reads must then be [[EventSourced]] or have a
+    * `fill`.
     *
     * Never go back to a version that runtimes have stopped running, since a runtime only updates the version that it
     * runs. To restore older code, raise the version again.
     */
   def version: Int = 1
+
+  /**
+    * What a view that is new, or whose `version` was raised, gets from the instances that already exist. `fromState`
+    * gives it for one aggregate, and `orElse` combines several:
+    * {{{
+    * override val fill = fromState(Order) {
+    *   case (order, Order.State(Some(customer), _, status)) => at((customer, order))(_ => status)
+    * }
+    * }}}
+    * Each instance gives its state once, and only its later events go through `on`.
+    */
+  def fill: Subscriber.Sources[StateSource] = new Subscriber.Sources(Nil)
 
   /**
     * The entry of `key`, which a runtime reads, as in `shop.read(Sales(tea))`.
@@ -64,7 +81,8 @@ trait View[K, V] extends Subscriber {
 
   /**
     * The first `count` keys with their values, from the newest one, as in `shop.read(Sales.newest(10))`. Keys are
-    * sorted by the first event that changed them. For the next page, pass the `next` of this one as `after`.
+    * sorted by the first event that changed them, or by when their instance was first saved if `fill` gave them. For the
+    * next page, pass the `next` of this one as `after`.
     */
   final def newest(count: Int, after: Option[String] = None): PageRequest[this.type, (K, V)] = entries.newest(count, after)
 
@@ -87,6 +105,17 @@ trait View[K, V] extends Subscriber {
   })))
 
   /**
+    * Folds the states of `aggregate` that `fold` matches, each with the id of its instance. A state that no case matches
+    * gives nothing.
+    */
+  final protected def fromState(aggregate: StateKeeper)(
+    fold: (changes: View.Changes[K, V]) ?-> PartialFunction[(aggregate.Id, aggregate.State), Unit]^{changes}
+  ): Subscriber.Sources[StateSource] = new Subscriber.Sources[StateSource](List(new Subscriber.StateSource(aggregate)({ state =>
+    val (changes, matched) = Writer[(K, V -> V), Option[Unit]](fold.lift(state))
+    matched.map(_ => changes)
+  })))
+
+  /**
     * Changes the value of `key`. A case can change several keys.
     */
   final protected def at(key: K)(change: V -> V)(using changes: View.Changes[K, V]): Unit = changes.write((key, change))
@@ -94,12 +123,16 @@ trait View[K, V] extends Subscriber {
   /**
     * The time at which the event was emitted, which is the `now` of the command that emitted it.
     */
-  final protected def time(using @implicitNotFound("time can only be read inside the cases of a view's from.") event: EventId): Instant = event.time
+  final protected def time(
+    using @implicitNotFound("time is that of an event, so it can only be read inside the cases of a view's from.") event: EventId
+  ): Instant = event.time
 
   /**
     * The id of the event, which gives each event its own key, as in `at((account, eventId))(_ + amount)`.
     */
-  final protected def eventId(using @implicitNotFound("eventId can only be read inside the cases of a view's from.") event: EventId): EventId = event
+  final protected def eventId(
+    using @implicitNotFound("eventId is that of an event, so it can only be read inside the cases of a view's from.") event: EventId
+  ): EventId = event
 }
 
 object View {

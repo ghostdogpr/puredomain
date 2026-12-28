@@ -21,11 +21,13 @@ trait Subscriber extends caps.Pure {
 object Subscriber {
 
   /**
-    * The events that a view or a policy handles.
+    * What a view or a policy handles.
     */
-  final class Sources[S <: Source[?]] private[puredomain] (private[puredomain] val all: List[S]) {
+  final class Sources[S] private[puredomain] (private[puredomain] val all: List[S]) {
     infix def orElse(other: Sources[S]): Sources[S] = new Sources(all ++ other.all)
   }
 
   final private[puredomain] class Source[R](val aggregate: Decider)(val handle: ((aggregate.Id, aggregate.Event)) -> R)
+
+  final private[puredomain] class StateSource[R](val aggregate: StateKeeper)(val handle: ((aggregate.Id, aggregate.State)) -> R)
 }

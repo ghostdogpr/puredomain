@@ -45,8 +45,14 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
   private def openTransaction[C](one: Formats.Transaction[C]): Recipient =
     new Transactions[one.transaction.type](one.transaction)(store, one, this, queues, clock)
 
+  // Checks all of them before it starts any, since one that has started is never refused.
+  private val rebuilds = values.flatMap(_.rebuilds)
+  private val refusals = rebuilds.flatMap(_.refusal)
+  if (refusals.nonEmpty) throw new IllegalArgumentException(refusals.mkString("\n"))
+  rebuilds.foreach(_.start(clock()))
+
   private val tasks: Map[String, Task] = instances.flatMap(_.tasks).map(task => task.name -> task).toMap
-  private val leases                   = new Leases(tasks ++ values.flatMap(_.passes), store, background, clock, lease, isTest)
+  private val leases                   = new Leases(tasks ++ rebuilds.flatMap(_.passes), store, background, clock, lease, isTest)
 
   def send[E, A](request: Request[?, E, A], context: request.aggregate.Context): Either[E, A] =
     recipientOf(request.aggregate).send(request, context, None)

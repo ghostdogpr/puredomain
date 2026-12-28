@@ -142,7 +142,7 @@ Suppose the shop adds a `Profile` aggregate for customers' contact details. To d
 
 **The instance id stays in the store.** Keep personal data such as email addresses out of ids and [events](./events-and-views.md#what-belongs-in-an-event). Transaction outcomes stay until they expire. Other instances' dead letters can still contain events or commands about Ann.
 
-Views handle the instance's last events before deletion and keep the resulting values. If you later [rebuild a view](./events-and-views.md#adding-or-changing-a-view), events from a deleted history no longer count.
+Before deletion, views finish processing the instance, including any pending `fill` and its last events. They keep the resulting values. A view you [add or rebuild](./events-and-views.md#adding-or-changing-a-view) after deletion gets nothing from that instance.
 
 To reset Ann's value in a view, have a `Close` command emit `Closed` and add this case to the view's `from(Profile)` block.
 
@@ -279,9 +279,11 @@ If PureDomain has already saved states or values as JSON, they stay as JSON unti
 
 An `Aggregate` or a `StateMachine` starts from the rows that are already in its table, so you can use PureDomain with an `orders` table that your application already fills. Queries see these orders, and commands are decided on them. An order without a row starts at `initial`. If PureDomain has already saved an order as JSON, it uses that state, and overwrites the row when the state next changes.
 
-- Before PureDomain handles commands, stop the code that wrote to the table. If this code changes an order between the moment PureDomain reads it and its first write, its change is lost.
-- Existing rows have no past events and no scheduled commands, so policies and views don't see what happened before. For example, if an order in the [shop](./shop.md) was already placed, the payment policy doesn't run for it, and it isn't cancelled after 30 minutes.
-- A view needs an empty table, because its values come only from events. It ignores the rows that are already there, and overwrites them when events change their values.
+- Before you start the runtime, stop the code that wrote to the table. If this code changes an order between the moment PureDomain reads it and its first write, its change is lost.
+- Existing rows have no past events and no scheduled commands. For example, if an order in the [shop](./shop.md) was already placed, the payment policy doesn't run for it, and it isn't cancelled after 30 minutes.
+- To [fill a view](./events-and-views.md#adding-or-changing-a-view) from an aggregate's table, override `ids` on that `Table` to return all the row ids. For example, `override def ids(using DbCon): Vector[OrderId]` lists the orders. Rows PureDomain has never written come first in `oldest`, in the order `ids` returns them.
+- If the table doesn't override `ids`, the runtime won't start with a view that defines a `fill` from that aggregate. A new view without a `fill` can start and miss rows PureDomain has never written because the runtime can't detect them.
+- The view's own table must be empty. The view ignores existing rows and overwrites them as it saves its values.
 
 ## Ox
 

@@ -49,10 +49,18 @@ class ViewsSpec extends munit.FunSuite {
   test("a runtime fails when a view has a version but reads an aggregate without a history, or when its version is below 1") {
     assertNoDiff(
       intercept[IllegalArgumentException](TestRuntime(Model(Points, Referral, Card)(Raised, Zero))).getMessage,
-      """|Raised can't have version 2: it reads Referral, which keeps no history. Only views of EventSourced aggregates can be rebuilt.
-         |Raised can't have version 2: it reads Card, which keeps no history. Only views of EventSourced aggregates can be rebuilt.
+      """|Raised can't have version 2: it reads Referral, which keeps no history. Add a fill to Raised that says what its instances give.
+         |Raised can't have version 2: it reads Card, which keeps no history. Add a fill to Raised that says what its instances give.
          |Zero can't have version 0: the first version is 1.
          |""".stripMargin
+    )
+  }
+
+  test("a view with a `fill` can have a version, but the `fill` can't be from an aggregate whose events the view doesn't read") {
+    TestRuntime(Model(Points, Referral, Card)(WithFill)): Unit
+    assertNoDiff(
+      intercept[IllegalArgumentException](TestRuntime(Model(Points, Referral, Card)(OnlyFill))).getMessage,
+      "OnlyFill has a fill from Card, but reads none of its events. Add from(Card) to its on."
     )
   }
 
@@ -67,6 +75,19 @@ object Raised extends View[String, List[String]] {
   override val version = 2
   def initial          = Nil
   val on               = Activity.on
+}
+
+object WithFill extends View[String, List[String]] {
+  override val version = 2
+  def initial          = Nil
+  override val fill    = fromState(Referral) { case _ => () } orElse fromState(Card) { case _ => () }
+  val on               = Activity.on
+}
+
+object OnlyFill extends View[String, Int] {
+  def initial       = 0
+  override val fill = fromState(Card) { case _ => () }
+  val on            = Earnings.on
 }
 
 object Zero extends View[String, Int] {

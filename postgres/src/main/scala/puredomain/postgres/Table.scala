@@ -1,5 +1,7 @@
 package puredomain.postgres
 
+import scala.annotation.unused
+
 import com.augustnagro.magnum.{DbCon, DbTx}
 
 import puredomain.{StateKeeper, View}
@@ -22,6 +24,12 @@ abstract class Table[I, V] private (private[postgres] val part: Table.Part[I, V]
     * Replaces the state or the value of `id`. It runs in the transaction that saves the command or the view.
     */
   def write(id: I, value: V)(using DbTx): Unit
+
+  /**
+    * The ids of all the rows, in the order in which the keys of a view should list them. A view with a `fill` from this
+    * aggregate needs it, to cover the rows that PureDomain never wrote.
+    */
+  def ids(using @unused connection: DbCon): Vector[I] = Vector.empty
 
   /**
     * Writes the `initial` state of the aggregate for an instance that is deleted, so its data is gone and its row stays.

@@ -40,7 +40,7 @@ final class PostgresStore private (
 
   private val nextRemoval = new AtomicReference(Deadline.now)
 
-  override def withFormats(formats: Formats[?, ?]): PostgresStore =
+  def withFormats(formats: Formats[?, ?]): PostgresStore =
     new PostgresStore(transactor, tables, appTables, appTables.flatMap(Rows.find(_, formats)).toMap, keepOutcomes)
 
   def get(keys: Set[Key]): Map[Key, Value] = attempt {
@@ -48,8 +48,9 @@ final class PostgresStore private (
     else
       readAtOnce {
         val saved    = select(keys).map {
-          case (key, value @ Value(_, Some(InTable))) => key -> appRows.get(key.name).fold(value)(rows => value.copy(text = Some(rows.read(key.id))))
-          case other                                  => other
+          case (key, value @ Value(_, Some(InTable), _)) =>
+            key -> appRows.get(key.name).fold(value)(rows => value.copy(text = Some(rows.read(key.id))))
+          case other                                     => other
         }
         val existing = for {
           key  <- keys -- saved.keySet
@@ -67,7 +68,7 @@ final class PostgresStore private (
   }
 
   private def select(keys: Set[Key])(using DbCon): Map[Key, Value] =
-    sql"""SELECT name, id, version, value FROM ${tables.keys}
+    sql"""SELECT name, id, version, value, rank FROM ${tables.keys}
           WHERE place = ANY (ARRAY(SELECT json_array_elements_text(${Texts.encode(keys.toList.map(place))}::json))) AND version > 0"""
       .query[(Key, Value)]
       .run()
@@ -97,6 +98,8 @@ final class PostgresStore private (
         }
     }
   }
+
+  def ids(name: String): Vector[String] = appRows.get(name).fold(Vector.empty)(rows => attempt(single.connect(rows.ids)))
 
   def write(changes: Map[Key, Change], remove: Set[String]): Boolean = attempt {
     // Every write locks its keys in the same order, so that two of them don't deadlock.
@@ -215,7 +218,7 @@ final class PostgresStore private (
               ) AS first
               LIMIT $limit
             ))
-            RETURNING name, id, version, value""".query[(Key, Value)].run().map(Claim(_, _))
+            RETURNING name, id, version, value, rank""".query[(Key, Value)].run().map(Claim(_, _))
     }
   }
 
@@ -302,7 +305,8 @@ object PostgresStore {
 
   private given DbCodec[Key] = DbCodec[(String, String)].biMap(Key(_, _), key => (key.name, key.id))
 
-  private given DbCodec[Value] = DbCodec[(Long, Option[String])].biMap(Value(_, _), value => (value.version, value.text))
+  private given DbCodec[Value] =
+    DbCodec[(Long, Option[String], Option[String])].biMap(Value(_, _, _), value => (value.version, value.text, value.rank))
 
   private given DbCodec[Line] = DbCodec[(String, String, Option[String])].biMap(Line(_, _, _), line => (line.id, line.rank, line.value))
 

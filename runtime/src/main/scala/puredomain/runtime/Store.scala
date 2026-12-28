@@ -33,8 +33,8 @@ trait Store {
   import Store.*
 
   /**
-    * The value and the version of each of `keys`, without the keys whose version is 0. A store that keeps the states of
-    * aggregates in tables of the application also gives the ones that it finds there and never wrote, with the version 0.
+    * What each of `keys` has, without the keys whose version is 0. A store that keeps the states of aggregates in tables
+    * of the application also gives the ones that it finds there and never wrote, with the version 0.
     */
   def get(keys: Set[Key]): Map[Key, Value]
 
@@ -76,10 +76,16 @@ trait Store {
   def lag(names: Set[String]): FiniteDuration
 
   /**
-    * The store that a runtime uses instead of this one, for a store that needs more than the texts of the values. The
-    * runtime calls it once, when it starts. A store that wraps another one must forward it.
+    * The ids of the keys called `name` that are in a table of the application, each of them once and in the order of this
+    * table, even those that the store never wrote. A store that uses no such table returns none.
     */
-  def withFormats(formats: Formats[?, ?]): Store^{this} = this
+  def ids(name: String): Vector[String]
+
+  /**
+    * The store that a runtime uses instead of this one, for a store that needs more than the texts of the values. The
+    * runtime calls it once, when it starts. Other stores return themselves, and one that wraps another passes it on.
+    */
+  def withFormats(formats: Formats[?, ?]): Store^{this}
 }
 
 object Store {
@@ -99,9 +105,9 @@ object Store {
   }
 
   /**
-    * The version of a key, and its value if it has one.
+    * The version of a key, its value if it has one, and the text of its rank if it has one.
     */
-  final case class Value(version: Long, text: Option[String])
+  final case class Value(version: Long, text: Option[String], rank: Option[String] = None)
 
   /**
     * An entry of a stream. The first one that is ever appended has the position 1, and each of the others has the next

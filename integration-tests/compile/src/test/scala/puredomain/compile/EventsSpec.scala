@@ -41,14 +41,48 @@ class EventsSpec extends CompileSuite {
     val folded = view("at(counter)(_ + time.getNano)")
     assertCompiles(folded)
     val code   = folded.replace("def initial = 0", "def initial = time.getNano")
-    assertErrors(code, Error(lineOf(code, "time.getNano"), "time can only be read inside the cases of a view's from."))
+    assertErrors(code, Error(lineOf(code, "time.getNano"), "time is that of an event, so it can only be read inside the cases of a view's from."))
   }
 
   test("eventId is only read inside the cases of a view's from") {
     val folded = view("at(counter + eventId.value)(_ + amount)")
     assertCompiles(folded)
     val code   = folded.replace("def initial = 0", "def initial = eventId.value.length")
-    assertErrors(code, Error(lineOf(code, "eventId.value.length"), "eventId can only be read inside the cases of a view's from."))
+    assertErrors(
+      code,
+      Error(lineOf(code, "eventId.value.length"), "eventId is that of an event, so it can only be read inside the cases of a view's from.")
+    )
+  }
+
+  test("time and eventId aren't read inside the cases of a view's fromState") {
+    def filled(fold: String) =
+      view("at(counter)(_ + amount)").replace(
+        "  val on =",
+        s"  override val fill = fromState(Counter) { case (counter, state) => $fold }\n\n  val on ="
+      )
+    assertCompiles(filled("at(counter)(_ + state.value)"))
+    val timed                = filled("at(counter)(_ + time.getNano)")
+    assertErrors(timed, Error(lineOf(timed, "time.getNano"), "time is that of an event, so it can only be read inside the cases of a view's from."))
+    val named                = filled("at(counter)(_ + eventId.value.length)")
+    assertErrors(
+      named,
+      Error(lineOf(named, "eventId.value"), "eventId is that of an event, so it can only be read inside the cases of a view's from.")
+    )
+  }
+
+  test("a view isn't filled from the states of an event-sourced aggregate, which has a history") {
+    val code = eventSourcedAggregate("emit(Event.Added(amount)); state.value") +
+      """
+        |object Totals extends View[String, Int] {
+        |  def initial = 0
+        |
+        |  override val fill = fromState(Counter) { case _ => () }
+        |
+        |  val on = from(Counter) { case (counter, Counter.Event.Added(amount)) => at(counter)(_ + amount) }
+        |}
+        |""".stripMargin
+    assertCompiles(code.replace("  override val fill = fromState(Counter) { case _ => () }", ""))
+    assertErrors(code, Error(lineOf(code, "fromState("), "Found:    snippet.Counter.type\nRequired: puredomain.StateKeeper"))
   }
 
   test("only a view whose keys are pairs has groups of keys") {

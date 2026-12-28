@@ -13,8 +13,9 @@ final private[runtime] class Cache[K, S] {
   private val entries = new ConcurrentHashMap[K, Entry[S]]
   private val swept   = new AtomicLong(System.nanoTime())
 
+  // Without the new instances, so that the runtime reads which views are being filled before it creates one.
   def get(key: K): Option[Instance[S]] =
-    Option(entries.get(key)).filter(System.nanoTime() - _.usedAt <= Keep.toNanos).map(_.instance)
+    Option(entries.get(key)).filter(System.nanoTime() - _.usedAt <= Keep.toNanos).map(_.instance).filterNot(_.isNew)
 
   // Keeps the newest of the two states. It never keeps the version 0, since the state can then come from a table of
   // the application, which can still change it.
@@ -37,8 +38,9 @@ private[runtime] object Cache {
   // How long an instance stays after its last use.
   private val Keep = 1.minute
 
-  // `events` counts those since the last snapshot.
-  final case class Instance[+S](version: Long, state: S, events: Int = 0)
+  // `events` counts those since the last snapshot. `isNew` tells that no state is saved. It is only true for a history once
+  // it is deleted.
+  final case class Instance[+S](version: Long, state: S, events: Int = 0, isNew: Boolean = false)
 
   final private case class Entry[+S](instance: Instance[S], usedAt: Long)
 }

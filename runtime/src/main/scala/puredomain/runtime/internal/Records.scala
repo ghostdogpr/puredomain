@@ -1,7 +1,9 @@
 package puredomain.runtime.internal
 
+import com.github.plokhotnyuk.jsoniter_scala.macros.JsonCodecMaker
+
 import puredomain.runtime.{DeadLetter, Json}
-import puredomain.runtime.Store.Key
+import puredomain.runtime.Store.{Change, Key, Wake}
 
 // What the runtime stores besides the values of a model. These values are in the records as JSON texts.
 private[runtime] object Records {
@@ -19,28 +21,38 @@ private[runtime] object Records {
   // once a policy gave up on it. `deadlines` are the commands that it has read and not sent yet.
   final case class Progress(position: Long, failures: Int = 0, deadlines: Vector[Deadline] = Vector.empty, giveUp: Option[GiveUp] = None)
 
-  // How far a pass of a rebuild is. `last` is the rank of the last history that it has folded.
+  // How far a pass of a rebuild is. `last` is the rank of the last instance that it has folded.
   final case class PassProgress(last: Option[String], isOver: Boolean)
+
+  // The task of a version of a view that started to read an aggregate at `time`, and the name of its streams.
+  final case class Addition(task: String, streams: String, time: Long) {
+    def delivery(id: String, entries: Vector[String]): Map[Key, Change] =
+      Map(Key(task, id) -> Change(wake = Some(Wake.Start)), Key(streams, id) -> Change(append = entries))
+  }
 
   final case class GiveUp(attempts: Int, error: String)
 
   // `task` is the key of the task that failed.
   final case class Letter(deadLetter: DeadLetter, job: Job, task: Key)
 
-  // The events that one command emitted, or none where the instance was deleted. `time` is in milliseconds.
-  final case class Batch(time: Long, events: Vector[String])
+  // The events that one command emitted, or none where the instance was deleted. `time` is in milliseconds. `before` is
+  // the saved state before them, for a view that is being filled.
+  final case class Batch(time: Long, events: Vector[String], before: Option[String] = None)
 
   // The state after the entry at `position` of a history, or none where the instance was deleted.
   final case class Snapshot(position: Long, state: Option[String])
 
   val receipt: Json[Receipt]   = Json.derived
   val deadline: Json[Deadline] = Json.derived
-  val batch: Json[Batch]       = Json.derived
+  // Its codec leaves out what is empty, such as `before` in a history.
+  val batch: Json[Batch]       = new Json(JsonCodecMaker.make)
   val job: Json[Job]           = Json.derived
   val progress: Json[Progress] = Json.derived
   val letter: Json[Letter]     = Json.derived
   val pass: Json[PassProgress] = Json.derived
   val snapshot: Json[Snapshot] = Json.derived
+
+  val additions: Json[List[Addition]] = Json.derived
 
   private val names: Json[List[String]] = Json.derived
 
@@ -59,4 +71,6 @@ private[runtime] object Records {
   def history(aggregate: String): String = name("history", aggregate)
 
   def snapshots(aggregate: String): String = name("snapshot", aggregate)
+
+  def additionsOf(aggregate: String): Key = Key(name("additions"), name(aggregate))
 }

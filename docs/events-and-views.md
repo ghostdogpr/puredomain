@@ -8,7 +8,7 @@ In the [example shop](https://github.com/ghostdogpr/puredomain/tree/main/example
 
 ## What belongs in an event?
 
-A view receives the instance id and the event. It can also read the [event id](#keeping-a-log) and the time the event was emitted. It can't read the aggregate's state or the command's context, so include any other facts it needs in the event.
+When handling an event, a view receives the instance id and the event. It can also read the [event id](#keeping-a-log) and the time the event was emitted. It can't read the aggregate's state or the command's context, so include any other facts it needs in the event.
 
 For example, the shop sends `Sell(order)` to the inventory instance for tea. The command needs only the order id because `Inventory` knows how many boxes it reserved. The `Sold` event also carries the quantity so `Sales` can count them.
 
@@ -84,7 +84,7 @@ Register the view in the second argument list of `Model`, alongside any policies
 val Shop = Model(Inventory, Order, Delivery)(Sales, Orders, Fulfillment)
 ```
 
-Call `shop.read(Sales(tea))` on the runtime with `tea` set to `Sku("tea")`. `read` takes no context and returns the value directly. For tea, that's `Sales.Item(reserved = 0, sold = 3)` once the view processes the sale. For a key that no event has changed, it's `initial`.
+Call `shop.read(Sales(tea))` on the runtime with `tea` set to `Sku("tea")`. `read` takes no context and returns the value directly. For tea, that's `Sales.Item(reserved = 0, sold = 3)` once the view processes the sale. For a key with no stored value, it's `initial`.
 
 The runtime updates views in the background, so use them for lists and totals that can be a moment behind. Right after a command, show the reply that `send` returns or ask a [query](./aggregates.md#queries), which sees every command that has already returned. After checkout, for example, show the customer the receipt or the result of `Order.status`. Keep decisions that need current information in the aggregate. `Inventory` checks the stock in the same command that reserves it.
 
@@ -120,13 +120,18 @@ PureDomain preserves the order of events from one instance. Events from differen
 
 ## Listing the keys of a view
 
-You can list the keys of any view with their values, as in `shop.read(Sales.newest(50))`. Both `newest` and `oldest` sort keys by the time of the first event that changed each one. To sort by name or quantity sold, [keep the view in your own Postgres table](./runtime.md#using-your-own-tables) and use SQL.
+You can list the keys of any view with their values, as in `shop.read(Sales.newest(50))`. Both `newest` and `oldest` sort keys by the time of the first event that changed each one. For keys that [`fill`](#adding-or-changing-a-view) adds from an instance's state, they use the time the instance was first saved. To sort by name or quantity sold, [keep the view in your own Postgres table](./runtime.md#using-your-own-tables) and use SQL.
 
 To list one customer's orders, use a pair as the key and put the customer first. The instance id gives the view only the order id, so every event must carry the customer, even `Cancelled`.
 
 ```scala
 object Orders extends View[(Customer, OrderId), Order.Status] {
   def initial = Order.Status.Open
+
+  override val fill = fromState(Order) {
+    case (order, Order.State(Some(customer), _, status)) if status != Order.Status.Open =>
+      at((customer, order))(_ => status)
+  }
 
   val on = from(Order) {
     case (order, Order.Event.Placed(customer, _, _))         =>
@@ -139,7 +144,7 @@ object Orders extends View[(Customer, OrderId), Order.Status] {
 }
 ```
 
-`of(ann)` selects only Ann's orders. With `val page = shop.read(Orders.of(ann).newest(10))`, `page.values` holds up to ten `(OrderId, Order.Status)` pairs, most recent checkout first. Paying an order doesn't move it.
+`of(ann)` selects only Ann's orders. With `val page = shop.read(Orders.of(ann).newest(10))`, `page.values` holds up to ten `(OrderId, Order.Status)` pairs, newest first. An order added by `Placed` sorts by checkout time. One added by `fill` sorts by when Ann first added an item. Paying an order doesn't move it.
 
 If `page.next` is `None`, you're on the last page. Otherwise, read the next one with `shop.read(Orders.of(ann).newest(10, after = page.next))`. Pages are live, so you may see changes made between reads.
 
@@ -165,16 +170,20 @@ object Restocks extends View[(Sku, EventId), Int] {
 Each source determines how far back a new view can look.
 
 - An [`EventSourced` aggregate](./aggregates.md#choosing-between-aggregate-and-eventsourced) keeps its history. When you add `Sales`, PureDomain fills it from the history of `Inventory`, so earlier sales count too.
-- An `Aggregate` or a `StateMachine` keeps only its current state. A new view receives events from commands handled by runtimes that include the view. It can't count earlier events from these sources.
+- An `Aggregate` or a `StateMachine` keeps only its current state. The [`Orders` view](#listing-the-keys-of-a-view) uses `fill` to list the current status of orders already checked out. It skips open orders.
 
-If you change what a view stores or computes, existing values still reflect the old definition. Raise the view's `version` to rebuild it from history. For the first change, add `override val version = 2` to the view. The runtime accepts a version above `1` only if **every** source is event-sourced.
+For each existing order, `fromState(Order)` receives the order id and state once. Later events go through `on`. A new order uses only `on`. The state tells you whether Ann paid, but it doesn't identify the payment event or say when it happened. The compiler rejects `eventId` and `time` inside `fromState`.
+
+If a source without a history already has instances, a new view must define a `fill` for it or the runtime won't start. To use only future events, write `override val fill = fromState(Order) { case _ => () }`. If `on` reads several such sources, combine their `fromState` blocks with `orElse` in `fill`.
+
+If you change what a view stores or computes, raise its `version` to rebuild it. For the first change, add `override val version = 2`. Every source without a history then needs a `fill`, even if it has no instances yet.
 
 Each runtime updates only the version it runs. If you restore an earlier definition, give it a new, higher version.
 
 ### While the view is being built
 
-When you add a view or raise its version, PureDomain makes a first pass over the histories of all the instances. Until that pass finishes, `Runtime.read` for that view throws `RebuildInProgress`. Commands, queries and other views can continue.
+When you add a view or raise its version, PureDomain makes a first pass over the instances of each source. Until that pass finishes, `Runtime.read` for that view throws `RebuildInProgress`. Commands, queries and other views can continue.
 
 ::: warning Stop old servers within an hour
-Old servers still record events, but they don't update the new view. One hour after the rebuild starts, PureDomain goes through the instances again and applies only the events the view hasn't processed yet. The view can miss events that old servers write after this second pass.
+You can read the view before it has caught up with [writes from old servers](./deploying-changes.md#background-work-during-a-rollout). One hour after the rebuild starts, PureDomain checks the instances again for anything it missed. The view can miss events that old servers write after this second pass.
 :::

@@ -87,7 +87,7 @@ abstract class IsolationSpec extends RuntimeSuite {
   test("more slow changes of a view than a runtime runs at once don't delay the other views and the deadlines") {
     val (store, gate) = (newStore(), new Gate)
     val faulty        = Runtime(Faulty, store.node()).tap(_.close())
-    store.beforeGet = keys => if (keys.exists(_.name.contains("Fragile"))) gate.pass()
+    store.beforeGet = keys => if (keys.exists(_.name.startsWith("[\"view\",\"Fragile"))) gate.pass()
     useRuntimes(Runtime(Faulty, store)) {
       many.foreach { id =>
         faulty.send(Fault(id, Fault.Command.Divide(1))): Unit

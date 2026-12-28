@@ -1,12 +1,16 @@
 package app
 
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.sql.DataSource
+
+import scala.util.chaining.*
 
 import com.augustnagro.magnum.{sql, DbCon, DbTx, Frag, Transactor}
 import com.github.plokhotnyuk.jsoniter_scala.core.JsonValueCodec
 import com.github.plokhotnyuk.jsoniter_scala.macros.{CodecMakerConfig, JsonCodecMaker}
 import fixtures.*
 
+import puredomain.Model
 import puredomain.postgres.{PostgresStore, Table}
 import puredomain.runtime.*
 
@@ -34,6 +38,21 @@ object EarningsTable extends Table(Earnings) {
           ON CONFLICT (member) DO UPDATE SET points = EXCLUDED.points""".update.run(): Unit
 }
 
+class BillTable extends Table(Bill) {
+  def read(guest: String)(using DbCon): Option[Bill.State] =
+    sql"SELECT items, paid FROM bills WHERE guest = $guest".query[(Int, Int)].run().headOption.map(Bill.State(_, _))
+
+  def write(guest: String, bill: Bill.State)(using DbTx): Unit =
+    sql"""INSERT INTO bills (guest, items, paid) VALUES ($guest, ${bill.items}, ${bill.paid})
+          ON CONFLICT (guest) DO UPDATE SET items = EXCLUDED.items, paid = EXCLUDED.paid""".update.run(): Unit
+}
+
+object BillTable extends BillTable {
+  override def ids(using DbCon): Vector[String] = sql"SELECT guest FROM bills ORDER BY number".query[String].run()
+}
+
+object BillTableWithoutIds extends BillTable
+
 object CellTable extends Table(Cell) {
   def read(id: String)(using DbCon): Option[Cell.State]      = None
   def write(id: String, state: Cell.State)(using DbTx): Unit = ()
@@ -56,14 +75,16 @@ trait PostgresTables extends Postgres {
       sql"CREATE TABLE IF NOT EXISTS accounts (id text PRIMARY KEY, balance smallint NOT NULL CHECK (balance <= 1000), open boolean NOT NULL)".update
         .run(): Unit
       sql"CREATE TABLE IF NOT EXISTS earnings (member text PRIMARY KEY, points int NOT NULL)".update.run(): Unit
+      sql"CREATE TABLE IF NOT EXISTS bills (guest text PRIMARY KEY, items int NOT NULL, paid int NOT NULL, number serial)".update.run(): Unit
     }
-    PostgresStore(dataSource, tables = List(AccountTable, EarningsTable, CellTable))
+    PostgresStore(dataSource, tables = List(AccountTable, EarningsTable, BillTable, CellTable))
   }
 }
 
 class PostgresTablesConcurrencySpec  extends ConcurrencySpec with PostgresTables
 class PostgresTablesTransactionsSpec extends TransactionsSpec with PostgresTables
 class PostgresTablesRebuildSpec      extends RebuildSpec with PostgresTables
+class PostgresTablesFillSpec         extends FillSpec with PostgresTables
 class PostgresTablesDeletionSpec     extends DeletionSpec with PostgresTables
 
 class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
@@ -257,5 +278,82 @@ class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
       execute(sql"DELETE FROM accounts")
       intercept[StoreFailure](other.query(Account.balance(alice))): Unit
     }
+  }
+
+  test("a fill covers the rows that the application had before, first and in the order of the ids, unless a command has changed or deleted them") {
+    val store  = newStore()
+    execute(sql"INSERT INTO bills (guest, items, paid) VALUES ('dan', 1, 1), ('bob', 1, 2), ('ann', 1, 3), ('eve', 1, 4), ('cat', 1, 5)")
+    val before = Runtime(Restaurant, store.node())
+    useRuntimes(before) {
+      before.send(Bill("dan", Bill.Command.Pay(1))): Unit
+      before.delete(Bill, "bob")
+      // This checks the row, and changes nothing.
+      assertEquals(Abort(before.send(Bill("cat", Bill.Command.Refund(6)), id = "1")), Left(Bill.TooMuch(5)))
+      val after = Runtime(FillSpec.Diner, store)
+      useRuntimes(after) {
+        val bills = Vector("ann" -> 3, "eve" -> 4, "cat" -> 5, "dan" -> 2)
+        eventually(
+          filled(after.read(Visits.oldest(10)).values),
+          Some(bills.map((guest, paid) => guest -> List(s"had 1 items and paid $paid")))
+        )
+        eventually(filled(after.read(Income("all"))), Some(14))
+        before.send(Bill("eve", Bill.Command.Pay(1))): Unit
+        eventually(after.read(Visits("eve")), List("had 1 items and paid 4", "paid 1"))
+      }
+    }
+  }
+
+  test("a row that a command changes or deletes when a fill reaches it is counted once") {
+    val store   = newStore()
+    val model   = Model(Bill)(Visits)
+    execute(sql"INSERT INTO bills (guest, items, paid) VALUES ('ann', 1, 1), ('bob', 1, 2), ('cat', 1, 3)")
+    val isFirst = new AtomicBoolean(true)
+    store.before = {
+      case WatchedStore.Call.Write if isFirst.getAndSet(false) =>
+        val other = Runtime(model, store.node()).tap(_.close())
+        other.send(Bill("ann", Bill.Command.Pay(4))): Unit
+        other.delete(Bill, "bob")
+    }
+    val node    = Runtime(model, store)
+    useRuntimes(node) {
+      eventually(
+        filled(node.read(Visits.oldest(10)).values.toMap),
+        Some(Map("ann" -> List("had 1 items and paid 1", "paid 4"), "bob" -> List("had 1 items and paid 2"), "cat" -> List("had 1 items and paid 3")))
+      )
+      assertEquals(node.send(Bill("ann", Bill.Command.Pay(1))), 6)
+    }
+  }
+
+  test("a fill covers many rows once, when several runtimes start it at the same time after one that crashed in the middle") {
+    val stores = { val first = newStore(); first :: List.fill(2)(first.node()) }
+    val income = Model(Bill)(Income)
+    execute(sql"INSERT INTO bills (guest, items, paid) SELECT 'guest ' || n, 1, 1 FROM generate_series(1, 150) AS n")
+    crashAfter(120, stores.head)(Runtime(income, stores.head))
+    val nodes  = runTogether(stores.tail.map(store => () => Runtime(income, store)))
+    useRuntimes(nodes*) {
+      eventually(filled(nodes.head.read(Income("all"))), Some(150))
+      assertEquals(nodes.head.read(Income.oldest(4)).values.map(_(0)).filter(_ != "all"), Vector("guest 1", "guest 2", "guest 3"))
+    }
+  }
+
+  test("a view with a `fill` can't run with a table that doesn't list its ids, and one without a `fill` only sees the rows that are listed") {
+    def prepare(): Unit                                                                                                        = {
+      newStore(): Unit
+      execute(sql"INSERT INTO bills (guest, items, paid) VALUES ('ann', 1, 1)")
+    }
+    def open[W <: puredomain.Subscriber](model: puredomain.Model[Bill.type, W], table: BillTable)(using Formats[Bill.type, W]) =
+      Runtime(model, PostgresStore(pool, tables = List(table)))
+    val withoutFill                                                                                                            = Model(Bill)(FillSpec.WithoutFill)
+    prepare()
+    assertEquals(
+      intercept[IllegalArgumentException](open(Model(Bill)(Income), BillTableWithoutIds)).getMessage,
+      "Income has a fill from Bill, whose states are in BillTableWithoutIds. Override ids in BillTableWithoutIds, so that Income gets all its rows."
+    )
+    assert(
+      intercept[IllegalArgumentException](open(withoutFill, BillTable)).getMessage
+        .startsWith("WithoutFill is new and reads Bill, which already has instances")
+    )
+    prepare()
+    open(withoutFill, BillTableWithoutIds).close()
   }
 }

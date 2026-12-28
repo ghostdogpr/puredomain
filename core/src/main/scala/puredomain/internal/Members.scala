@@ -40,20 +40,26 @@ private[puredomain] object Members {
       ).flatten
       Option.when(reasons.nonEmpty)(s"${name(policy)}'s retries are invalid: ${reasons.mkString(", ")}.")
     }
-    val versions = model.subscribers.collect { case view: View[?, ?] if view.version != 1 => view }.flatMap { view =>
+    val views    = model.subscribers.collect { case view: View[?, ?] => view }
+    val fills    = for {
+      view <- views
+      from <- view.fill.all
+      if !view.on.all.exists(_.aggregate eq from.aggregate)
+    } yield s"${name(view)} has a fill from ${name(from.aggregate)}, but reads none of its events. Add from(${name(from.aggregate)}) to its on."
+    val versions = views.filter(_.version != 1).flatMap { view =>
       val prefix = s"${name(view)} can't have version ${view.version}:"
       if (view.version < 1) List(s"$prefix the first version is 1.")
       else
         view.on.all.map(_.aggregate).collect {
-          case aggregate if !aggregate.isInstanceOf[EventSourced[?, ?]] =>
-            s"$prefix it reads ${name(aggregate)}, which keeps no history. Only views of EventSourced aggregates can be rebuilt."
+          case aggregate if !aggregate.isInstanceOf[EventSourced[?, ?]] && !view.fill.all.exists(_.aggregate eq aggregate) =>
+            s"$prefix it reads ${name(aggregate)}, which keeps no history. Add a fill to ${name(view)} that says what its instances give."
         }
     }
     val counts   = model.aggregates.collect {
       case aggregate: EventSourced[?, ?] if aggregate.snapshotEvery < 1 =>
         s"${name(aggregate)}'s snapshotEvery is ${aggregate.snapshotEvery}, and must be at least 1."
     }
-    (unlisted ++ apart ++ missing ++ invalid ++ versions ++ counts).distinct
+    (unlisted ++ apart ++ missing ++ invalid ++ fills ++ versions ++ counts).distinct
   }
 
   def union(using q: Quotes)(t: q.reflect.TypeRepr): List[q.reflect.TypeRepr] = {

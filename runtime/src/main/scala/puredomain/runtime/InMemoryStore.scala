@@ -21,8 +21,8 @@ final private[puredomain] class InMemoryStore(clock: () -> Long) extends Store {
   def list(name: String, group: Option[String], isReversed: Boolean, after: Option[String], limit: Int): Vector[Line] = {
     val order = if (isReversed) Ordering.String.reverse else Ordering.String
     val lines = data.called(name).collect {
-      case (key, Cell(Value(_, value), _, Some(rank))) if group.forall(rank.group.contains) && after.forall(order.lt(_, rank.text)) =>
-        Line(key.id, rank.text, value)
+      case (key, Cell(Value(_, value, Some(rank)), _, own)) if group.forall(own.contains) && after.forall(order.lt(_, rank)) =>
+        Line(key.id, rank, value)
     }
     lines.toVector.sortBy(_.rank)(using order).take(limit)
   }
@@ -64,20 +64,25 @@ final private[puredomain] class InMemoryStore(clock: () -> Long) extends Store {
     data.wakes.iterator.collect { case (key, times) if names.contains(key.name) => now - times.due }.foldLeft(0L)(_.max(_)).millis
   }
 
+  def ids(name: String): Vector[String] = Vector.empty
+
+  def withFormats(formats: Formats[?, ?]): InMemoryStore = this
+
   // The earliest wake time, which is in the past if a key can be taken now.
   def nextWake: Option[Long] = data.wakes.valuesIterator.map(_.wake).minOption
 }
 
 private[puredomain] object InMemoryStore {
-  final private case class Cell(value: Value, entries: Vector[Entry], rank: Option[Rank]) {
+  final private case class Cell(value: Value, entries: Vector[Entry], group: Option[String]) {
     def write(change: Change): Cell =
       Cell(
         Value(
           value.version + change.put.size + (if (change.clear) 1 else 0) + change.append.size,
-          if (change.clear) None else change.put.orElse(value.text)
+          if (change.clear) None else change.put.orElse(value.text),
+          (value.rank ++ change.rank.map(_.text)).minOption
         ),
         Cell.after(change.trim.getOrElse(0L), entries ++ change.append.zipWithIndex.map((text, i) => Entry(value.version + i + 1, text))),
-        (rank ++ change.rank).minByOption(_.text)
+        change.rank.fold(group)(_.group)
       )
   }
 
