@@ -2,7 +2,7 @@ package puredomain.internal
 
 import scala.language.experimental.safe
 
-trait Handler extends caps.Pure {
+trait Handler extends StoredMember {
   type Id
   type Context
   type AnyCommand

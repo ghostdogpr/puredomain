@@ -31,7 +31,7 @@ object Alarm extends Aggregate[String, String] {
 object Rings extends View[String, List[String]] {
   def initial = Nil
 
-  val on = from(Alarm) { case (id, Alarm.Event.Rang(setBy)) => at(id)(_ :+ setBy) }
+  val on = from(Alarm) { case (id, Alarm.Event.Rang(setBy)) => update(id)(_ :+ setBy) }
 }
 
 val Alarms = Model(Alarm)(Rings)

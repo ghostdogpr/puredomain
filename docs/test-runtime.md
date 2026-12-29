@@ -1,8 +1,13 @@
-# Testing
+# Test runtime
 
 `TestRuntime` runs your model in memory with the same engine as the application. You choose which parts of the model to run, how external services respond and when time passes.
 
-Use `inspect` to see what one command would do. Use `send` to see what happens when the rest of the model responds. In the shop, checking out places an order. By the time `send` returns, the order may already be paid.
+| What do you want to test? | What to use |
+| --- | --- |
+| What would checkout change in the order? | [`inspect`](#inspecting-a-command) runs the decision without saving it. |
+| Did the customer pay and the sales total change? | [`send`](#following-a-command-through-the-model) runs the work due now, including policies and views. |
+| What if the bank is offline for a minute? | [`advance`](#testing-a-retry) moves the clock and runs retries and deadlines. |
+| Can any command leave the stock negative? | [`check`](./invariants.md#searching-for-a-violation) tries sequences of commands against your invariants. |
 
 ## Setting up a test
 

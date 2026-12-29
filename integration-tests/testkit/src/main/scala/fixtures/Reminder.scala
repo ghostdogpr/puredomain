@@ -43,7 +43,7 @@ object Reminded extends View[String, List[String]] {
   def initial = Nil
 
   val on = from(Reminder) {
-    case (about, Reminder.Event.Reminded(name)) => at(name)(_ :+ about)
+    case (about, Reminder.Event.Reminded(name)) => update(name)(_ :+ about)
   }
 }
 

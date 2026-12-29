@@ -63,10 +63,11 @@ object Order extends Aggregate[OrderId, Customer] {
 
   enum Command[+E, +A] {
     case AddItem(sku: Sku, quantity: Int, price: Money) extends Command[EditError | InvalidQuantity, Int]
-    case RemoveItem(sku: Sku)                           extends Command[EditError, Unit]
-    case CheckOut                                       extends Command[CheckoutError, Receipt]
-    case Pay(payment: String)                           extends Command[PaymentError, Unit]
-    case Cancel(reason: String)                         extends Command[PaymentError, Unit]
+
+    case RemoveItem(sku: Sku)   extends Command[EditError, Unit]
+    case CheckOut               extends Command[CheckoutError, Receipt]
+    case Pay(payment: String)   extends Command[PaymentError, Unit]
+    case Cancel(reason: String) extends Command[PaymentError, Unit]
   }
 
   def initial: State = State(None, Map.empty, Status.Open)
@@ -101,12 +102,12 @@ object Order extends Aggregate[OrderId, Customer] {
     }
   )
 
-  def summary(order: Id): Query[NotYourOrder, Summary] = query(order) {
+  def summary(order: OrderId): Query[NotYourOrder, Summary] = query(order) {
     mustBeCustomer
     Summary(state.items, state.total, state.status)
   }
 
-  def status(order: Id): Query[NotYourOrder, Status] = query(order) {
+  def status(order: OrderId): Query[NotYourOrder, Status] = query(order) {
     mustBeCustomer
     state.status
   }

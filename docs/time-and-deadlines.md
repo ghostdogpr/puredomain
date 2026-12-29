@@ -8,12 +8,12 @@ The [example shop](https://github.com/ghostdogpr/puredomain/tree/main/examples/s
 
 ## Reading the clock
 
-`now` is a `java.time.Instant` with millisecond precision. Rules and [state machine transitions](./state-machines.md#time-and-context) can read it too.
+`now` is a `java.time.Instant` with millisecond precision. Rules and [state machine transitions](./state-machines.md#transitions) can read it too.
 
 When the shop accepts a delivery's `Receive` command, it records `now` in the `Received` state. Later, `Return` compares its own `now` with the recorded time, `at`.
 
 ```scala
-case Received(payment, by, at)               => {
+case Received(payment, by, at) => {
   case Return =>
     mustBe(by)
     ensure(now < at + 14.days, TooLate)
@@ -24,7 +24,7 @@ case Received(payment, by, at)               => {
 
 For a delivery received at 10:00 UTC on 1 June, a return at 09:59 UTC on 15 June succeeds. At 10:00 UTC, `now` equals `at + 14.days` and the shop rejects the return with `TooLate`.
 
-With `import puredomain.*`, you can write durations such as `30.minutes`, in seconds, minutes, hours or days. A day is exactly 24 hours. You can also use these operators:
+With `import puredomain.*`, you can write durations such as `30.minutes`, in seconds, minutes, hours or days. A day is exactly 24 hours. The same import provides operators for dates and times.
 
 | Example | Result |
 | --- | --- |
@@ -34,7 +34,7 @@ With `import puredomain.*`, you can write durations such as `30.minutes`, in sec
 
 The clock belongs to the server handling the request. Clocks on different servers can disagree, so timestamps alone can't tell you which of two commands ran first.
 
-A [view](./events-and-views.md#choosing-keys-and-sources) reads `time`, the `now` of the command that emitted the event. A [policy](./policies.md) has neither `now` nor `time`. If it needs to know when something happened, include that time in the event.
+A [view](./views.md#choosing-keys-and-sources) reads `time`, the `now` of the command that emitted the event. A [policy](./policies.md) has neither `now` nor `time`. If it needs to know when something happened, include that time in the event.
 
 ## Scheduling a command
 

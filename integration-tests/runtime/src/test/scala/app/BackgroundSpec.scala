@@ -562,7 +562,7 @@ abstract class BackgroundSpec extends RuntimeSuite {
 object Before {
   object Activity extends puredomain.View[String, List[String]] {
     def initial = Nil
-    val on      = from(Points) { case (member, Points.Event.Earned(points)) => at(member)(_ :+ s"earned $points") }
+    val on      = from(Points) { case (member, Points.Event.Earned(points)) => update(member)(_ :+ s"earned $points") }
   }
   val Loyalty = puredomain.Model(Points, Card)(Activity)
 

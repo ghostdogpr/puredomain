@@ -39,7 +39,7 @@ object Parcel extends Aggregate[String, Unit] {
 object Tracking extends View[String, List[String]] {
   def initial = Nil
 
-  val on = from(Parcel) { case (id, event) => at(id)(_ :+ event.toString) }
+  val on = from(Parcel) { case (id, event) => update(id)(_ :+ event.toString) }
 }
 
 object Shipping extends Policy(Carrier) {

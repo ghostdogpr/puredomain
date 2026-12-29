@@ -6,7 +6,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import scala.reflect.NameTransformer
 import scala.util.Random
 
-import puredomain.View
+import puredomain.{Model, View}
+import puredomain.internal.StoredMember
 import puredomain.runtime.Json
 import puredomain.runtime.Store.Key
 
@@ -70,8 +71,19 @@ private[puredomain] object Keys {
   def part(delivery: String, index: Int): String = delivery + hex.toHexDigits(index)
   def isFirst(part: String): Boolean             = HexFormat.fromHexDigits(part, 32, 40) == 0
 
-  // The compiler adds a numeric suffix to local objects.
-  def nameOf(part: AnyRef): String = NameTransformer.decode(part.getClass.getSimpleName.replaceFirst("(\\$\\d+)?\\$$", ""))
+  def nameOf(part: StoredMember): String = part.storageName match {
+    case name: String => name
+    // The compiler adds a numeric suffix to local objects.
+    case None         => NameTransformer.decode(part.getClass.getSimpleName.replaceFirst("(\\$\\d+)?\\$$", ""))
+  }
+
+  def problems(members: List[StoredMember]): List[String] =
+    members.groupBy(nameOf).toList.flatMap { (name, same) =>
+      def objects = same.map(member => Model.nameOf(member.getClass)).mkString(", ")
+      if (name.isBlank) List(s"$objects has a blank storageName.")
+      else if (same.sizeIs > 1) List(s"Storage name $name is shared by $objects. Give each a distinct storageName.")
+      else Nil
+    }
 
   def versionOf(view: View[?, ?]): String = s"${nameOf(view)}/${view.version}"
 }

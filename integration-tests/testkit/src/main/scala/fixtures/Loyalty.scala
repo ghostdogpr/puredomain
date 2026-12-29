@@ -112,14 +112,14 @@ object Activity extends View[String, List[String]] {
   def initial = Nil
 
   val on = from(Points) {
-    case (member, Points.Event.Earned(points)) => at(member)(_ :+ s"earned $points")
-    case (member, Points.Event.Spent(points))  => at(member)(_ :+ s"spent $points")
+    case (member, Points.Event.Earned(points)) => update(member)(_ :+ s"earned $points")
+    case (member, Points.Event.Spent(points))  => update(member)(_ :+ s"spent $points")
   } orElse from(Referral) {
     case (member, Referral.Event.Referred(friend)) =>
-      at(member)(_ :+ s"referred $friend")
-      at(friend)(_ :+ s"referred by $member")
+      update(member)(_ :+ s"referred $friend")
+      update(friend)(_ :+ s"referred by $member")
   } orElse from(Card) {
-    case (member, Card.Event.Blocked(reason)) => at(member)(_ :+ s"blocked: $reason")
+    case (member, Card.Event.Blocked(reason)) => update(member)(_ :+ s"blocked: $reason")
   }
 }
 
@@ -127,7 +127,7 @@ object Earnings extends View[String, Int] {
   def initial = 0
 
   val on = from(Points) {
-    case (member, Points.Event.Earned(points)) => at(member)(_ + points)
+    case (member, Points.Event.Earned(points)) => update(member)(_ + points)
   }
 }
 
@@ -136,9 +136,9 @@ object LastChange extends View[String, String] {
   def initial = ""
 
   val on = from(Points) {
-    case (member, Points.Event.Earned(points)) => at(member)(_ => s"earned $points")
+    case (member, Points.Event.Earned(points)) => update(member)(_ => s"earned $points")
   } orElse from(Points) {
-    case (member, _) => at(member)(_ => "changed")
+    case (member, _) => update(member)(_ => "changed")
   }
 }
 
@@ -146,10 +146,10 @@ object Timeline extends View[String, List[(String, Instant)]] {
   def initial = Nil
 
   val on = from(Points) {
-    case (member, Points.Event.Earned(_)) if time < Instant.EPOCH + 1.day => at(member)(_ :+ ("early points", time))
-    case (member, Points.Event.Earned(_))                                 => at(member)(_ :+ ("points", time))
+    case (member, Points.Event.Earned(_)) if time < Instant.EPOCH + 1.day => update(member)(_ :+ ("early points", time))
+    case (member, Points.Event.Earned(_))                                 => update(member)(_ :+ ("points", time))
   } orElse from(Referral) {
-    case (member, Referral.Event.Referred(_)) => at(member)(_ :+ ("referral", time))
+    case (member, Referral.Event.Referred(_)) => update(member)(_ :+ ("referral", time))
   }
 }
 

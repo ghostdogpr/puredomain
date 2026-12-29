@@ -2,10 +2,12 @@ package puredomain
 
 import scala.language.experimental.safe
 
+import puredomain.internal.StoredMember
+
 /**
   * The common parent of [[View]] and [[Policy]], which receive the events of aggregates.
   */
-trait Subscriber extends caps.Pure {
+trait Subscriber extends StoredMember {
 
   /**
     * A source pairs an aggregate with a handler for its events.

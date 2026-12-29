@@ -180,8 +180,8 @@ object RebuildSpec {
 
       val on = from(Points) {
         case (member, Points.Event.Earned(points)) =>
-          at(member)(_ :+ s"earned $points")
-          at("all")(_ :+ member)
+          update(member)(_ :+ s"earned $points")
+          update("all")(_ :+ member)
       }
     }
     val Model = puredomain.Model(Points)(Earnings)
@@ -190,13 +190,13 @@ object RebuildSpec {
   object Statement extends View[(String, EventId), Int] {
     def initial = 0
 
-    val on = from(Points) { case (member, Points.Event.Earned(points)) => at((member, eventId))(_ + points) }
+    val on = from(Points) { case (member, Points.Event.Earned(points)) => update((member, eventId))(_ + points) }
   }
 
   object Teams extends View[String, Int] {
     def initial = 0
 
-    val on = from(Points) { case (member, Points.Event.Earned(points)) => at(member.takeWhile(_ != '/'))(_ + points) }
+    val on = from(Points) { case (member, Points.Event.Earned(points)) => update(member.takeWhile(_ != '/'))(_ + points) }
   }
 
   val Ledger = Model(Points)(Statement, Teams)

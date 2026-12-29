@@ -31,7 +31,7 @@ object Departures extends View[AirportCode, Departures.Board] {
   def initial = Board(Map.empty)
 
   val on = from(Flight) {
-    case (flight, Announced(plan, free)) => at(Airport.Hub.code)(_.add(flight, Row(plan, Status.OnTime, free, None)))
-    case (flight, event)                 => at(Airport.Hub.code)(_.record(flight, event))
+    case (flight, Announced(plan, free)) => update(Airport.Hub.code)(_.add(flight, Row(plan, Status.OnTime, free, None)))
+    case (flight, event)                 => update(Airport.Hub.code)(_.record(flight, event))
   }
 }

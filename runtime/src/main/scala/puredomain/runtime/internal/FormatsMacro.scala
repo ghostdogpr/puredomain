@@ -4,7 +4,7 @@ import scala.deriving.Mirror
 import scala.quoted.*
 
 import puredomain.{Decider, NotAllowed, Policy, StateMachine, Transaction, View}
-import puredomain.internal.{First, Members}
+import puredomain.internal.{First, Members, StoredMember}
 import puredomain.runtime.{Formats, Json}
 
 object FormatsMacro {
@@ -14,14 +14,14 @@ object FormatsMacro {
 
     var problems = List.empty[String]
 
-    def abortUnknown(other: String): Nothing                                           = report.errorAndAbort(
+    def abortUnknown(other: String): Nothing                    = report.errorAndAbort(
       s"The members of the model are unknown here, since its type lists $other, which isn't an object. Declare the model as a val whose type lists its objects, such as val Shop = Model(Order)."
     )
     // Deriving a codec for a type that isn't static can crash the compiler.
-    def isStatic(one: Symbol): Boolean                                                 = one.isNoSymbol || ((one.isPackageDef || one.flags.is(Flags.Module)) && isStatic(one.maybeOwner))
-    def show(t: TypeRepr): String                                                      = t.show(using Printer.TypeReprShortCode)
-    def none[A: Type]: Expr[Json[A]]                                                   = '{ new Json[A](Codecs.none) }
-    def format[A: Type](what: String): Expr[Json[A]]                                   = Implicits.search(TypeRepr.of[Json[A]]) match {
+    def isStatic(one: Symbol): Boolean                          = one.isNoSymbol || ((one.isPackageDef || one.flags.is(Flags.Module)) && isStatic(one.maybeOwner))
+    def show(t: TypeRepr): String                               = t.show(using Printer.TypeReprShortCode)
+    def none[A: Type]: Expr[Json[A]]                            = '{ new Json[A](Codecs.none) }
+    def format[A: Type](what: String): Expr[Json[A]]            = Implicits.search(TypeRepr.of[Json[A]]) match {
       case found: ImplicitSearchSuccess   => found.tree.asExprOf[Json[A]]
       case failure: ImplicitSearchFailure =>
         // An explanation can be long, and its first lines say what is missing.
@@ -29,20 +29,20 @@ object FormatsMacro {
         problems ::= s"$what, ${show(TypeRepr.of[A])}: $why"
         none[A]
     }
-    def member(of: Symbol, name: String): TypeRepr                                     = of.termRef.select(of.moduleClass.typeMember(name)).dealias
+    def member(of: Symbol, name: String): TypeRepr              = of.termRef.select(of.moduleClass.typeMember(name)).dealias
     // Opaque types look abstract too, so an abstract flag alone cannot identify an omitted type.
-    def isDeclared(t: TypeRepr): Boolean                                               =
+    def isDeclared(t: TypeRepr): Boolean                        =
       !(t =:= TypeRepr.of[Nothing]) && (!t.typeSymbol.isAbstractType || t.typeSymbol.flags.is(Flags.Opaque))
-    def nameOf(t: TypeRepr): String                                                    = t match {
+    def nameOf(t: TypeRepr): String                             = t match {
       case one: TermRef    => one.name
       case ConstantType(c) => String.valueOf(c.value)
       case _               => t.typeSymbol.name.stripSuffix("$")
     }
-    def instanceOf(t: TypeRepr): Expr[Any -> Boolean]                                  = t.asType match { case '[a] => '{ (x: Any) => x.isInstanceOf[a] } }
-    def isNotAllowed(t: TypeRepr): Boolean                                             = t <:< TypeRepr.of[NotAllowed[?, ?]]
-    def passes(one: TypeRepr, t: TypeRepr): Boolean                                    =
+    def instanceOf(t: TypeRepr): Expr[Any -> Boolean]           = t.asType match { case '[a] => '{ (x: Any) => x.isInstanceOf[a] } }
+    def isNotAllowed(t: TypeRepr): Boolean                      = t <:< TypeRepr.of[NotAllowed[?, ?]]
+    def passes(one: TypeRepr, t: TypeRepr): Boolean             =
       one.derivesFrom(t.typeSymbol) && (!isNotAllowed(t) || one.typeArgs.zip(t.typeArgs).forall((a, b) => passes(a.dealias, b.dealias)))
-    def isA(t: TypeRepr, command: String): Expr[Any -> Boolean]                        = t match {
+    def isA(t: TypeRepr, command: String): Expr[Any -> Boolean] = t match {
       case _ if t.isSingleton                                   => instanceOf(t)
       // A transaction can have those of several state machines.
       case AppliedType(_, List(state, sent)) if isNotAllowed(t) =>
@@ -54,34 +54,50 @@ object FormatsMacro {
         problems ::= s"a rejection of $command, ${show(t)}: it can't be told apart from the other ones when it is stored."
         '{ (_: Any) => false }
     }
+    def usesDefaultName(one: Symbol): Boolean                   = one.moduleClass.fieldMember("storageName").owner == TypeRepr.of[StoredMember].typeSymbol
+
+    // A transaction can reject with errors from several aggregates. Their stored names qualify the errors.
+    def renamedRejection(t: TypeRepr): Option[Expr[String]] = {
+      val (owner, name) = Members.rejectionParts(t)
+      owner match {
+        case Some(one) if one.typeRef <:< TypeRepr.of[StoredMember] && !usesDefaultName(one.companionModule) =>
+          val part = Ref(one.companionModule).asExprOf[StoredMember]
+          Some('{ Keys.nameOf($part) + ${ Expr("." + name) } })
+        case _                                                                                               => None
+      }
+    }
+
     def outcomes(
       command: String,
       rejection: TypeRepr,
       reply: TypeRepr,
-      nameOf: TypeRepr => String = nameOf
+      inTransaction: Boolean = false
     )                                                                                  = {
+      def tag(t: TypeRepr): String = if (inTransaction) Members.nameOfRejection(t) else nameOf(t)
       // Two groups of rejections can share one.
-      val distinct   =
+      val distinct                 =
         Members.union(rejection).filter(isDeclared).foldLeft(List.empty[TypeRepr])((all, t) => if (all.exists(_ =:= t)) all else all :+ t)
       // A rejection is stored as the first type that matches it, so a type comes before those that it extends.
-      val rejections = distinct.sortBy(t => if (t.isSingleton) 0 else distinct.count(_.derivesFrom(t.typeSymbol)))
-      rejections.groupBy(nameOf).foreach { (name, same) =>
+      val rejections               = distinct.sortBy(t => if (t.isSingleton) 0 else distinct.count(_.derivesFrom(t.typeSymbol)))
+      val renamed                  = if (inTransaction) rejections.flatMap(t => renamedRejection(t).map(t -> _)).toMap else Map.empty[TypeRepr, Expr[String]]
+      rejections.filterNot(renamed.contains).groupBy(tag).foreach { (name, same) =>
         if (same.sizeIs > 1)
           problems ::= s"a rejection of $command, $name: it is the name of ${same.size} of its rejections, which are stored by name. Rename one."
       }
       rejections.filterNot(_.isSingleton).foreach { t =>
         rejections
-          .find(one => nameOf(one) != nameOf(t) && one.typeArgs.nonEmpty && passes(one, t) && !(one <:< t))
+          .find(one => one.typeArgs.nonEmpty && passes(one, t) && !(one <:< t))
           .foreach { one =>
             val (name, other) = (Members.nameOfRejection(t), Members.nameOfRejection(one))
             problems ::= s"a rejection of $command, $name: it can't be told apart from $other when it is stored."
           }
       }
-      val stored     = rejections.map { t =>
-        val is = if (rejections.sizeIs == 1) '{ (_: Any) => true } else isA(t, command)
-        t.asType match { case '[e] => '{ new Formats.Rejection(${ Expr(nameOf(t)) }, $is, ${ format[e](s"a rejection of $command") }) } }
+      val stored                   = rejections.map { t =>
+        val is    = if (rejections.sizeIs == 1) '{ (_: Any) => true } else isA(t, command)
+        val label = renamed.getOrElse(t, Expr(tag(t)))
+        t.asType match { case '[e] => '{ new Formats.Rejection($label, $is, ${ format[e](s"a rejection of $command") }) } }
       }
-      val replied    = reply.asType match {
+      val replied                  = reply.asType match {
         case '[Nothing] => none[Nothing]
         case '[a]       => format[a](s"the reply of $command")
       }
@@ -145,7 +161,7 @@ object FormatsMacro {
     def transaction(one: Symbol): Expr[Formats.Transaction[?]]                         =
       member(one, "Command").asType match {
         case '[command] =>
-          val each = outcomes(one.name, member(one, "Error"), member(one, "Reply"), Members.nameOfRejection)
+          val each = outcomes(one.name, member(one, "Error"), member(one, "Reply"), inTransaction = true)
           '{
             val outcome = $each
             new Formats.Transaction[command](
@@ -174,7 +190,8 @@ object FormatsMacro {
     val (transactions, aggregates) = Members.objects(TypeRepr.of[G])(abortUnknown).partition(_.termRef <:< TypeRepr.of[Transaction[?]])
     val (policies, views)          = Members.objects(TypeRepr.of[W])(abortUnknown).partition(_.termRef <:< TypeRepr.of[Policy[?]])
     val members                    = aggregates ++ transactions ++ views ++ policies
-    members.groupBy(_.name).foreach { (name, same) =>
+    // An override can be computed, so the runtime checks the effective names before opening the store.
+    members.filter(usesDefaultName).groupBy(_.name).foreach { (name, same) =>
       if (same.sizeIs > 1)
         report.errorAndAbort(
           s"The model lists ${same.map(_.fullName.replace("$", "")).mkString(" and ")}, which would both be stored as $name. Rename one."
