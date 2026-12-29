@@ -70,9 +70,9 @@ object Journal extends View[(String, EventId), String] {
   def initial = ""
 
   val on = from(Points) {
-    case (member, Points.Event.Earned(points)) => at((member, eventId))(_ + s"earned $points")
-    case (member, Points.Event.Spent(points))  => at((member, eventId))(_ + s"spent $points")
+    case (member, Points.Event.Earned(points)) => update((member, eventId))(_ + s"earned $points")
+    case (member, Points.Event.Spent(points))  => update((member, eventId))(_ + s"spent $points")
   } orElse from(Referral) {
-    case (member, Referral.Event.Referred(friend)) => at((member, eventId))(_ + s"referred $friend")
+    case (member, Referral.Event.Referred(friend)) => update((member, eventId))(_ + s"referred $friend")
   }
 }

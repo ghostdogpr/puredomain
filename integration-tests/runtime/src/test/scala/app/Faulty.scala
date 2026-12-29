@@ -44,14 +44,14 @@ object Fragile extends View[String, List[Int]] {
 
   val on = from(Fault) {
     case ("broken", _)                     => throw new ExceptionInInitializerError("an object that can't be initialized")
-    case (id, Fault.Event.Divided(result)) => if (id.startsWith("bad")) throw new IllegalStateException("a bug") else at(id)(_ :+ result)
+    case (id, Fault.Event.Divided(result)) => if (id.startsWith("bad")) throw new IllegalStateException("a bug") else update(id)(_ :+ result)
   }
 }
 
 object Solid extends View[String, List[Int]] {
   def initial = Nil
 
-  val on = from(Fault) { case (id, Fault.Event.Divided(result)) => at(id)(_ :+ result) }
+  val on = from(Fault) { case (id, Fault.Event.Divided(result)) => update(id)(_ :+ result) }
 }
 
 val Faulty = Model(Fault)(Fragile, Solid)

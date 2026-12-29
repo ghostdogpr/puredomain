@@ -147,7 +147,7 @@ Before deletion, views finish processing the instance, including any pending `fi
 To reset Ann's value in a view, have a `Close` command emit `Closed` and add this case to the view's `from(Profile)` block.
 
 ```scala ignore
-case (customer, Profile.Event.Closed) => at(customer)(_ => initial)
+case (customer, Profile.Event.Closed) => update(customer)(_ => initial)
 ```
 
 The view still lists her id with `initial`.

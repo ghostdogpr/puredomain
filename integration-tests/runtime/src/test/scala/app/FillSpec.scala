@@ -362,9 +362,9 @@ object FillSpec {
   object Payers extends View[String, Int] {
     def initial = 0
 
-    override val fill = fromState(Bill) { case (guest, bill) if bill.paid > 0 => at(guest)(_ + bill.paid) }
+    override val fill = fromState(Bill) { case (guest, bill) if bill.paid > 0 => update(guest)(_ + bill.paid) }
 
-    val on = from(Bill) { case (guest, Bill.Event.Paid(_)) => at(guest)(_ + 1) }
+    val on = from(Bill) { case (guest, Bill.Event.Paid(_)) => update(guest)(_ + 1) }
   }
 
   object Newer {
@@ -373,9 +373,9 @@ object FillSpec {
 
       def initial = 0
 
-      override val fill = fromState(Bill) { case (guest, bill) => at(guest)(_ + bill.paid * 10) }
+      override val fill = fromState(Bill) { case (guest, bill) => update(guest)(_ + bill.paid * 10) }
 
-      val on = from(Bill) { case (guest, Bill.Event.Paid(amount)) => at(guest)(_ + amount * 10) }
+      val on = from(Bill) { case (guest, Bill.Event.Paid(amount)) => update(guest)(_ + amount * 10) }
     }
     val Model = puredomain.Model(Bill)(Payers)
   }
@@ -385,12 +385,12 @@ object FillSpec {
 
     override val fill = Newer.Payers.fill
 
-    val on = Newer.Payers.on orElse from(Points) { case (guest, Points.Event.Earned(points)) => at(guest)(_ + points) }
+    val on = Newer.Payers.on orElse from(Points) { case (guest, Points.Event.Earned(points)) => update(guest)(_ + points) }
   }
 
   object WithoutFill extends View[String, Int] {
     def initial = 0
 
-    val on = from(Bill) { case (guest, Bill.Event.Paid(amount)) => at(guest)(_ + amount) }
+    val on = from(Bill) { case (guest, Bill.Event.Paid(amount)) => update(guest)(_ + amount) }
   }
 }

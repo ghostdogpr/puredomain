@@ -55,16 +55,16 @@ object Sales extends View[Sku, Sales.Item] {
 
   val on = from(Inventory) {
     case (sku, Inventory.Event.Reserved(_, quantity)) =>
-      at(sku)(_.reserve(quantity))
+      update(sku)(_.reserve(quantity))
     case (sku, Inventory.Event.Released(_, quantity)) =>
-      at(sku)(_.release(quantity))
+      update(sku)(_.release(quantity))
     case (sku, Inventory.Event.Sold(_, quantity))     =>
-      at(sku)(_.sell(quantity))
+      update(sku)(_.sell(quantity))
   }
 }
 ```
 
-Each case in `from(Inventory)` matches a pair, `(sku, event)`. `at(sku)` applies a function to the current value for that key. The view ignores the order id because it totals quantities across all orders.
+Each case in `from(Inventory)` matches a pair, `(sku, event)`. `update(sku)` applies a function to the current value for that key. The view ignores the order id because it totals quantities across all orders.
 
 When the shop sells three boxes of tea, the view moves them from one count to the other.
 
@@ -105,14 +105,14 @@ object MonthlySales extends View[(Sku, YearMonth), Int] {
   val on = from(Inventory) {
     case (sku, Inventory.Event.Sold(_, quantity)) =>
       val month = YearMonth.from(time.atZone(ZoneOffset.UTC))
-      at((sku, month))(_ + quantity)
+      update((sku, month))(_ + quantity)
   }
 }
 ```
 
 Inside a `from` case, `time` is the `Instant` the command read as `now` when it emitted the event. A sale at 23:59 UTC on 31 January counts towards January even if the view processes it in February.
 
-One case can call `at` several times. For example, a view of orders by product could handle `Order.Event.Paid` and update one key for each product in the order.
+One case can call `update` several times. For example, a view of orders by product could handle `Order.Event.Paid` and update one key for each product in the order.
 
 A view can listen to several aggregates by combining `from` blocks with `orElse`, as in `from(Order) { ... } orElse from(Delivery) { ... }`. Only the first matching case handles each event. If no case matches, the view ignores it.
 
@@ -130,16 +130,16 @@ object Orders extends View[(Customer, OrderId), Order.Status] {
 
   override val fill = fromState(Order) {
     case (order, Order.State(Some(customer), _, status)) if status != Order.Status.Open =>
-      at((customer, order))(_ => status)
+      update((customer, order))(_ => status)
   }
 
   val on = from(Order) {
     case (order, Order.Event.Placed(customer, _, _))         =>
-      at((customer, order))(_ => Order.Status.Placed)
+      update((customer, order))(_ => Order.Status.Placed)
     case (order, Order.Event.Paid(customer, _, payment))     =>
-      at((customer, order))(_ => Order.Status.Paid(payment))
+      update((customer, order))(_ => Order.Status.Paid(payment))
     case (order, Order.Event.Cancelled(customer, _, reason)) =>
-      at((customer, order))(_ => Order.Status.Cancelled(reason))
+      update((customer, order))(_ => Order.Status.Cancelled(reason))
   }
 }
 ```
@@ -158,7 +158,7 @@ object Restocks extends View[(Sku, EventId), Int] {
 
   val on = from(Inventory) {
     case (sku, Inventory.Event.Restocked(quantity)) =>
-      at((sku, eventId))(_ => quantity)
+      update((sku, eventId))(_ => quantity)
   }
 }
 ```

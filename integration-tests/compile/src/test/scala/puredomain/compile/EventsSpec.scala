@@ -38,14 +38,14 @@ class EventsSpec extends CompileSuite {
   }
 
   test("time is only read inside the cases of a view's from") {
-    val folded = view("at(counter)(_ + time.getNano)")
+    val folded = view("update(counter)(_ + time.getNano)")
     assertCompiles(folded)
     val code   = folded.replace("def initial = 0", "def initial = time.getNano")
     assertErrors(code, Error(lineOf(code, "time.getNano"), "time is that of an event, so it can only be read inside the cases of a view's from."))
   }
 
   test("eventId is only read inside the cases of a view's from") {
-    val folded = view("at(counter + eventId.value)(_ + amount)")
+    val folded = view("update(counter + eventId.value)(_ + amount)")
     assertCompiles(folded)
     val code   = folded.replace("def initial = 0", "def initial = eventId.value.length")
     assertErrors(
@@ -56,14 +56,14 @@ class EventsSpec extends CompileSuite {
 
   test("time and eventId aren't read inside the cases of a view's fromState") {
     def filled(fold: String) =
-      view("at(counter)(_ + amount)").replace(
+      view("update(counter)(_ + amount)").replace(
         "  val on =",
         s"  override val fill = fromState(Counter) { case (counter, state) => $fold }\n\n  val on ="
       )
-    assertCompiles(filled("at(counter)(_ + state.value)"))
-    val timed                = filled("at(counter)(_ + time.getNano)")
+    assertCompiles(filled("update(counter)(_ + state.value)"))
+    val timed                = filled("update(counter)(_ + time.getNano)")
     assertErrors(timed, Error(lineOf(timed, "time.getNano"), "time is that of an event, so it can only be read inside the cases of a view's from."))
-    val named                = filled("at(counter)(_ + eventId.value.length)")
+    val named                = filled("update(counter)(_ + eventId.value.length)")
     assertErrors(
       named,
       Error(lineOf(named, "eventId.value"), "eventId is that of an event, so it can only be read inside the cases of a view's from.")
@@ -78,7 +78,7 @@ class EventsSpec extends CompileSuite {
         |
         |  override val fill = fromState(Counter) { case _ => () }
         |
-        |  val on = from(Counter) { case (counter, Counter.Event.Added(amount)) => at(counter)(_ + amount) }
+        |  val on = from(Counter) { case (counter, Counter.Event.Added(amount)) => update(counter)(_ + amount) }
         |}
         |""".stripMargin
     assertCompiles(code.replace("  override val fill = fromState(Counter) { case _ => () }", ""))
@@ -86,16 +86,16 @@ class EventsSpec extends CompileSuite {
   }
 
   test("only a view whose keys are pairs has groups of keys") {
-    val code = view("at(counter)(_ + amount)") + "object Lists { def all = Totals.newest(1); def some = Totals.of(\"a\").newest(1) }"
+    val code = view("update(counter)(_ + amount)") + "object Lists { def all = Totals.newest(1); def some = Totals.of(\"a\").newest(1) }"
     assertErrors(code, Error(lineOf(code, "Totals.of("), "value of is not a member of object snippet.Totals - did you mean Totals.on?"))
   }
 
-  test("a fold can't keep at for later, such as in a view's value") {
-    val code = view("at(counter)(_ => Some(() => at(counter)(_ => None)))", value = "Option[() -> Unit]", initial = "None")
+  test("a fold can't capture update in a view's value") {
+    val code = view("update(counter)(_ => Some(() => update(counter)(_ => None)))", value = "Option[() -> Unit]", initial = "None")
     assertErrors(
       code,
       Error(
-        lineOf(code, "at(counter)"),
+        lineOf(code, "update(counter)"),
         "Found:    Some[() ->{changes} Unit]\nRequired: Option[() -> Unit]\n\nNote that capability `changes` cannot flow into capture set {}."
       )
     )

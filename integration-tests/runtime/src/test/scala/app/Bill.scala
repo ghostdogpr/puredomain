@@ -47,17 +47,17 @@ object Income extends View[String, Int] {
   val on = from(Bill) { case (guest, Bill.Event.Paid(amount)) => add(guest, amount) }
 
   private def add(guest: String, amount: Int)(using View.Changes[String, Int]): Unit = {
-    at(guest)(_ + amount)
-    at("all")(_ + amount)
+    update(guest)(_ + amount)
+    update("all")(_ + amount)
   }
 }
 
 object Visits extends View[String, List[String]] {
   def initial = Nil
 
-  override val fill = fromState(Bill) { case (guest, Bill.State(items, paid)) => at(guest)(_ :+ s"had $items items and paid $paid") }
+  override val fill = fromState(Bill) { case (guest, Bill.State(items, paid)) => update(guest)(_ :+ s"had $items items and paid $paid") }
 
-  val on = from(Bill) { case (guest, Bill.Event.Paid(amount)) => at(guest)(_ :+ s"paid $amount") }
+  val on = from(Bill) { case (guest, Bill.Event.Paid(amount)) => update(guest)(_ :+ s"paid $amount") }
 }
 
 val Restaurant = Model(Bill)

@@ -7,15 +7,15 @@ object Orders extends View[(Customer, OrderId), Order.Status] {
 
   override val fill = fromState(Order) {
     case (order, Order.State(Some(customer), _, status)) if status != Order.Status.Open =>
-      at((customer, order))(_ => status)
+      update((customer, order))(_ => status)
   }
 
   val on = from(Order) {
     case (order, Order.Event.Placed(customer, _, _))         =>
-      at((customer, order))(_ => Order.Status.Placed)
+      update((customer, order))(_ => Order.Status.Placed)
     case (order, Order.Event.Paid(customer, _, payment))     =>
-      at((customer, order))(_ => Order.Status.Paid(payment))
+      update((customer, order))(_ => Order.Status.Paid(payment))
     case (order, Order.Event.Cancelled(customer, _, reason)) =>
-      at((customer, order))(_ => Order.Status.Cancelled(reason))
+      update((customer, order))(_ => Order.Status.Cancelled(reason))
   }
 }

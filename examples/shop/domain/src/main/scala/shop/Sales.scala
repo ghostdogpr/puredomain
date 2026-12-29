@@ -16,10 +16,10 @@ object Sales extends View[Sku, Sales.Item] {
 
   val on = from(Inventory) {
     case (sku, Inventory.Event.Reserved(_, quantity)) =>
-      at(sku)(_.reserve(quantity))
+      update(sku)(_.reserve(quantity))
     case (sku, Inventory.Event.Released(_, quantity)) =>
-      at(sku)(_.release(quantity))
+      update(sku)(_.release(quantity))
     case (sku, Inventory.Event.Sold(_, quantity))     =>
-      at(sku)(_.sell(quantity))
+      update(sku)(_.sell(quantity))
   }
 }

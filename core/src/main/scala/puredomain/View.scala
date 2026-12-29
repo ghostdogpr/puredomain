@@ -85,7 +85,7 @@ trait View[K, V] extends Subscriber {
   /**
     * Changes the value of `key`. A case can change several keys.
     */
-  final protected def at(key: K)(change: V -> V)(using changes: View.Changes[K, V]): Unit = changes.write((key, change))
+  final protected def update(key: K)(change: V -> V)(using changes: View.Changes[K, V]): Unit = changes.write((key, change))
 
   /**
     * The time at which the event was emitted, which is the `now` of the command that emitted it.
@@ -95,7 +95,7 @@ trait View[K, V] extends Subscriber {
   ): Instant = event.time
 
   /**
-    * Use the event id to keep a separate entry per event, as in `at((account, eventId))(_ + amount)`.
+    * Use the event id to keep a separate entry per event, as in `update((account, eventId))(_ + amount)`.
     */
   final protected def eventId(
     using @implicitNotFound("eventId is that of an event, so it can only be read inside the cases of a view's from.") event: EventId

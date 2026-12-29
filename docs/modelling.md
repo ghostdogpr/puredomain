@@ -186,13 +186,13 @@ object MyLessons extends View[Member, Set[LessonId]] {
   def initial = Set.empty[LessonId]
 
   val on = from(Lesson) {
-    case (id, Lesson.Event.Booked(member, _)) => at(member)(_ + id)
-    case (id, Lesson.Event.Cancelled(member)) => at(member)(_ - id)
+    case (id, Lesson.Event.Booked(member, _)) => update(member)(_ + id)
+    case (id, Lesson.Event.Cancelled(member)) => update(member)(_ - id)
   }
 }
 ```
 
-`from(Lesson)` gives us the id of the lesson with each event. `at(member)` selects whose set of lessons to change. Ann's set starts empty, gains Saturday when she books and loses it when she cancels.
+`from(Lesson)` gives us the id of the lesson with each event. `update(member)` selects whose set of lessons to change. Ann's set starts empty, gains Saturday when she books and loses it when she cancels.
 
 In an application, the runtime updates the view in the background, so it may be a little behind. The lesson still makes every booking decision using its own state.
 
@@ -339,8 +339,8 @@ object MyLessons extends View[Member, Set[LessonId]] {
   def initial = Set.empty[LessonId]
 
   val on = from(Lesson) {
-    case (id, Lesson.Event.Booked(member, _)) => at(member)(_ + id)
-    case (id, Lesson.Event.Cancelled(member)) => at(member)(_ - id)
+    case (id, Lesson.Event.Booked(member, _)) => update(member)(_ + id)
+    case (id, Lesson.Event.Cancelled(member)) => update(member)(_ - id)
   }
 }
 
