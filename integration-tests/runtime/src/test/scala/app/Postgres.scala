@@ -50,7 +50,7 @@ trait Postgres extends munit.FunSuite with Stores {
     (newStore(newPool(first)), newStore(newPool(s"$second,$first")))
   }
 
-  protected def newPool(schema: String = Postgres.schema(), options: Option[String] = None): DataSource = {
+  protected def newPool(schema: String = Postgres.schema(), options: Option[String] = None): HikariDataSource = {
     val pool = Postgres.pool(schema, isolation, options)
     pools.add(pool): Unit
     pool
