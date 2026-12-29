@@ -11,8 +11,7 @@ import scala.util.control.NonFatal
 import puredomain.runtime.*
 import puredomain.runtime.Store.*
 
-// The connection of one node to a store that it shares with others. A test can count its calls, and make them fail or
-// wait. `activity` gets a permit after each write and each take.
+// Each node has its own hooks and counters. Nodes sharing a store signal the same semaphore after writes and takes.
 class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
   import WatchedStore.{isOf, Call}
 
@@ -38,13 +37,11 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
   // How many entries of tasks and of histories it has read.
   def entries: Int = length.get
 
-  // Runs before each operation. An exception that it throws makes the operation fail with a StoreFailure.
+  // Exceptions from this hook simulate store failures.
   @volatile var before: PartialFunction[Call, Unit] = PartialFunction.empty
 
-  // Runs before each `get`, with its keys.
   @volatile var beforeGet: Set[Key] => Unit = _ => ()
 
-  // Makes the next write that completes a job fail, as when its runtime crashes before it, and sets `crashed`.
   def crashBeforeNextFinish(crashed: AtomicBoolean): Unit =
     before = { case Call.Finish(_) if crashed.compareAndSet(false, true) => throw new IOException("crash") }
 
@@ -64,15 +61,13 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
 
   def isHolding: Boolean = !leases.isEmpty
 
-  // Ends the delays of an hour that this node gave, so that a test doesn't wait for them. A test calls it once, since a
-  // second call would also end the delays that others gave to the same keys meanwhile.
+  // Call once. A second call could end a newer delay set by another node.
   def endHour(): Unit = {
     schedule(waits, Schedule.Wake(Duration.Zero))
     schedule(waits, Schedule.Hold(Duration.Zero))
   }
 
-  // Ends the leases of this node, so that any node can take its keys, as when this one has crashed or is late. A test
-  // calls it once, since a second call would also end the leases that others got on the same keys meanwhile.
+  // Call once. A second call could release a lease another node has since acquired.
   def endLeases(): Unit = schedule(leases.keySet, Schedule.Hold(Duration.Zero))
 
   private def schedule(keys: java.util.Set[Key], change: Schedule): Unit =
@@ -81,7 +76,6 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
   // How many of the outcomes that this node saved, or found already saved, still exist.
   def outcomes: Int = shared.get(keysOfWrites.flatten.filter(key => isOf(key.group, "command", "work command")).toSet).size
 
-  // The texts that the keys of its writes still have.
   def texts: List[String] = shared.get(keysOfWrites.flatten.toSet).values.map(_.text).toList
 
   def get(keys: Set[Key]): Map[Key, Row] = reach(callOn(keys, Call.Get)) {
@@ -101,7 +95,6 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
   def write(expect: Map[Key, Long], put: Map[Key, String], remove: Set[Key], schedule: Map[Key, Schedule]): Boolean =
     try {
       val changes = put.keySet ++ remove ++ schedule.keySet
-      // What a store can rely on.
       require(expect.forall((key, version) => version > 0 || put.contains(key)), s"$expect has a missing row that isn't put")
       require(remove.intersect(put.keySet ++ schedule.keySet).isEmpty, s"$remove is changed too")
       require((expect.keySet ++ changes).forall(key => WatchedStore.isValid(key.group) && WatchedStore.isValid(key.id)), changes)
@@ -141,11 +134,9 @@ class WatchedStore(open: () => Store, activity: Semaphore) extends Store {
     if (call != Call.Renew && keys.forall(key => isOf(key.group, "addition") || key.group.startsWith("[\"task\",\"rebuild\""))) Call.Rebuild
     else call
 
-  // Whether a write that holds `key` for `delay` keeps the task for a new lease.
   private def isRenewal(key: Key, delay: FiniteDuration): Boolean = Option(leases.get(key)).contains(delay)
 
-  // A write that ends a turn puts the progress, and sets when the task is due or holds it for a retry. A retry without a
-  // delay counts as a plain `Write`, since it can't be told apart from a release.
+  // A retry with zero delay looks like a release, so both count as plain writes.
   private def callOf(put: Map[Key, String], remove: Set[Key], schedule: Map[Key, Schedule]): Call = {
     val isFinish = put.keySet.filter(isOf(_, "task")).exists { key =>
       schedule.get(key).exists {
@@ -173,20 +164,16 @@ object WatchedStore {
   enum Call {
     case Get, Read, List, Take, Lag, Write
 
-    // An operation that only concerns a rebuild, besides a `Renew`.
     case Rebuild
 
-    // A write that only holds a task, to renew its lease or to give it back.
     case Renew
 
-    // A write that saves a snapshot.
     case Snapshot
 
-    // What removes the outcomes whose time has come.
     case Sweep
 
-    // The write that ends a turn, unless it is a retry without a delay. `last` is the version of the last entry that
-    // it removes, or 0 for a retry and for a view that reads histories. The ids of scheduled commands have no version.
+    // `last` is the version of the last removed entry, or zero for retries and history reads. Scheduled commands have
+    // no version.
     case Finish(last: Long)
   }
 

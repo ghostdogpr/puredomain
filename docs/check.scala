@@ -9,9 +9,8 @@ import scala.util.Using
 
 import com.kubuszok.scalaclimdspec.testSnippets
 
-// Checks the Scala code of the pages. The blocks with a file name, such as `[Account.scala]`, are the complete example of
-// their page, which scala-cli-md-spec compiles and tests with Scala CLI. The other blocks must be excerpts of the example
-// of a page or of the shop in `examples/shop/domain`, unless they are marked with `ignore`.
+// Scala CLI compiles the named blocks on each page together. Other blocks must match those examples or the shop
+// unless marked `ignore`.
 @main def check(version: String): Unit = {
   val pages  = (Path.of("README.md") :: list("docs", ".md")).map(Page.read)
   val shop   = list("examples/shop/domain/src/main/scala/shop", ".scala").map(path => Page.lines(Files.readString(path)))
@@ -34,7 +33,6 @@ enum Block {
 }
 
 case class Page(name: String, blocks: List[Block]) {
-  // The complete example, as scala-cli-md-spec expects it.
   def example: String =
     blocks.collect { case Block.File(file, code) => s"```scala\n// file: $file - part of $name\n$code```\n" }.mkString("\n")
 
@@ -65,7 +63,6 @@ object Page {
     Page(path.getFileName.toString, blocks)
   }
 
-  // Without the indentation and the comments, which can differ.
   def lines(code: String): List[String] =
     code.linesIterator.map(_.trim).filter(line => line.nonEmpty && (!line.startsWith("//") || line.startsWith("//>"))).toList
 }

@@ -34,7 +34,6 @@ class AirportAppSpec extends munit.FunSuite {
     }
   }
 
-  // The policies and the view run in the background, so their effects show a moment after the call.
   @tailrec private def eventually(holds: => Boolean, tries: Int = 500): Unit =
     if (!holds) {
       assert(tries > 0, "it didn't happen in time")

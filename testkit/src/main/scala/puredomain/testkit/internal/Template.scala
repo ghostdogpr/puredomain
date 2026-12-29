@@ -1,6 +1,5 @@
 package puredomain.testkit.internal
 
-// `make` returns the sample with other numbers, or nothing if a constructor refuses them.
 final class Template[+A] private (val value: A, val numbers: List[Number], val make: (Place => Option[BigInt]) -> Option[A]) {
   private val starts = numbers.map(n => (n.place, n.start)).toMap
 

@@ -8,8 +8,7 @@ import puredomain.Decider
 import puredomain.runtime.Store
 import puredomain.runtime.Store.{Key, Schedule}
 
-// The tasks that this runtime has taken, each until it has run. Meanwhile it renews their leases, and stops a task whose
-// lease it can't renew, before another runtime can take it.
+// Renew leases while tasks run and stop a task before another runtime can claim it.
 final private[runtime] class Leases(
   works: Map[String, Work],
   store: Store,
@@ -34,8 +33,7 @@ final private[runtime] class Leases(
     works.keySet.filter(group => running.get(group).forall(tasks => tasks.size < Leases.Places && !tasks.exists(_.isLost)))
   }
 
-  // Returns the tasks to start. A row whose lease ended here while the store was slow to answer isn't one of them, since its
-  // task may still run.
+  // A slow store can return a claim after its lease expired here. The previous task may still be running.
   def take(limit: Int = Leases.Places): Vector[Lease] = {
     val groups = freeGroups
     if (groups.isEmpty) Vector.empty
@@ -54,7 +52,7 @@ final private[runtime] class Leases(
     }
   }
 
-  // It never waits for the store, so that a call that blocks delays neither the end of a task nor the other renewals.
+  // Renew independently so a blocked store call cannot delay other renewals or task completion.
   def start(): Unit = background.repeat("puredomain-leases") { () =>
     Decider.attempt(all.foreach(_.renewIfDue())): Unit
     tick
@@ -72,7 +70,6 @@ final private[runtime] class Leases(
     val key: Key          = current.key
     private var thread    = Option.empty[Thread]
     private var isStopped = false
-    // The claim that a renewal is writing.
     private var pending   = Option.empty[Claim]
     private var failure   = Option.empty[Throwable]
 
@@ -90,7 +87,6 @@ final private[runtime] class Leases(
     def run(): Unit = {
       synchronized { thread = Some(Thread.currentThread()) }
       try {
-        // Clears an interruption that a previous run may have left.
         proceed()
         work.run(store, this)
       } catch {
@@ -102,8 +98,7 @@ final private[runtime] class Leases(
       } finally Leases.this.synchronized(if (background.isRunning) leases -= this)
     }
 
-    // Throws if the runtime is closing or if the task was stopped, even if user code or a store has swallowed the
-    // interruption. It looks at the time too, since the process may have been frozen.
+    // Check the clock as well as interruptions because the process may have been suspended.
     def proceed(): Unit = {
       background.proceed()
       if (isOver) throw ended

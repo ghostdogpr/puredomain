@@ -4,7 +4,6 @@ import Snippets.{bank, exactly, lineOf, payment, transfer, Error}
 
 class TransactionsSpec extends CompileSuite {
 
-  // `line` doesn't compile in the transaction.
   private def assertRefused(line: String, message: String, header: String = "Account, Order, Door")(using munit.Location): Unit = {
     val code = bank(s"$line\n      BigInt(0)", header)
     assertErrors(code, Error(lineOf(code, line), message))

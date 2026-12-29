@@ -2,7 +2,6 @@ package app
 
 import puredomain.*
 
-// The bill of a guest. Only a payment emits an event.
 object Bill extends Aggregate[String, Unit] {
   final case class State(items: Int, paid: Int) {
     def order: State            = copy(items = items + 1)
@@ -40,7 +39,6 @@ object Bill extends Aggregate[String, Unit] {
   }
 }
 
-// What each guest has paid, and what all of them have.
 object Income extends View[String, Int] {
   def initial = 0
 
@@ -54,7 +52,6 @@ object Income extends View[String, Int] {
   }
 }
 
-// How each guest reached this view.
 object Visits extends View[String, List[String]] {
   def initial = Nil
 

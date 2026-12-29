@@ -5,7 +5,7 @@ import scala.collection.immutable.SeqMap
 import puredomain.runtime.Store
 import puredomain.runtime.Store.{Key, Schedule}
 
-// The changes that are saved together. A test runs the tasks in the order of `schedule`.
+// Tests run tasks in the iteration order of `schedule`.
 final private[runtime] case class Write(
   expect: Map[Key, Long] = Map.empty,
   put: Map[Key, String] = Map.empty,
@@ -24,6 +24,5 @@ private[runtime] object Write {
 
   def all(writes: Iterable[Write]): Write = writes.foldLeft(Nothing)(_ ++ _)
 
-  // Puts `text` if the row still has `version`.
   def change(key: Key, version: Long, text: String): Write = Write(expect = Map(key -> version), put = Map(key -> text))
 }

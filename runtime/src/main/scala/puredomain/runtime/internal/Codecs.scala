@@ -9,8 +9,8 @@ import com.github.plokhotnyuk.jsoniter_scala.macros.{CodecMakerConfig, JsonCodec
 
 import puredomain.Duration
 
-// The codecs that jsoniter-scala can't derive, and that of `BigDecimal`, since the derived one rounds what it reads. It
-// is public because derived formats are inlined in the code of applications.
+// Derived formats inline these codecs into applications, so they must be public. The default BigDecimal codec rounds
+// on read.
 object Codecs {
   val unit: JsonValueCodec[Unit] = new JsonValueCodec[Unit] {
     def nullValue: Unit                                  = ()
@@ -31,7 +31,6 @@ object Codecs {
       BigDecimal.exact(in.readBigDecimal(default, MathContext.UNLIMITED, Int.MaxValue, Int.MaxValue).bigDecimal)
   }
 
-  // The codec that is given where this is inlined, or else `default`.
   inline def find[A](default: JsonValueCodec[A]): JsonValueCodec[A] = summonFrom {
     case codec: JsonValueCodec[A] => codec
     case _                        => default

@@ -2,7 +2,6 @@ package fixtures
 
 import puredomain.*
 
-// Sends three reminders: the first one after the delay that the command gives, then one a day.
 object Reminder extends EventSourced[String, String] {
   final case class State(reminded: List[String], started: Boolean) {
     def start: State                = copy(started = true)

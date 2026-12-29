@@ -69,7 +69,6 @@ object `Don't forget` extends Policy(Mailer) {
   val on = from(Points) { case (member, Points.Event.Spent(_)) => Mailer.mail(member) }
 }
 
-// The other tests of core are in testkitTests, which only run on the JVM.
 class CoreSpec extends munit.FunSuite {
   private val now  = Instant.parse("2026-01-31T23:30:00.123Z")
   private val call = new Call((), "ann", now)

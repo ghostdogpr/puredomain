@@ -9,7 +9,6 @@ import fixtures.{Account, AccountId, Bank, Earnings, Loyalty, Points}
 
 import puredomain.runtime.{Abort, Runtime, Settings}
 
-// How long runtimes keep the outcomes of the commands that the application sends with an id.
 abstract class OutcomesSpec extends RuntimeSuite {
 
   // A runtime removes the old outcomes when it starts, so a test opens another one to remove them.
@@ -17,7 +16,6 @@ abstract class OutcomesSpec extends RuntimeSuite {
     val nodes     = { val first = newStore(); first :: List.fill(2)(first.node()) }
     val settings  = List(Duration.Zero, 1.hour, Duration.Inf).map(Settings(_))
     val banks     = nodes.zip(settings).map((node, settings) => Runtime(Bank, node, settings))
-    // Then they don't remove anything.
     banks.foreach(_.close())
     def deposit() =
       banks.zipWithIndex.map((bank, n) => Abort(bank.send(Account(AccountId("alice"), Account.Command.Deposit(10)), id = n.toString)))

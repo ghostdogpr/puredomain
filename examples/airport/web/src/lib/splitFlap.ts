@@ -29,12 +29,11 @@ interface Flap {
   index: number
   left: number
   top: number
-  // Their places on the drum.
   from: number
   tone: Tone
   to: number
   toTone: Tone
-  // How many flips are left, with the one that is under way, which started at `start`.
+  // The count includes the flip in progress.
   flips: number
   start: number
 }
@@ -49,7 +48,6 @@ export function heightOf(layout: Layout): number {
 
 const placeBefore = (place: number, flips: number): number => (place - flips + drum.length) % drum.length
 
-// A split-flap display on a canvas. Each flap turns through the characters of its drum until it shows its own.
 export class SplitFlap {
   #context: CanvasRenderingContext2D
   #layout: Layout
@@ -111,7 +109,7 @@ export class SplitFlap {
     const isTurning = flap.flips > 0
     flap.to = place
     flap.toTone = tone
-    // A flip that started long ago ends before it is drawn.
+    // Backdate the flip so reduced-motion mode shows the final character immediately.
     flap.flips = this.isStill ? 1 : Math.max(1, Math.min(mostFlips - Math.floor(Math.random() * 4), distance || drum.length))
     if (!isTurning) flap.start = this.isStill ? -flipTime : start + Math.random() * 40
   }

@@ -9,7 +9,6 @@ import scala.util.{Failure, Success}
 import puredomain.{Decider, Step}
 import puredomain.internal.Call
 
-// The values to send around the limits of each number, and the first problem that the search met.
 final class Limits(val values: Map[Place, List[BigInt]], val problem: Option[Explorer.Problem])
 
 object Limits {
@@ -102,7 +101,6 @@ object Limits {
 
     def around(limits: List[BigInt]): List[BigInt] = limits.flatMap(limit => List(limit, limit + 1))
 
-    // Each round goes further with the limits of the one before.
     @tailrec def go(round: Int, searches: List[Search], done: Set[(State, Call[aggregate.Context, aggregate.Id])]): List[Search] =
       if (round == 0 || searches.isEmpty) searches
       else {

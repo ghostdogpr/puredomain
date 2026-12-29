@@ -2,14 +2,10 @@ package puredomain.internal
 
 import scala.quoted.*
 
-// Splits the transitions that the user gives to `states` into their parts, or fails with a compile error when they have
-// another shape.
 private[puredomain] object TransitionTrees {
 
   type Capabilities[Symbol] = (reader: Symbol, abort: Symbol, call: Symbol, writer: Symbol, deadlines: Symbol)
 
-  // `command` is the parameter of the function that matches the commands of a state, and `next` is the type of its
-  // result.
   type Outer[CaseDef, Symbol, TypeTree] = (state: CaseDef, command: Symbol, next: TypeTree, commands: List[CaseDef])
 
   def transitions(using q: Quotes)(
@@ -33,7 +29,6 @@ private[puredomain] object TransitionTrees {
       },
       t.pos
     )
-    // The parts of a function that matches its only parameter.
     def casesOf(f: Term)(invalid: Term => Nothing): (input: Symbol, result: TypeTree, cases: List[CaseDef]) = f match {
       case Block(List(DefDef(_, List(TermParamClause(List(input))), result, Some(body))), Closure(_, _)) =>
         peel(body) match {
@@ -56,8 +51,7 @@ private[puredomain] object TransitionTrees {
     }
   }
 
-  // Removes what the compiler puts around a term. A call of an inline method with arguments stays, since its result
-  // depends on them.
+  // Keep inline calls with arguments because the result can depend on those arguments.
   def peel(using q: Quotes)(t: q.reflect.Term): q.reflect.Term = {
     import q.reflect.*
     t match {

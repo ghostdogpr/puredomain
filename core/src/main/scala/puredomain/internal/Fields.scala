@@ -5,9 +5,6 @@ import scala.annotation.implicitNotFound
 import scala.deriving.Mirror
 import scala.language.experimental.safe
 
-/**
-  * Builds the case class `C` from the values of its fields, `V`, which is a tuple if there are several.
-  */
 @implicitNotFound("The Command of a transaction must be a case class with at least one field.")
 final class Fields[C, V] private[internal] (private[puredomain] val make: V -> C)
 

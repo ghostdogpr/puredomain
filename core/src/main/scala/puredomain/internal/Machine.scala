@@ -7,9 +7,6 @@ import purelogic.{Abort, Reader, StateReader, Writer}
 
 import puredomain.Graph
 
-/**
-  * The declaration of a [[puredomain.StateMachine]], which `states` builds.
-  */
 final class Machine[S, C, E, Ev, Ctx, Id] @publicInBinary private[puredomain] (
   val graph: Graph,
   val initial: S,

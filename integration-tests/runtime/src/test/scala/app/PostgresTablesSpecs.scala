@@ -78,7 +78,6 @@ object Tills {
   }
 }
 
-// Deposits the points that a member earns.
 object Savings extends puredomain.Policy(Account) {
   override val retries = puredomain.Retries(attempts = 2, first = puredomain.seconds(0), max = puredomain.seconds(0))
   val on               = from(Points) {
@@ -88,7 +87,6 @@ object Savings extends puredomain.Policy(Account) {
 
 val Saving = puredomain.Model(Points, Account)(Savings)
 
-// A store that keeps the accounts and the earnings in tables of the application.
 trait PostgresTables extends Postgres {
   override protected def newStore(dataSource: DataSource): PostgresStore = {
     Transactor(dataSource).transact {
@@ -156,7 +154,6 @@ class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
     useRuntimes(bank, other) {
       assertEquals(deposit(bank, 5), Right(5))
       assertEquals(deposit(other, 10), Right(15))
-      // It decides on a state that it cached before the other deposit.
       assertEquals(deposit(bank, 1), Right(16))
       intercept[CodecFailure](Abort(bank.send(Account(alice, Deposit(1000)), id = "1"))): Unit
       assertEquals(rows, Vector(("alice", 16, true)))
@@ -164,7 +161,6 @@ class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
       execute(sql"ALTER TABLE accounts ADD CONSTRAINT one_open UNIQUE (open) DEFERRABLE INITIALLY DEFERRED")
       intercept[CodecFailure](Abort(bank.send(Account(AccountId("bob"), Deposit(1))))): Unit
       assertEquals(rows, Vector(("alice", 16, true)))
-      // The refused deposit has no receipt, so its id is free.
       assertEquals(Abort(bank.send(Account(alice, Deposit(1)), id = "1")), Right(17))
     }
   }
@@ -344,7 +340,6 @@ class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
     useRuntimes(before) {
       before.send(Bill("dan", Bill.Command.Pay(1))): Unit
       before.delete(Bill, "bob")
-      // This checks the row, and changes nothing.
       assertEquals(Abort(before.send(Bill("cat", Bill.Command.Refund(6)), id = "1")), Left(Bill.TooMuch(5)))
       val after = Runtime(FillSpec.Diner, store)
       useRuntimes(after) {

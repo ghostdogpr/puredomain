@@ -7,11 +7,10 @@ import puredomain.runtime.Json
 import puredomain.runtime.internal.Keys
 
 /**
-  * A table of the application that keeps the states of an aggregate or the values of a view, so that SQL queries can
-  * join them with other tables. The application creates it, and only the store should write to it. An aggregate starts
-  * from the rows that are already there. A view needs an empty table, and another one when its version is raised.
+  * Maps aggregate states or view entries to an application table. The application creates the table and leaves writes
+  * to the store. Use the same `Json` codecs here and in the runtime.
   *
-  * The [[Json]] codecs of the ids and of the values must be the same here and where the runtime is created.
+  * Aggregates can start from existing rows. Each view version requires its own empty table.
   */
 abstract class Table[I, V] private (
   private[postgres] val part: Table.Part[I, V],
@@ -20,15 +19,11 @@ abstract class Table[I, V] private (
 ) {
 
   /**
-    * A table for `aggregate`. `ids` reads the ids of all the rows, in the order in which the keys of a view should list
-    * them. A view with a `fill` from this aggregate gets the rows that PureDomain never wrote this way.
+    * `ids` lists all existing rows in the order a view should use when filling from this aggregate.
     */
   def this(aggregate: StateKeeper { type Id = I; type State = V }, ids: DbCon ?-> Vector[I])(using id: Json[I], state: Json[V]) =
     this(Table.partOf[I, V](Keys.nameOf(aggregate), () => aggregate.initial, connection => ids(using connection)), id, state)
 
-  /**
-    * A table for `view`.
-    */
   def this(view: View[I, V])(using key: Json[I], value: Json[V]) = this(Table.partOf(view), key, value)
 
   /**
@@ -42,15 +37,14 @@ abstract class Table[I, V] private (
   def write(id: I, value: V)(using DbTx): Unit
 
   /**
-    * Writes the `initial` state of the aggregate for an instance that is deleted, so its data is gone and its row stays.
-    * Override it with a `DELETE` to remove the row.
+    * By default, deletion resets the row to the aggregate's `initial` state. Override this method to delete the row
+    * instead.
     */
   def delete(id: I)(using DbTx): Unit = write(id, part.initial())
 }
 
 object Table {
-  // What a table keeps: the group of the states or of the values, that of the instances of an aggregate, and how those of
-  // the pages of a view start. All the ids of a view are in the store, so `ids` then has none.
+  // View keys are already indexed by the store, so only aggregate tables supply ids.
   final private[postgres] class Part[I, V](
     val main: String,
     val instances: Option[String],

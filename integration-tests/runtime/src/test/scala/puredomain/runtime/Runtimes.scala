@@ -6,7 +6,6 @@ import puredomain.{Model, Subscriber}
 import puredomain.internal.Handler
 import puredomain.runtime.internal.Engine
 
-// Runtimes with what applications can't choose, such as `Runtime.withLease(1.second)(model, store, capabilities)`.
 extension (runtimes: Runtime.type) {
 
   def withLease[G <: Handler, W <: Subscriber](lease: FiniteDuration)(model: Model[G, W], store: Store, capabilities: Any*)(

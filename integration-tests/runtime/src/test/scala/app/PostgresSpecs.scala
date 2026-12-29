@@ -83,7 +83,6 @@ class PostgresStoreSpec extends StoreSpec with Postgres {
   }
 }
 
-// A name that Postgres would change or refuse without quotes.
 class PostgresNamesSpec extends PostgresStoreSpec {
   override protected def tableName: String = "Tbl\"Row.s"
 }

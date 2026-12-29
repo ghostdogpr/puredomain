@@ -2,23 +2,19 @@ package puredomain.runtime.internal
 
 import java.util.HexFormat
 
-// The ranks give the order of the instances and of the keys of a view. All have the same length, and each one ends with a
-// hash of the id, so that two ids never have the same.
+// A hash of the id breaks ties between entries with the same position.
 private[puredomain] object Ranks {
   private val hex = HexFormat.of()
 
-  // The rank of a state that is first saved at `time`.
   def ofState(time: Long, id: String): String = ofValue(time, 0L, 0, id)
 
-  // The rank of a state that the application had before in a table, where it has this `place`. It comes before all others.
+  // Existing application rows sort before all later saves.
   def ofRow(place: Int, id: String): String = ofValue(Long.MinValue, place, 0, id)
 
-  // The rank that a state gives to a key of a view: the place of the state among the events.
+  // A filled key inherits the state's position in the event order.
   def ofFill(state: String, id: String): String = state.take(40) + Hash(id).take(32)
 
-  // The rank that an event gives to a key of a view: its time, then its place in its instance, so that it is the same
-  // when the view is computed again. Each number has a fixed width, so that the texts sort as the numbers do. A time
-  // before 1970 is negative, so its sign is flipped.
+  // Fixed-width hex preserves numeric order. Flip the sign bit so pre-1970 times sort first.
   def ofValue(time: Long, position: Long, index: Int, id: String): String =
     hex.toHexDigits(time ^ Long.MinValue) + hex.toHexDigits(position) + hex.toHexDigits(index) + Hash(id).take(32)
 

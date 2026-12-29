@@ -10,26 +10,8 @@ import purelogic.Abort
 import puredomain.internal.{Fields, Handler, Macros}
 
 /**
-  * A command that several instances decide at once. Its header names their aggregates:
-  * {{{
-  * object Transfer extends Transaction(Account) {
-  *   case class Command(from: AccountId, to: AccountId, amount: Int)
-  *   type Error = SameAccount | Insufficient
-  *   type Reply = Int
-  *
-  *   def handle(command: Command) = command match {
-  *     case Command(from, to, amount) =>
-  *       ensure(from != to, SameAccount(from))
-  *       Account(to).handle(Deposit(amount))
-  *       Account(from).handle(Withdraw(amount))
-  *   }
-  * }
-  * }}}
-  * A caller sends it as `Transfer(alice, bob, 20)`, with the fields of `Command`. Everything that it changes is saved
-  * together. A rejected transaction changes nothing, emits nothing and schedules nothing.
-  *
-  * `Account(from)` is an instance, which can `handle` the commands of its aggregate, read its `state`, and `ensure` a rule
-  * of its aggregate. Each one sees what the earlier commands changed.
+  * A transaction runs commands on instances of the aggregates named in its header. Each command sees earlier changes.
+  * The runtime saves all changes, events and scheduled commands together or discards them all on rejection.
   */
 trait Transaction[G >: Aggregate[Nothing, Nothing] & Singleton <: Decider & Singleton](private[puredomain] val header: G*) extends Handler {
 
@@ -39,37 +21,37 @@ trait Transaction[G >: Aggregate[Nothing, Nothing] & Singleton <: Decider & Sing
   final type Context = Unit
 
   /**
-    * What a caller sends, as a case class.
+    * Define the transaction input as a case class with at least one field.
     */
   type Command
 
   /**
-    * The rejections, which are `Nothing` if there are none.
+    * List all possible rejections as a union. Use `Nothing` if the transaction cannot reject.
     */
   type Error
 
   /**
-    * What an accepted command returns.
+    * The caller receives this result if the transaction succeeds.
     */
   type Reply
 
   final type AnyCommand = Command
 
   /**
-    * The result type of a method that `handle` uses, which returns an `A` or rejects with an `E`. It can read and change
-    * the instances.
+    * A transaction helper can access the participating instances and return an `A` or reject with an `E`.
     */
   final type Decide[+E, +A] = (Transaction.Scope[G], Abort[E]) ?-> A
 
   private[puredomain] trait RequestDecision[+E, +A] extends caps.Pure { def decide: Decide[E, A] }
 
   /**
-    * Decides `command`.
+    * Defines the transaction. Open an instance with its id, as in `Account(from)`, to read its `state`, check a rule
+    * with `ensure` or run a command with `handle`.
     */
   def handle(command: Command): Decide[Error, Reply]
 
   /**
-    * The request that sends the command with these fields, as in `Transfer(alice, bob, 20)`.
+    * Builds a request from the fields of `Command`, as in `Transfer(alice, bob, 20)`.
     */
   final def apply[V](using fields: Fields[Command, V])(values: V): Request[this.type, Error, Reply] = {
     val sent = fields.make(values)
@@ -77,16 +59,15 @@ trait Transaction[G >: Aggregate[Nothing, Nothing] & Singleton <: Decider & Sing
   }
 
   /**
-    * The time at which the command is handled, to the millisecond, which is the same for all the instances.
+    * All instances in the transaction share this time, measured in milliseconds.
     */
   final protected def now(using @implicitNotFound(Transaction.outside) scope: Transaction.Scope[?]): Instant = scope.now
 
   /**
-    * Makes a rejection that `Error` doesn't list a compile error.
+    * Reports a compile error for rejections missing from `Error`.
     */
   inline given unlisted: [E] => Abort[E] = ${ Macros.unlisted[E] }
 
-  // Exported so that user code doesn't import PureLogic.
   export purelogic.Abort.{ensure, ensureNot, fail}
   export purelogic.syntax.orFail
 }
@@ -94,7 +75,7 @@ trait Transaction[G >: Aggregate[Nothing, Nothing] & Singleton <: Decider & Sing
 object Transaction {
 
   /**
-    * What `handle` needs to open instances of the aggregates `G`.
+    * Restricts the transaction to the aggregates named in its header.
     */
   @implicitNotFound(Transaction.outside)
   trait Scope[-G] extends caps.SharedCapability {

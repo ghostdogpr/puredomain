@@ -15,18 +15,16 @@ import org.testcontainers.postgresql.PostgreSQLContainer
 
 import puredomain.postgres.PostgresStore
 
-// Postgres in Docker. Each store has its own schema and each node its own pool, which is closed after each test.
+// Each store gets its own schema and each node its own connection pool.
 trait Postgres extends munit.FunSuite with Stores {
   private val pools = new ConcurrentLinkedQueue[HikariDataSource]
 
-  // The isolation level of the pools, or None for the default one of Postgres.
   protected def isolation: Option[String] = None
 
   protected def tableName: String = "puredomain_rows"
 
   protected def newStore(dataSource: DataSource): PostgresStore = PostgresStore(dataSource, rows = tableName)
 
-  // The process of Postgres that waits for a lock of `other`, once there is one.
   @tailrec final protected def waiterOf(other: Int, end: Deadline = 10.seconds.fromNow)(using DbCon): Int =
     sql"SELECT pid FROM pg_locks WHERE NOT granted AND $other = ANY (pg_blocking_pids(pid))".query[Int].run().headOption match {
       case Some(pid) => pid
@@ -40,7 +38,6 @@ trait Postgres extends munit.FunSuite with Stores {
     () => newStore(newPool(schema))
   }
 
-  // A store whose tables exist, for a role that can only read and write them.
   protected def openAsWriter(): PostgresStore = {
     val schema = Postgres.schema()
     newStore(newPool(schema)): Unit
@@ -59,8 +56,7 @@ trait Postgres extends munit.FunSuite with Stores {
     pool
   }
 
-  // The value of `synchronous_commit` when each write of `run` that changes a key commits. They share a connection, on
-  // which it is `on` at first.
+  // A single connection exposes changes to synchronous_commit that leak into the next transaction.
   protected def syncs(run: PostgresStore => Unit): List[String] =
     Using.resource(Postgres.pool(Postgres.schema(), isolation, options = Some("-c synchronous_commit=on"))) { pool =>
       pool.setMaximumPoolSize(1)
@@ -76,7 +72,6 @@ trait Postgres extends munit.FunSuite with Stores {
       }
     }
 
-  // The names of the tables and of the indexes that `create` makes in a new schema.
   protected def relations(create: DataSource => Unit): Set[String] =
     Using.resource(Postgres.pool(Postgres.schema(), isolation)) { pool =>
       create(pool)
@@ -124,7 +119,6 @@ object Postgres {
 
   private def execute(statements: String): Unit = Using.resource(container.createConnection(""))(_.createStatement().execute(statements): Unit)
 
-  // A deferred trigger runs at the commit.
   private val syncTrigger =
     """CREATE TABLE syncs (n serial, sync text);
       |CREATE FUNCTION record_sync() RETURNS trigger LANGUAGE plpgsql AS
@@ -141,7 +135,6 @@ object Postgres {
     // Some applications disable it, and a change that isn't in a transaction is then lost.
     config.setAutoCommit(false)
     config.setMaximumPoolSize(8)
-    // In seconds. A test then fails with the error of the store if Postgres doesn't answer.
     config.addDataSourceProperty("socketTimeout", "10")
     config.setMinimumIdle(0)
     isolation.foreach(config.setTransactionIsolation)

@@ -10,7 +10,6 @@ function newName(): string {
   return `${pick(first)} ${pick(letters)}. ${pick(last)}`
 }
 
-// The browser keeps the name, so that the passenger finds their bookings again.
 function savedName(): string {
   try {
     const name = localStorage.getItem('passenger') ?? newName()

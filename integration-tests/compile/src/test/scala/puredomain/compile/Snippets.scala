@@ -11,7 +11,6 @@ import dotty.tools.dotc.reporting.StoreReporter
 import dotty.tools.dotc.util.SourcePosition
 import dotty.tools.io.AbstractFile
 
-// Compiles snippets of user code against the library, in safe mode, as a user project compiles its main code.
 object Snippets {
 
   final case class Error(line: Int, message: String)
@@ -31,7 +30,7 @@ object Snippets {
       val reporter = new StoreReporter()
       compiler.compile(source, Files.createDirectory(dir.resolve("out")), reporter)
 
-      // The reporter keeps the latest error first. As in sbt, an error in inlined code is at the user's inline call.
+      // Reverse the reporter's newest-first order and point inline errors at the user's call site, as sbt does.
       def line(pos: SourcePosition): Int =
         if (!pos.exists) 0 else if (pos.source.file.jpath == source || !pos.outer.exists) pos.line + 1 else line(pos.outer)
       reporter.allErrors.reverse.map(e => Error(line(e.pos), e.message))
@@ -76,7 +75,6 @@ object Snippets {
     finally paths.close()
   }
 
-  // A counter in a model, whose `Add` command runs `decide`. Its parent is `Aggregate` or `EventSourced`.
   def aggregate(
     decide: String = "set(state.add(amount)); state.value",
     members: String = "",
@@ -118,7 +116,6 @@ object Snippets {
        |    $answer
        |  }""".stripMargin
 
-  // A model with a transaction, whose `handle` runs `body`.
   def bank(
     body: String,
     header: String = "Account",
@@ -201,7 +198,6 @@ object Snippets {
       |      payee.handle(Deposit(amount))
       |      left""".stripMargin
 
-  // A transaction of an event-sourced aggregate and a state machine.
   val payment: String =
     """object Pay extends Transaction(Order, Door) {
       |  case class Command(order: String)
@@ -217,7 +213,6 @@ object Snippets {
       |  }
       |}""".stripMargin
 
-  // A media player in a model.
   def machine(
     transitions: String = "case Idle => { case Start => Playing(0) }\n    case Playing(at) => { case Stop => Done }",
     moreStates: String = "",
@@ -255,7 +250,6 @@ object Snippets {
        |val Players = Model(Player)
        |""".stripMargin
 
-  // The code of an application, which isn't in safe mode, for the model `Counters`.
   def application(main: String): String =
     s"""
        |object Application {

@@ -5,7 +5,6 @@ import java.time.Instant
 import scala.language.experimental.safe
 
 /**
-  * Identifies an event among those that a view reads, and stays the same when the view is computed again. `time` is when
-  * the event was emitted.
+  * Identifies an event within a view, even after a rebuild. `time` is when the command emitted the event.
   */
 final case class EventId(time: Instant, value: String)

@@ -5,20 +5,18 @@ import java.util.concurrent.atomic.AtomicLong
 
 import scala.concurrent.duration.*
 
-// The instances that a runtime used lately. Another runtime may have changed them since, so a decision on one is always
-// checked against the store.
+// Other runtimes can change cached instances. Decisions must still be validated against the store.
 final private[runtime] class Cache[K, S] {
   import Cache.*
 
   private val entries = new ConcurrentHashMap[K, Entry[S]]
   private val swept   = new AtomicLong(System.nanoTime())
 
-  // Without the new instances, so that the runtime reads which views are being filled before it creates one.
+  // New instances must read the current list of views being filled before their first write.
   def get(key: K): Option[Instance[S]] =
     Option(entries.get(key)).filter(System.nanoTime() - _.usedAt <= Keep.toNanos).map(_.instance).filterNot(_.isNew)
 
-  // Keeps the newest of the two states. It never keeps the version 0, since the state can then come from a table of
-  // the application, which can still change it.
+  // Version 0 may come from an application table that can still change independently.
   def put(key: K, instance: Instance[S]): Instance[S] = {
     val now  = System.nanoTime()
     if (instance.version > 0)
@@ -35,11 +33,10 @@ final private[runtime] class Cache[K, S] {
 
 private[runtime] object Cache {
 
-  // How long an instance stays after its last use.
   private val Keep = 1.minute
 
-  // `events` counts those since the last snapshot. `isNew` tells that no state is saved. `rank` is that of a saved state,
-  // unless it only comes from a table of the application. `guard` is then the version of the guard of the instance.
+  // `events` counts events since the last snapshot. A state found only in an application table has a guard version
+  // but no rank.
   final case class Instance[+S](
     version: Long,
     state: S,

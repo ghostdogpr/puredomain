@@ -18,11 +18,8 @@ import puredomain.postgres.PostgresStore
 import puredomain.runtime.{Runtime, Store}
 
 object AirportApp extends OxApp.Simple {
-  // The files that `npm run build` writes. The server runs in the root of the repository.
   private val page = Path.of("examples/airport/web/dist")
 
-  // When the process is stopped, the travellers leave, the server ends its requests, then the runtime and the pool are
-  // closed.
   def run(using Ox): Unit = {
     val push    = new PushService
     val airport = open(connect(), new OpenMeteo, push)
@@ -53,7 +50,6 @@ object AirportApp extends OxApp.Simple {
     val options = NettySyncServerOptions.customiseInterceptors
       .defaultHandlers(error => ValuedEndpointOutput(Endpoints.failure, error), notFoundWhenRejected = true)
       .options
-    // The port can be used again as soon as the server has stopped.
     val config  = NettyConfig.default.socketConfig(NettySocketConfig.default.withReuseAddress)
     NettySyncServer(options, config)
       .port(port)

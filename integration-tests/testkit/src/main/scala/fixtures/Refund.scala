@@ -38,7 +38,6 @@ object Refund extends Aggregate[String, Unit] {
   def transfers(refund: Id): Query[Nothing, List[String]] = query(refund)(state.transfers)
 }
 
-// Pays each refund, settles it with the transfer, then tells the customer.
 object Refunds extends Policy(Transfers, Notices, Refund) {
   override val retries = Retries(attempts = 3, first = 1.second, max = 2.seconds)
 

@@ -8,8 +8,6 @@ import puredomain.*
 import puredomain.internal.Members.union
 import puredomain.internal.TransitionTrees.{peel, transitions}
 
-// Reads a state machine from the user's code and returns the code that builds its Machine. Every problem becomes a
-// compile error at the user's line.
 private[puredomain] object MachineReader {
 
   final class Reader[S: Type, C: Type, E: Type](using val q: Quotes) {
@@ -27,8 +25,7 @@ private[puredomain] object MachineReader {
       }
     )
 
-    // The type of `symbol` as seen from outside the objects that hold it, which is where the generated code is.
-    // `parent` is a type that the state machine names.
+    // Generated code must refer to nested types from outside the objects that declare them.
     private def reachedType(symbol: Symbol, parent: TypeRepr): TypeRepr = {
       val holder = symbol.owner
       parent match {
@@ -114,7 +111,6 @@ private[puredomain] object MachineReader {
         all.find(c => if (c.tpe.isSingleton) tpe <:< c.tpe else tpe.typeSymbol == c.symbol)
     }
 
-    // The cases that `t` can be, or none when its type is only known to be the `whole` family.
     private def casesFor(all: List[Case], whole: TypeRepr, t: Term): List[Case] =
       caseFor(all, t).fold(if (whole <:< t.tpe.widen) Nil else within(all, t.tpe.widen))(List(_))
 
@@ -192,8 +188,7 @@ private[puredomain] object MachineReader {
       MachineAnalysis.Matched(alternatives.flatMap(_.cases).map(_.name).distinct, conditions.groupMap(_._1)(_._2))
     }
 
-    // What `p` requires of a value of type `t`, which is empty if it matches all of them. `path` has the fields that
-    // lead to the value. An extractor that the user wrote may reject any value.
+    // A pattern with no constraints matches every value. User-defined extractors can always reject.
     private def restrictions(p: Tree, t: TypeRepr, path: List[String]): List[String] = p match {
       case Wildcard()                                                                                                                 => Nil
       case Bind(_, inner)                                                                                                             => restrictions(inner, t, path)
@@ -214,8 +209,8 @@ private[puredomain] object MachineReader {
         List(path.lastOption.fold(oneLine(p))(f => s"${path.mkString(".")} = ${oneLine(p).replaceFirst(s"^`?\\Q$f\\E`?\\s*=\\s*", "")}"))
     }
 
-    // The case class whose own unapply this is. It is the type of the parameter, because an unapply compiled by Scala 2
-    // returns an Option. An unapplySeq isn't included, since its patterns may fix the number of values.
+    // Use the parameter type because Scala 2 unapply returns Option. Exclude unapplySeq because it can constrain the
+    // number of elements.
     private object CaseClass {
       def unapply(fun: Term): Option[TypeRepr] = fun.tpe.widen match {
         case MethodType(_, List(product), _) if fun.symbol.flags.is(Flags.Synthetic) && fun.symbol.name == "unapply" => Some(product)
@@ -223,7 +218,6 @@ private[puredomain] object MachineReader {
       }
     }
 
-    // Messages show types without the annotations of capture checking.
     private def show(t: TypeRepr): String = t.dealias.show(using Printer.TypeReprShortCode)
 
     private def oneLine(t: Tree): String = t.pos.sourceCode.getOrElse(t.show).replaceAll("\\s*\n\\s*", " ")
@@ -233,8 +227,8 @@ private[puredomain] object MachineReader {
       case _       => report.errorAndAbort("The initial state must be one case.", initial.asTerm.pos)
     }
 
-    // The compiler keeps one error where spans overlap. The problems of the graph go at the start of the call, so that
-    // they don't hide the errors inside it.
+    // The compiler keeps one error per overlapping span. Report graph errors at the start so inner errors stay
+    // visible.
     private def reportProblems(d: MachineAnalysis[Position]): Unit = {
       val call               = Position.ofMacroExpansion
       def place(p: Position) = s"${p.sourceFile.name}:${p.startLine + 1}"
@@ -254,7 +248,6 @@ private[puredomain] object MachineReader {
       Match(value.asTerm, named :+ CaseDef(Wildcard(), None, '{ "?" }.asTerm)).asExprOf[String]
     }
 
-    // Whether `symbol` is the `state` that a transition returns to stay in its state.
     private def isCurrent(symbol: Symbol): Boolean = symbol.name == "state" && symbol.owner == TypeRepr.of[Decider].typeSymbol
 
     def states[Ev: Type, Ctx: Type, Id: Type](

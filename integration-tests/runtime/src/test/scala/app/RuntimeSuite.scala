@@ -22,9 +22,8 @@ abstract class RuntimeSuite extends munit.FunSuite with Stores {
     body
   }.get
 
-  // Waits until `actual` is `expected`. It looks again after the writes to a store and the takes from it, since a
-  // runtime always does one of these after its work. A test that must fail when some work waits for the end of a lease
-  // needs a longer lease than `within`, such as `longLease`.
+  // Every completed task writes or takes work, so either operation can wake the test. Use a lease longer than
+  // `within` when expiry would mask a failure.
   protected def eventually[A](actual: => A, expected: A, within: FiniteDuration = 10.seconds)(using munit.Location): Unit = {
     val end                    = System.nanoTime() + within.toNanos
     @tailrec def check(): Unit = {
@@ -40,12 +39,10 @@ abstract class RuntimeSuite extends munit.FunSuite with Stores {
     check()
   }
 
-  // The result of `read`, or None while the view is being filled.
   protected def filled[A](read: => A): Option[A] =
     try Some(read)
     catch { case RebuildInProgress(_) => None }
 
-  // Runs a runtime on `node` that crashes once it has folded more than `folds` instances.
   protected def crashAfter(folds: Int, node: WatchedStore)(runtime: => Runtime[?]): Unit = {
     val crashed = new CountDownLatch(1)
     node.before = {
@@ -62,7 +59,6 @@ abstract class RuntimeSuite extends munit.FunSuite with Stores {
     (Thread.startVirtualThread(result), result)
   }
 
-  // Waits until `thread` waits without a time limit, as a command does for its turn.
   protected def waitUntilParked(thread: Thread)(using munit.Location): Unit = {
     val end = System.nanoTime() + 10.seconds.toNanos
     while (thread.getState != Thread.State.WAITING) {

@@ -4,7 +4,6 @@ import java.time.Instant
 
 import puredomain.*
 
-// A loan lasts 14 days, and can be renewed until its end. The reader is then reminded.
 object Loan extends Aggregate[String, Unit] {
   final case class State(dueAt: Option[Instant], remindedAt: Option[Instant]) {
     def lend(until: Instant): State = copy(dueAt = Some(until))
@@ -47,7 +46,6 @@ object Loan extends Aggregate[String, Unit] {
   private def mustBeOnTime: Rule[TooLate] = state.dueAt.foreach(dueAt => ensureNot(now > dueAt, TooLate(dueAt)))
 }
 
-// A free trial of 14 days. A payment after its end only closes it.
 object Trial extends StateMachine[String, Unit] {
   enum State {
     case New

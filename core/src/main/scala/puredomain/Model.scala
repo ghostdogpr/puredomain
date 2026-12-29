@@ -6,11 +6,8 @@ import scala.language.experimental.safe
 import puredomain.internal.{Handler, Macros}
 
 /**
-  * A domain. It lists its aggregates and transactions, then its views and policies if it has any:
-  * {{{
-  * val Shop = Model(Inventory, Order, Delivery)(Sales, Billing)
-  * }}}
-  * A runtime only reaches what its model lists.
+  * Lists the aggregates and transactions a runtime can run, followed by any views and policies, as in
+  * `Model(Inventory, Order, Delivery)(Sales, Billing)`.
   */
 final class Model[G <: Handler, W <: Subscriber] private (
   private[puredomain] val handlers: List[Handler],
@@ -18,7 +15,7 @@ final class Model[G <: Handler, W <: Subscriber] private (
 ) extends caps.Pure {
 
   /**
-    * The aggregates of this model.
+    * Lists the aggregates in declaration order, excluding transactions.
     */
   val aggregates: List[Decider] = handlers.collect { case aggregate: Decider => aggregate }
 
@@ -35,8 +32,8 @@ final class Model[G <: Handler, W <: Subscriber] private (
     new Model(handlers, Model.distinctMembers(this.subscribers ++ subscribers))
 
   /**
-    * The model as a Mermaid flowchart. Its arrows go from an aggregate to the views and the policies that receive its
-    * events, and from a policy or a transaction to what its header names.
+    * Renders the model as a Mermaid flowchart. Arrows show event subscriptions and the dependencies declared by
+    * policies and transactions.
     */
   def mermaid: String = {
     val parts                                       = Model.distinctMembers(aggregates ++ transactions ++ subscribers ++ policies.flatMap(_.header) ++ transactions.flatMap(_.header))
@@ -63,7 +60,6 @@ final class Model[G <: Handler, W <: Subscriber] private (
       (to, toId)     <- ids
       if isLinked(from, to)
     } yield s"  $fromId --> $toId"
-    // Only added when it is used, so that the diagram of any other model stays the same.
     val styles                                      = parts.collectFirst { case _: Transaction[?] => Model.TransactionStyle }.toList ++ Model.Styles
     (List("flowchart LR") ++ ids.map(node(_, _)) ++ arrows ++ styles).mkString("\n")
   }
@@ -114,11 +110,10 @@ object Model {
   }
 
   /**
-    * Evidence that an aggregate that reads a context of type `C` can be given an `X`.
+    * Evidence that a value of type `X` can supply the context `C`.
     */
   final class Reads[C, X] @publicInBinary private[puredomain] (private[puredomain] val context: X <:< C)
   object Reads {
-    // A macro, so that the error names the context.
     inline given reads: [C, X] => Reads[C, X] = ${ Macros.reads[C, X] }
   }
 }

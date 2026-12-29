@@ -4,7 +4,6 @@ import com.github.plokhotnyuk.jsoniter_scala.core.{JsonReader, JsonValueCodec, J
 
 import puredomain.*
 
-// Its state has its own codec, which fails to encode or to decode some values.
 object Cell extends Aggregate[String, Unit] {
   enum State {
     case Text(text: String)

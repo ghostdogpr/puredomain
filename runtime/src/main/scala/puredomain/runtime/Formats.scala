@@ -7,8 +7,7 @@ import puredomain.internal.{First, Handler}
 import puredomain.runtime.internal.{Codecs, FormatsMacro, Keys}
 
 /**
-  * The JSON formats of the types of a model, which are derived where the runtime is created, from the [[Json]] of each
-  * type.
+  * Collects the [[Json]] codecs derived for a model where the runtime is created.
   */
 final class Formats[G, W] @publicInBinary private[runtime] (
   private[runtime] val aggregates: List[Formats.Aggregate[?, ?, ?, ?, ?]],
@@ -20,7 +19,6 @@ object Formats {
 
   inline given derived: [G <: Handler, W <: Subscriber] => Formats[G, W] = ${ FormatsMacro.derive[G, W] }
 
-  // What a runtime needs to send a request and to keep its outcome.
   sealed trait Recipient[C, I, Cmd] {
     private[runtime] val name: String
     private[runtime] val context: Json[C]
@@ -45,14 +43,12 @@ object Formats {
     private[runtime] val evolution: Option[EventSourced[?, ?] { type State = S; type Event = Ev }] =
       Some(aggregate).collect { case one: EventSourced[?, ?] => one }
 
-    // The group of the states, or of the heads of the histories of an event-sourced aggregate.
     private[runtime] val content: String = Keys.contents(name)
 
-    // The events are those of this aggregate, but the compiler can't tell.
+    // Filtering by aggregate identity fixes the id, event and state types for both casts below.
     private[runtime] def handlers[R](on: Subscriber.Sources[Subscriber.Source[R]]): List[((I, Ev)) -> R] =
       on.all.filter(_.aggregate eq aggregate).map(_.handle.asInstanceOf[((I, Ev)) -> R])
 
-    // The same for its states.
     private[runtime] def stateHandlers[R](fill: Subscriber.Sources[Subscriber.StateSource[R]]): List[((I, S)) -> R] =
       fill.all.filter(_.aggregate eq aggregate).map(_.handle.asInstanceOf[((I, S)) -> R])
   }

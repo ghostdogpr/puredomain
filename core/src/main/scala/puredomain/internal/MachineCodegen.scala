@@ -5,8 +5,6 @@ import scala.quoted.*
 import puredomain.*
 import puredomain.internal.TransitionTrees.{transitions, Capabilities}
 
-// Generates the decision of a state machine: a function of the state and the command that returns the next state, or
-// None when no case accepts the command.
 private[puredomain] object MachineCodegen {
 
   // Each outer case becomes a local method that calls the next one, so that each of the user's trees is used once.

@@ -27,7 +27,7 @@ developers   := List(Developer("ghostdogpr", "Pierre Ricadat", "ghostdogpr@gmail
 addCommandAlias("fmt", "all scalafmtSbt scalafmt Test/scalafmt")
 addCommandAlias("check", "all scalafmtSbtCheck scalafmtCheck Test/scalafmtCheck")
 
-// The platforms of core share their files, and one that is read while another task writes it would be emptied.
+// Serialize formatting because all core platforms write the same source files.
 Global / concurrentRestrictions += Tags.limit(org.scalafmt.sbt.ConcurrentRestrictionTags.Scalafmt, 1)
 
 // sbt-ci-release uses these keys, but sbt 2's lintUnused check flags them as unused.
@@ -48,7 +48,6 @@ lazy val root = project
   )
   .autoAggregate
 
-// User code can be shared with Scala.js and Scala Native, such as the page of an application. The rest runs on the JVM.
 lazy val core = (projectMatrix in file("core"))
   .settings(
     name                                           := "puredomain-core",
@@ -61,7 +60,7 @@ lazy val core = (projectMatrix in file("core"))
   .jsPlatform(Seq(scala3Version), javaTime)
   .nativePlatform(Seq(scala3Version), javaTime :+ (bspEnabled := false))
 
-// Scala.js and Scala Native have no `java.time`, whose `Instant` is the time that commands and queries read.
+// Scala.js and Scala Native need an implementation of java.time.Instant.
 lazy val javaTime = Seq(libraryDependencies += "io.github.cquiroz" %% "scala-java-time" % javaTimeVersion)
 
 lazy val coreJvm = core.finder(VirtualAxis.jvm)(scala3Version)
@@ -89,7 +88,6 @@ lazy val postgres = library(project in file("postgres"), "puredomain-postgres")
 def library(module: Project, artifact: String): Project =
   module.settings(name := artifact, commonSettings, librarySettings, runtimeSettings)
 
-// A user's application, which runs the models of testkitTests on each store, with Postgres in Docker.
 lazy val runtimeTests = project
   .in(file("integration-tests/runtime"))
   .dependsOn(runtime, postgres, testkitTests)
@@ -102,13 +100,11 @@ lazy val runtimeTests = project
     )
   )
 
-// A ZIO application, whose tests cover what depends on ZIO, with the fixtures of runtimeTests.
 lazy val zioTests = project
   .in(file("integration-tests/zio"))
   .dependsOn(zio, runtimeTests % "test->test")
   .settings(applicationSettings, libraryDependencies += "com.github.poslegm" %% "munit-zio" % munitZioVersion % Test)
 
-// An Ox application, whose tests cover what depends on Ox, with the fixtures of runtimeTests.
 lazy val oxTests = project
   .in(file("integration-tests/ox"))
   .dependsOn(runtimeTests % "test->test")
@@ -182,7 +178,6 @@ lazy val airportApp = project
       "org.slf4j"                      % "slf4j-simple"            % slf4jVersion
     ),
     run / fork  := true,
-    // As in shopApp, for the README of the airport.
     Test / test := Def.uncached((Test / testFull).value)
   )
 
@@ -192,9 +187,8 @@ lazy val compileTests = project
   .settings(applicationSettings)
   .settings(
     libraryDependencies += "org.scala-lang" %% "scala3-compiler" % scalaNextVersion % Test,
-    // They share a compiler, which is single-threaded.
+    // The suites share a single-threaded compiler.
     Test / testForkedParallel               := false,
-    // Faster for such a short run.
     Test / javaOptions += "-XX:TieredStopAtLevel=1",
     // sbt 2 runs forked tests in a worker JVM whose `java.class.path` holds only the worker, so the build passes the
     // classpath to the harness.
@@ -215,7 +209,7 @@ lazy val commonSettings = Def.settings(
     "-no-indent",
     "-Wunused:imports,params,privates,implicits,explicits",
     "-Wvalue-discard",
-    // Users may compile with it, so the macros must pass its checks.
+    // Check expansions with the same compiler checks available to users.
     "-Xcheck-macros"
   )
 )
@@ -232,7 +226,6 @@ lazy val userSettings = Def.settings(
   Test / scalacOptions -= "-language:experimental.safe"
 )
 
-// Scala 3.9 requires JDK 17, so the JVM artifacts target it.
 lazy val jvmSettings = Def.settings(
   scalacOptions ++= Seq("-release", "17")
 )
@@ -242,7 +235,6 @@ lazy val runtimeSettings = Def.settings(
   scalacOptions ++= Seq("-release", "21")
 )
 
-// An application wires a runtime, so it isn't in safe mode.
 lazy val applicationSettings = Def.settings(
   commonSettings,
   runtimeSettings,

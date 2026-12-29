@@ -3,13 +3,7 @@ package puredomain
 import scala.language.experimental.safe
 
 /**
-  * A read of one instance of `G`, which replies an `A` or is rejected with an `E`. An aggregate declares each of its
-  * queries as a method:
-  * {{{
-  * def balance(account: Id): Query[Nothing, Int] = query(account) {
-  *   state.balance
-  * }
-  * }}}
+  * A read-only request for one instance of `G`. It returns an `A` or rejects with an `E`.
   */
 abstract class Query[+G <: Decider, +E, +A] private[puredomain] (
   val aggregate: G

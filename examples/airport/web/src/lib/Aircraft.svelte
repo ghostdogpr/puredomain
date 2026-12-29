@@ -13,7 +13,7 @@
 
   const isOwn = (seat: Seat) => own?.row === seat.row && own.letter === seat.letter
 
-  // An aircraft that had already left when it was selected isn't there, and one that leaves takes off.
+  // Animate takeoff only if the aircraft was visible before departure.
   let shown = $state<number | null>(null)
   $effect(() => {
     if (!flight) shown = null

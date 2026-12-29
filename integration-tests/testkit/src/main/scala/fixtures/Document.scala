@@ -37,5 +37,4 @@ object Document extends Aggregate[String, Editor] {
   }
 }
 
-// Document reads a context, and Account reads none.
 val Wiki = Model(Document, Account)

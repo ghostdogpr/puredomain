@@ -18,8 +18,6 @@ import puredomain.runtime.internal.Cache.Instance
 import puredomain.runtime.internal.Recipient.{Attempt, Members}
 import puredomain.runtime.internal.Records.{Addition, Batch, Before, Content, Deadline, Job, Snapshot}
 
-// Decides the commands and answers the queries of one aggregate, on states that it caches or loads. `folds` and `jobs`
-// do the work of the views and of the policies that read its events.
 final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
   store: Store,
   protected val formats: Formats.Aggregate[aggregate.Context, aggregate.Id, aggregate.State, aggregate.Event, aggregate.AnyCommand],
@@ -36,22 +34,19 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
 
   private val cache = new Cache[String, aggregate.State]
 
-  // A test saves no snapshot.
   private val interval = formats.evolution.filterNot(_ => isTest).map(_.snapshotEvery)
 
-  // The instances whose snapshot is being saved, each by one thread at a time.
+  // Only one thread per instance may save a snapshot at a time.
   private val saves = ConcurrentHashMap.newKeySet[String]
 
-  // The views that were added lately, as of the last state that this runtime has read, with the version of their key.
   private val additions    = new AtomicReference((version = 0L, tasks = List.empty[Addition]))
   private val additionsKey = Keys.additions(name)
 
-  // Sends the commands that the instances schedule. It takes its turn before it reads them, since the command that runs
-  // can schedule others.
+  // Take the instance's turn before reading deadlines because firing one can schedule more.
   private val firing: Task =
     new Task(aggregate, List("scheduled", name))(
       id => s"A command scheduled by $name $id",
-      // Any of the entries that aren't read may be the oldest, so this keeps the due time.
+      // Unread entries may contain the oldest deadline.
       _ => 0L
     )((turn, _) => fire(turn)) {
       override def lagGroups: Set[String]                       = Set(group, Keys.delays(name))
@@ -59,7 +54,6 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
         queues.run(Set(lease.key.copy(group = formats.content)))(super.run(store, lease))
     }
 
-  // What to write for the commands that the instance `id` schedules, if there are any.
   private def deliver(id: String)(deadlines: Vector[Deadline]): Write =
     deadlines.map(_.due).minOption.fold(Write.Nothing) { due =>
       firing.delivery(id, Keys.next(clock()), deadlines.map(Records.deadline.encode), Schedule.Wake(Task.delay(due - clock())))
@@ -67,7 +61,6 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
 
   def tasks: List[Task] = firing :: folds.map(_.task) ++ jobs.map(_.task)
 
-  // Of its state, or of the head of its history.
   def keyOf(id: String): Key = Keys.of(formats.content, id)
 
   private def delayOf(id: String): Key = Keys.of(Keys.delays(name), id)
@@ -84,11 +77,9 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
       case Failure(error)  => new Attempt(Nil, Failure(error))
     }
 
-  // Sends the first scheduled command that is due. If another write changes the instance or its deadlines meanwhile,
-  // the task is released and runs again. A command that throws, or that can't be decoded, is due again after a lease,
-  // so that the others of the instance don't wait for it.
+  // Delay a failing command by one lease so other commands on the instance can proceed.
   private def fire(turn: Task.Turn): Unit = {
-    // Keeps since when the oldest command that failed is late, until none is left.
+    // Preserve the oldest failure time for lag until all failed commands have finished.
     def delays(deadlines: Vector[Deadline], failed: Option[Deadline]) =
       if (!deadlines.exists(_.isRetry)) Write(remove = turn.progress.deadlines.find(_.isRetry).map(_ => delayOf(turn.id)).toSet)
       else Write(schedule = SeqMap.from(failed.map(one => delayOf(turn.id) -> Schedule.Wake(Task.delay(one.due - clock())))))
@@ -102,7 +93,6 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
           val context = formats.context.decode(first.context)
           val request = aggregate.request(id, command)
           val attempt = decide(turn.id, request, context, last = None)
-          // They stay with the task instead of being new entries for it.
           val waiting = others ++ attempt.members.flatMap(_.withdraw())
           val end     = turn.completion(waiting) ++ delays(waiting, None)
           if (new Sending(turn.id, request, context, None).save(attempt, end).isEmpty) turn.release()
@@ -128,14 +118,12 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
     queues.run(Set(keyOf(text)))(deleteAll(text))
   }
 
-  // A deletion runs on the thread of the caller.
   private val deleting = new Running {
     def time: Long      = clock()
     def proceed(): Unit = if (Thread.interrupted()) throw new InterruptedException
   }
 
-  // Starts again after each conflict, since the instance or its work has then changed. It reads each version before what
-  // depends on it, so that a later change conflicts.
+  // Read each version before the data that depends on it so concurrent changes cause a conflict.
   @tailrec private def deleteAll(id: String): Unit = {
     val key     = keyOf(id)
     val saved   = readState(id, guardOf(id))
@@ -143,8 +131,7 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
     val recent  = additions.get.tasks
     folds.foreach(view => if (recent.exists(_.task == view.task.names)) view.fillAll(id, None, deleting) else view.foldAll(id, deleting))
     val firings = firing.peek(store, id, Task.All, deleting)
-    // A runtime that still handles a job loses it here, so that it can't save the outcome of a command that nobody would
-    // remove.
+    // Take over jobs before deleting their outcomes so a late sender cannot leave an orphaned outcome.
     val claims  = jobs.map(_.task.peek(store, id, Task.All, deleting)).map(turn => if (turn.entries.isEmpty) Some(turn) else turn.takeOver(lease))
     val isDone  = claims.forall(_.nonEmpty) && {
       val handlings   = claims.flatten
@@ -163,7 +150,7 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
         }
       val work        = (firings :: handlings).filter(_.claim.version > 0).map(_.completion()) ++ deadLetters.map(_.removal)
       val guard       = Write.change(guardOf(id), saved.get(guardOf(id)).fold(0L)(_.version), "")
-      // The rows whose versions it checks stay, since other runtimes can have older ones.
+      // Keep versioned rows so stale writes from other runtimes still conflict.
       Write.all(reset(id, version) :: content :: guard :: Write(remove = outcomes + delayOf(id)) :: work).saveTo(store)
     }
     if (isDone) cache.put(id, Instance(version + 1, aggregate.initial, isNew = true)): Unit else deleteAll(id)
@@ -181,12 +168,11 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
       .toSet
   }
 
-  // Leaves the instance without a state. A history then starts again after an entry without events.
+  // An empty history entry separates a deleted instance from later uses of the same id.
   private def reset(id: String, version: Long): Write =
     if (formats.evolution.isEmpty) Write.change(keyOf(id), version, "")
     else append(id, version, Records.batch.encode(Batch(clock(), Vector.empty)))
 
-  // Adds an entry to a history. Its head has the version of the last one.
   private def append(id: String, version: Long, batch: String): Write =
     Write.change(keyOf(id), version, id) ++ Write(put = Map(Key(Keys.history(name, id), Keys.entry(version + 1)) -> batch))
 
@@ -202,7 +188,7 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
     val snapshot = Records.snapshot.decode(row.text)
     for {
       json  <- snapshot.state
-      // It fails when the type of the state has changed too much. The whole history then gives the state.
+      // If a schema change makes the snapshot unreadable, replay the entire history.
       state <- Try(formats.state.decode(json)).toOption
     } yield Instance(snapshot.position, state)
   }
@@ -221,7 +207,6 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
       } finally saves.remove(id): Unit
     }
 
-  // Only decodes the stored state if it isn't the cached one.
   private def readLatest(id: String): Current = {
     val cached  = cache.get(id)
     def first   = Instance(0L, aggregate.initial, isNew = true)
@@ -262,8 +247,7 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
     remember(id, current)
   }
 
-  // Also reads the views that were added lately, at the same time. A write that expects this version then conflicts if one
-  // of the views that it doesn't know has read the state since.
+  // Read the additions and state together so a write conflicts if a new view starts reading this state.
   private def readState(id: String, others: Key*): Map[Key, Row] = {
     val saved = store.get(Set(keyOf(id), additionsKey) ++ others)
     saved.get(additionsKey).foreach { row =>
@@ -278,8 +262,7 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
       case _                         => new Member(id, text, readLatest(text), now, isRead = true)
     }
 
-  // An instance while commands are decided on it, all at the time `now`. `isRead` tells whether its first state was read
-  // for them, or is one that the runtime kept.
+  // `isRead` distinguishes a fresh store read from a decision based on a cached state.
   final class Member(val id: aggregate.Id, at: String, first: Current, now: Instant, val isRead: Boolean) extends aggregate.RuntimeInstance {
     val key: Key               = keyOf(at)
     var state: aggregate.State = first.state
@@ -300,7 +283,7 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
 
     def renew(now: Instant): Member = new Member(id, at, cache.get(at).getOrElse(first), now, isRead = false)
 
-    // The commands that it schedules, which it then doesn't save.
+    // Move newly scheduled commands into the current task to avoid delivering them twice.
     def withdraw(): Vector[Deadline] = {
       val all = deadlines
       deadlines = Vector.empty
@@ -309,17 +292,15 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
 
     def version: Long = first.version
 
-    // A store can't check that a row is still missing. A state that is only in a table of the application could be deleted
-    // meanwhile, which changes the guard.
+    // An application row may disappear before it has a store version. Its guard detects that deletion.
     def check: Write =
       if (version > 0) Write(expect = Map(key -> version))
       else if (first.isNew) Write.Nothing
       else Write.change(guardOf(at), first.guard, "")
 
-    // By reference, since two equal states can still differ, such as maps in another order.
+    // Equal states can still differ in iteration order, so compare references.
     private def isChanged: Boolean = events.nonEmpty || (state.asInstanceOf[AnyRef] ne first.state.asInstanceOf[AnyRef])
 
-    // Once its changes are saved.
     def keep(): Unit =
       remember(
         at,
@@ -329,10 +310,8 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
 
     def changesNothing: Boolean = !isChanged && deadlines.isEmpty
 
-    // Unless it `isAlone`, a new instance that doesn't change is saved without a state, so that the others only change if it
-    // is still new. A state that is only in a table of the application is then saved as it is.
+    // For a multi-instance write, record unchanged new instances too. The store can only check absence on creation.
     def changes(isAlone: Boolean): Write = {
-      // Tests run the tasks in this order.
       val plans  = deliver(at)(deadlines)
       val extras = if (deadlines.isEmpty) plans else plans ++ guard(at)
       if (isChanged || (version == 0 && !isAlone && !first.isNew)) save(plans)
@@ -343,26 +322,24 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
     private def save(plans: Write): Write = {
       val eventTexts   = events.map(formats.event.encode)
       val entry        = Keys.entry(version + 1)
-      // Lazy, since they are only needed for a history or a view, and then shared by all of them.
       lazy val batch   = Records.batch.encode(Batch(now.toEpochMilli, eventTexts))
       lazy val whole   = {
         val before = Option.when(formats.evolution.isEmpty && !first.isNew)(Before(rank, formats.state.encode(first.state)))
         Records.batch.encode(Batch(now.toEpochMilli, eventTexts, before))
       }
-      // Decoded again, since a codec can read an event back as a different one, and the views and the policies get the
-      // decoded one.
+      // Match the decoded event because subscribers see the result of a codec round trip.
       lazy val decoded = eventTexts.map(text => (text, Decider.attempt((formats.id.decode(at), formats.event.decode(text)))))
 
-      // If the check fails, the event is delivered all the same, so that the failure is logged in the background.
+      // Deliver on a failed match check so the background task can report the error.
       def textsFor(matches: ((aggregate.Id, aggregate.Event)) => Boolean): Iterator[String]^{matches} = decoded.iterator.collect {
         case (text, event) if event.flatMap(event => Decider.attempt(matches(event))).getOrElse(true) => text
       }
 
-      // The one of a view that was removed since can stay there forever.
+      // A removed view may leave its addition behind indefinitely.
       val recent = additions.get.tasks.filter(one => folds.exists(_.task.names == one.task) || now.toEpochMilli - one.time < 2.hours.toMillis)
 
       val deliveries =
-        // They get every change, so that they know which instances are new.
+        // New views need every change to distinguish new instances from existing ones.
         recent.map(one => Task.delivery(one.task, at, entry, Vector(whole))) ++
           folds
             .filter(view => !recent.exists(_.task == view.task.names) && textsFor(view.matches(_, now)).nonEmpty)

@@ -18,7 +18,7 @@ import puredomain.internal.{Call, Deadline}
 import puredomain.internal.Members
 import puredomain.testkit.{explore, Exploration, Sample}
 
-// Goes through the states breadth first in each step, so that the first failure of a step is its shortest.
+// Breadth-first search finds a shortest failing sequence within each search.
 object Explorer {
   // How many commands several threads send at most before the limit of states is checked.
   private val maxBatch = 1 << 18
@@ -44,7 +44,6 @@ object Explorer {
     val onSteps    = invariants.filterNot(_.isOnState)
     val moves      = machine.toList.flatMap(_.graph.transitions.flatMap(t => t.to.map((t.from, t.command, _)))).distinct
     val kinds      = if (machine.isEmpty) commands.values.map(kindOf).distinct else Nil
-    // The transitions of a machine not taken yet, or else the commands not accepted yet. Several threads remove them.
     val missed     = ConcurrentHashMap.newKeySet[(String, String, String) | (Class[?], String)]()
     moves.foreach(missed.add)
     kinds.foreach(missed.add)
@@ -80,9 +79,7 @@ object Explorer {
       def problem(what: String, cause: Option[Throwable], from: Path[aggregate.State], last: String): () -> Problem =
         () => Problem(what, cause, from.steps.map(path => s"${show((path.order % sends.length).toInt)} → ${path.state}") :+ last)
 
-      // Sends each command to the state of `from`, and returns the paths that are the first to a state so far, or the first
-      // failure. `start` is the order of the first command. The commands share what a decision reads and writes, since
-      // allocating it for each one takes longer than most decisions.
+      // Reuse decision inputs and writers because allocating them costs more than most decisions.
       def follow(from: Path[aggregate.State], start: Long): Either[() -> Problem, List[Path[aggregate.State]]] = boundary {
         val firsts    = mutable.ListBuffer.empty[Path[aggregate.State]]
         var send      = 0
@@ -133,8 +130,8 @@ object Explorer {
         val next = Vector.newBuilder[Path[aggregate.State]]
         var done = 0
         while (done < frontier.size && isComplete) {
-          // A batch is smaller near the limit, so that it goes at most 1% over it, or by the commands sent to one state. It
-          // doesn't depend on the machine, so that the reports don't either.
+          // Use smaller batches near the limit to bound overshoot. A fixed batch policy keeps reports reproducible
+          // across machines.
           val batch   = (limit - seen.size).max(limit / 100).min(maxBatch)
           val paths   = frontier.slice(done, done + (batch / sends.length).max(1))
           val start   = order
@@ -179,20 +176,18 @@ object Explorer {
 
   def show(context: Any, command: Any): String = s"${Some(context).filterNot(_ == ()).fold("")(c => s"$c: ")}$command"
 
-  // The commands that lead to a state. `order` is the rank of the last one among all those that the exploration sends,
-  // which also tells the command. A path is an entry of `Paths` itself, since an exploration keeps millions of them:
-  // `next` is another one of the same bucket, and `parent` and `next` are null when there is none.
+  // The final command's order identifies the path and the command. Each path doubles as a hash bucket entry to save
+  // space across millions of states.
   final private class Path[S](val state: S, val parent: Path[S], val order: Long, val hash: Int) {
     var next: Path[S] = null
     // Whether a path of a lower order leads to the same state. It is only read once all the threads are done.
     var isReplaced    = false
 
-    // The path to each state on the way, without the initial one.
     def steps: List[Path[S]] = List.unfold(this)(path => Option.when(path.parent != null)((path, path.parent))).reverse
   }
 
-  // A hash table of the first path to each state. Several threads add to it at once, and the path of the lowest order wins,
-  // whichever thread comes first. Equal states can differ, such as in the order of a map, so each path has its own.
+  // The lowest command order wins regardless of thread scheduling. Keep each path's own state because equal maps can
+  // iterate differently.
   final private class Paths[S](initial: S) {
     val root          = new Path[S](initial, null, -1, initial.hashCode)
     private var table = new AtomicReferenceArray[Path[S]](1 << 16)
@@ -205,7 +200,6 @@ object Explorer {
 
     def states: Iterator[S] = Iterator.range(0, table.length).flatMap(entries).filterNot(_.isReplaced).map(_.state)
 
-    // Returns nothing if a path of a lower order already leads to `state`.
     def add(state: S, parent: Path[S], order: Long): Option[Path[S]] = {
       val hash  = state.hashCode
       val index = bucket(hash)
@@ -228,8 +222,7 @@ object Explorer {
       tryAdd()
     }
 
-    // Counts the states that `added` lead to, without the paths that a lower order has replaced since. No thread adds
-    // paths meanwhile, so the table can grow.
+    // Resize only after all writers finish and count only paths that survived replacement.
     def keep(added: IndexedSeq[List[Path[S]]]): Vector[Path[S]] = {
       val kept = inParallel(added.size)(i => added(i).filterNot(_.isReplaced)).iterator.flatten.toVector
       count += kept.size
@@ -258,8 +251,7 @@ object Explorer {
     private def bucket(hash: Int): Int                 = (hash ^ (hash >>> 16)) & (table.length - 1)
   }
 
-  // What PureLogic throws when a command is rejected. An exploration rejects millions of commands and ignores why, so it
-  // throws the same one each time.
+  // Exploration ignores rejection details and can reject millions of commands, so reuse the same throwable.
   private val rejection: Throwable =
     try boundary.break(())(using new boundary.Label[Unit])
     catch { case break: boundary.Break[?] => break }
@@ -289,7 +281,6 @@ object Explorer {
     def explore(aggregate: Term): Expr[Exploration] = aggregate.tpe.asType match {
       case '[d] => '{ ${ aggregate.asExprOf[d & Decider] }.explore($maxStates) }
     }
-    // Transactions are only sent.
     Expr.ofList(members.filter(_.termRef <:< TypeRepr.of[Decider]).map(a => explore(Ref(a))))
   }
 }

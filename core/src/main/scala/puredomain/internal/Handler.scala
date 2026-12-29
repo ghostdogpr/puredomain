@@ -2,9 +2,6 @@ package puredomain.internal
 
 import scala.language.experimental.safe
 
-/**
-  * What handles the commands of a model: an aggregate or a transaction.
-  */
 trait Handler extends caps.Pure {
   type Id
   type Context

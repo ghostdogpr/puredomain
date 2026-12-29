@@ -5,11 +5,8 @@ import scala.language.experimental.safe
 import puredomain.internal.Handler
 
 /**
-  * A command for one instance of `G`, or for the transaction `G`, which replies an `A` or is rejected with an `E`. An
-  * aggregate builds it from an id and a command, and a runtime sends it:
-  * {{{
-  * shop.send(Order(order, CheckOut), ann)
-  * }}}
+  * A command for an aggregate instance or a transaction. Pass it to `send` to get a reply of type `A` or a rejection
+  * of type `E`.
   */
 final class Request[+G <: Handler, +E, +A] private[puredomain] (
   val aggregate: G

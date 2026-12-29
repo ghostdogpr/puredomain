@@ -2,8 +2,6 @@ package app
 
 import puredomain.*
 
-// An aggregate that fails when it divides by 0. One of its views fails on the events of "bad", and on those of "broken"
-// with an error that isn't an exception.
 object Fault extends Aggregate[String, Unit] {
   final case class State(results: List[Int]) {
     def add(result: Int): State = copy(results :+ result)
@@ -15,13 +13,9 @@ object Fault extends Aggregate[String, Unit] {
 
   enum Command[+E, +A] {
     case Divide(by: Int) extends Command[Nothing, Int]
-    // Fails when there is no result, and changes nothing.
     case Average         extends Command[Nothing, Int]
-    // Fails when there is already a result.
     case First(by: Int)  extends Command[Nothing, Int]
-    // Divides by the number of results, and fails when there is none.
     case Share           extends Command[Nothing, Int]
-    // Schedules a share, and then a division by 4.
     case ShareLater      extends Command[Nothing, Unit]
   }
 

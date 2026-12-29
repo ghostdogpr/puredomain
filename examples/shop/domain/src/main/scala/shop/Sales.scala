@@ -2,7 +2,6 @@ package shop
 
 import puredomain.*
 
-// For each item, how many are reserved by orders that aren't paid yet, and how many were sold.
 object Sales extends View[Sku, Sales.Item] {
   final case class Item(reserved: Int, sold: Int) {
     def reserve(quantity: Int): Item =

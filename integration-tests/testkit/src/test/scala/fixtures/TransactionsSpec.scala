@@ -45,7 +45,6 @@ class TransactionsSpec extends munit.FunSuite {
   test("an id gives the same instance each time, which has the changes of the earlier commands") {
     val runtime = newBank(balance = 10)
     assertEquals(runtime.send(Share(5, List(ann, bob, ann))), Right(List(15, 5, 20)))
-    // The instance is still the one that the store has, whatever the number of commands.
     assertEquals(runtime.send(Account(ann, Account.Command.Withdraw(20))), Right(0))
   }
 
@@ -84,7 +83,6 @@ class TransactionsSpec extends munit.FunSuite {
     val reuse   = intercept[IdReuse](runtime.send(Transfer(ann, bob, 5), id = "2"))
     assertEquals(reuse, IdReuse("Transfer", "", "2"))
     assertEquals(reuse.getMessage, "The id 2 was already used on Transfer, for another command or with another context.")
-    // An id is only that of one transaction or instance.
     assertEquals(runtime.send(Share(1, List(ann)), id = "2"), Right(List(107)))
     assertEquals(runtime.state(Account, bob).balance, 4)
   }

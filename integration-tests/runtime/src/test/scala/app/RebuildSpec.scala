@@ -63,7 +63,6 @@ abstract class RebuildSpec extends RuntimeSuite {
       earn(before, other, 1 to 120)
     }
     val stores  = List.fill(4)(store.node())
-    // The rebuild and the commands start at the same time.
     val gate    = new Gate
     stores.foreach(_.before = { case Call.Take => gate.pass() })
     val nodes   = stores.map(Runtime(Newer.Model, _))
@@ -97,7 +96,6 @@ abstract class RebuildSpec extends RuntimeSuite {
         eventually(sender.read(Earnings("ann")), 1)
         earn(sender, "ann", 2 to 2)
         gate.open()
-        // This is before the end of the late runtime's lease.
         eventually(sender.read(Earnings("ann")), 3)
       }
     }
@@ -174,7 +172,6 @@ object RebuildSpec {
   val NoView = Model(Points)
   val First  = Model(Points)(Earnings)
 
-  // A version of `Earnings` that keeps each change, and lists who earned points in the key `all`.
   object Newer {
     object Earnings extends View[String, List[String]] {
       override val version = 2
@@ -196,7 +193,6 @@ object RebuildSpec {
     val on = from(Points) { case (member, Points.Event.Earned(points)) => at((member, eventId))(_ + points) }
   }
 
-  // The points of the members of each team, such as `red/ann`.
   object Teams extends View[String, Int] {
     def initial = 0
 

@@ -22,7 +22,6 @@ object Transfer extends Transaction(Account) {
   }
 }
 
-// Deposits the same amount in each account, and returns the balances.
 object Share extends Transaction(Account) {
   case class Command(amount: Int, accounts: List[AccountId])
 
@@ -43,7 +42,6 @@ object Total extends Transaction(Account) {
 
 val Banking = Model(Account, Transfer, Share, Total)
 
-// Pays each refund from the account of the bank, and tells the customer.
 object Payback extends Policy(Transfer, Notices) {
   val bank = AccountId("bank")
 
@@ -59,8 +57,7 @@ object Payback extends Policy(Transfer, Notices) {
 
 val Paying = Model(Refund, Account, Transfer)(Payback)
 
-// Pays half of the balance, then spends as many points as what is left. It requests the seat first, so that a rejection
-// of the others undoes it.
+// Request the seat first to test that a later rejection undoes the booking.
 object Outing extends Transaction(Booking, Account, Points) {
   case class Command(booking: String, customer: String, seat: Int)
 
