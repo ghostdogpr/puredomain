@@ -14,7 +14,7 @@ Yes. An aggregate or state machine can [start from existing rows](./postgres.md#
 
 ## Do I need event sourcing to use a view?
 
-No. A regular `Aggregate` can emit events and [fill a new view](./events-and-views.md#adding-or-changing-a-view) from current state. Choose [event sourcing](./event-sourcing.md) if you'll need to replay past events, for example to count sales by month when the state has no sale dates.
+No. A regular `Aggregate` can emit events and [fill a new view](./views.md#adding-or-changing-a-view) from current state. Choose [event sourcing](./event-sourcing.md) if you'll need to replay past events, for example to count sales by month when the state has no sale dates.
 
 ## Can I change two aggregates together?
 
@@ -24,7 +24,7 @@ Yes. Use a [transaction](./transactions.md) to change several instances together
 
 In an application, `send` waits for the command's changes to be saved. Policies and views run in the background. Right after checkout, a [query](./aggregates.md#queries) sees the order, but the customer's list of orders may still be catching up.
 
-In tests, [`TestRuntime.send`](./testing.md#following-a-command-through-the-model) finishes all work due now before returning.
+In tests, [`TestRuntime.send`](./test-runtime.md#following-a-command-through-the-model) finishes all work due now before returning.
 
 ## Does a command id prevent duplicate payments?
 
@@ -34,4 +34,4 @@ In the payment implementation, pass the `key` field of the [`CallKey`](./policie
 
 ## What is the difference between PureDomain and PureLogic?
 
-[PureLogic](https://ghostdogpr.github.io/purelogic/) provides operations such as `ensure` and `update` for pure business logic in direct style. PureDomain builds on those operations to [model a business](./why-puredomain.md), test its rules and run it with persistent storage.
+[PureLogic](https://ghostdogpr.github.io/purelogic/) provides operations such as `ensure` and `update` for pure business logic in direct style. PureDomain builds on those operations to [model a business](./core-concepts.md), test its rules and run it with persistent storage.

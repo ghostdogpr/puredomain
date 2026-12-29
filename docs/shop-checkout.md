@@ -117,7 +117,7 @@ Repeat Bob's checkout with the [same idempotency key](./runtime.md#retrying-a-re
 
 ## Count the sales
 
-The [`Sales` view](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/domain/src/main/scala/shop/Sales.scala) counts boxes as `Inventory` reserves and sells them. Once the [view catches up](./events-and-views.md#reading-a-view), you should see one sale and no outstanding reservations.
+The [`Sales` view](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/domain/src/main/scala/shop/Sales.scala) counts boxes as `Inventory` reserves and sells them. Once the [view catches up](./views.md#reading-a-view), you should see one sale and no outstanding reservations.
 
 ```sh
 curl localhost:8080/items/tea/sales -H 'Customer: warehouse'
@@ -137,7 +137,7 @@ What if Ann and Bob check out at the same time? [Concurrent commands](./runtime.
 
 [`ShopStories.scala`](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/domain/src/test/scala/shop/ShopStories.scala) takes Bob's order a step further. What if the shop has already reserved his tea when it discovers there aren't enough mugs? The test checks that the tea goes back into stock.
 
-You can run the shop's [tests](./testing.md) without Postgres or either server.
+You can run the shop's [tests](./test-runtime.md) without Postgres or either server.
 
 ```sh
 sbt shopDomain/test

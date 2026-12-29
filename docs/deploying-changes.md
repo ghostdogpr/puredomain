@@ -57,7 +57,7 @@ Check data the application might read long after startup, including old commands
 | Current state | Load an existing instance and send a command. A new `initial` applies to instances without saved state. |
 | Event history and snapshot | Compare the state after loading a snapshot and later events with a full replay from `initial`. |
 | [Command outcomes](./runtime.md#retrying-a-request) | Retry both accepted and rejected requests. Renaming a rejection type breaks lookup by type name. |
-| View values | Read existing values or [rebuild the view](./events-and-views.md#adding-or-changing-a-view) from history or `fill`. |
+| View values | Read existing values or [rebuild the view](./views.md#adding-or-changing-a-view) from history or `fill`. |
 | [Deadlines](./time-and-deadlines.md#when-the-deadline-arrives) | Decode the command and context. The version that runs the command decides its outcome. |
 | Policy retries and [dead letters](./policies.md#dead-letters) | Handle the old event with [stable call keys](./policies.md#keeping-keys-stable). Repeat commands in the same order for each instance or transaction, with their original contexts. |
 
@@ -85,7 +85,7 @@ Test this in both directions. Have the new version load an old order. Then have 
 
 ### Views
 
-When you add a view or raise its version, [stop the old servers within an hour](./events-and-views.md#while-the-view-is-being-built). Wait until the new version can answer reads before directing those requests to it.
+When you add a view or raise its version, [stop the old servers within an hour](./views.md#while-the-view-is-being-built). Wait until the new version can answer reads before directing those requests to it.
 
 For sources without a history, old servers running this version of PureDomain pass events to the new view during that hour, even if their model doesn't include it. For event-sourced aggregates, the new view can catch up from the history.
 

@@ -64,7 +64,7 @@ For a decision that depends on stock, check it in the command that reserves it. 
 
 PureDomain saves the new counts and the view's progress together. If the runtime crashes and retries an update, the same sale still counts only once.
 
-In a [test](./testing.md#following-a-command-through-the-model), you can assert the counts immediately after `send`.
+In a [test](./test-runtime.md#following-a-command-through-the-model), you can assert the counts immediately after `send`.
 
 ## Choosing keys and sources
 

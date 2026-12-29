@@ -49,7 +49,7 @@ Each command commits independently, even inside a single `Abort` block. To chang
 
 ## Reading the result
 
-Use a [query](./aggregates.md#queries) to ask the order for its current status. To see how many boxes the shop has sold across all orders, [read the view](./events-and-views.md#reading-a-view).
+Use a [query](./aggregates.md#queries) to ask the order for its current status. To see how many boxes the shop has sold across all orders, [read the view](./views.md#reading-a-view).
 
 ```scala ignore
 val status = Abort { shop.query(Order.status(order), ann) }
@@ -102,7 +102,7 @@ The direct runtime throws a `RuntimeFailure` when it can't complete an operation
 | `StoreFailure` | The store couldn't confirm the operation. Only retry a command automatically if you sent it with an id. |
 | `CodecFailure` | Check the value and its [JSON format](./deploying-changes.md#testing-stored-values). The runtime couldn't write or read it, or the store refused it. |
 | `IdReuse` | The command id [was already used](#retrying-a-request) for another command or context. If your server takes the id from its clients, answer with HTTP status 422. |
-| `RebuildInProgress` | [The view is being built](./events-and-views.md#while-the-view-is-being-built). Retry the read later. |
+| `RebuildInProgress` | [The view is being built](./views.md#while-the-view-is-being-built). Retry the read later. |
 
 ::: warning Retrying after a store failure
 The store may have saved the command before the connection failed. If you supplied an id, retry with the same command, context and id [while the store keeps the outcome](#retrying-a-request). Without an id, retrying `AddItem` can add the same boxes twice.
@@ -116,7 +116,7 @@ Exceptions thrown by your command or query reach the caller unchanged. For failu
 
 `shop.lag(Fulfillment)` returns the age of the oldest event the policy hasn't finished handling. You can report this duration to your existing monitoring tool and set an alert, for example when the delay exceeds three minutes.
 
-`shop.lag(Sales)` measures the same delay for the view. It doesn't track the [initial build](./events-and-views.md#while-the-view-is-being-built).
+`shop.lag(Sales)` measures the same delay for the view. It doesn't track the [initial build](./views.md#while-the-view-is-being-built).
 
 For an aggregate, `lag` measures how late its [scheduled commands](./time-and-deadlines.md#scheduling-a-command) are. If two cancellations are 10 and 40 seconds late, `shop.lag(Order)` returns 40 seconds.
 
@@ -130,14 +130,14 @@ To remove a customer's contact details from a `Profile` aggregate, call `shop.de
 | --- | --- |
 | State, event history and [snapshot](./event-sourcing.md#snapshots) | The runtime removes them. The next request starts from `initial`. |
 | Scheduled commands, [dead letters](./policies.md#dead-letters) and saved command outcomes for this instance | The runtime removes them too. Transaction outcomes remain until they expire. |
-| Views | Views finish processing the instance, including any pending `fill`, and keep their values. A [new or rebuilt view](./events-and-views.md#adding-or-changing-a-view) gets nothing from the deleted instance. |
+| Views | Views finish processing the instance, including any pending `fill`, and keep their values. A [new or rebuilt view](./views.md#adding-or-changing-a-view) gets nothing from the deleted instance. |
 | Policies | The runtime drops pending events. A policy already running can still make an external call. |
 
 ::: warning The instance id stays in the store
 Keep personal data out of ids and [events](./aggregates.md#emitting-events). Other instances' dead letters can still contain events or commands about Ann.
 :::
 
-`Runtime` and [`TestRuntime`](./testing.md#testing-a-retry) return once deletion finishes. On [`ZioRuntime`](#zio), the effect succeeds at that point. If deletion fails, call `delete` again.
+`Runtime` and [`TestRuntime`](./test-runtime.md#testing-a-retry) return once deletion finishes. On [`ZioRuntime`](#zio), the effect succeeds at that point. If deletion fails, call `delete` again.
 
 ### Clearing a view before deletion
 

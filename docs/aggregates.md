@@ -57,7 +57,7 @@ def initial: State = State(None, Map.empty, Status.Open)
 An order starts open. Adding the first item assigns the order to a customer. The order calculates the total from its items and prices.
 
 ::: tip What if the state keeps growing?
-A tennis club that keeps every booking in one instance rewrites the entire list each time someone books. Split bookings by [lesson](./modelling.md#choose-the-aggregate). If you only need to know how many places remain, keep a count. If you need the full booking history, [event sourcing](./event-sourcing.md) lets you keep just the current bookings in `State` and replay past events.
+A tennis club that keeps every booking in one instance rewrites the entire list each time someone books. Split bookings by [lesson](./lesson-bookings.md#choose-the-aggregate). If you only need to know how many places remain, keep a count. If you need the full booking history, [event sourcing](./event-sourcing.md) lets you keep just the current bookings in `State` and replay past events.
 :::
 
 ## Commands and replies
@@ -170,7 +170,7 @@ A caller asks for the status with `shop.query(Order.status(order), ann)`. The qu
 
 A query sees the results of commands that have already returned, even on another server sharing the store. Another command can still arrive between the query and the caller's next request. Even if a query just returned `Status.Open`, `AddItem` has to check again.
 
-For a different way to look up the data, such as listing every order placed by one customer, use a [view](./events-and-views.md#listing-the-keys-of-a-view).
+For a different way to look up the data, such as listing every order placed by one customer, use a [view](./views.md#listing-the-keys-of-a-view).
 
 ## Emitting events
 
@@ -190,7 +190,7 @@ A command can call `emit` zero or more times. At checkout, `Order` emits one eve
 emit(Event.Placed(context, state.quantities, state.total))
 ```
 
-[Views](./events-and-views.md) and [policies](./policies.md) receive the instance id and the event. Include the facts they need from the state and context. The `Orders` view uses the customer in `Placed` to add the order to that customer's list. The `Fulfillment` policy needs the quantities to reserve stock and the total to charge the customer.
+[Views](./views.md) and [policies](./policies.md) receive the instance id and the event. Include the facts they need from the state and context. The `Orders` view uses the customer in `Placed` to add the order to that customer's list. The `Fulfillment` policy needs the quantities to reserve stock and the total to charge the customer.
 
 ::: tip Keep personal data out of events
 Store details such as email addresses in a separate profile and refer to the customer by id in events. You can then [delete the profile](./runtime.md#deleting-an-instance) and keep the amounts in the payment history.

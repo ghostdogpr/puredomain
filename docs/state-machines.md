@@ -167,6 +167,6 @@ These checks cover the structure of the machine. To test the rules inside the tr
 
 ## Diagrams
 
-To generate the diagram at the top of this page, call `Delivery.mermaid`. It returns Mermaid text. The [shop README](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/README.md#delivery-diagram) shows how GitHub renders it. A model has [a diagram too](./why-puredomain.md#how-the-parts-fit-together).
+To generate the diagram at the top of this page, call `Delivery.mermaid`. It returns Mermaid text. The [shop README](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/README.md#delivery-diagram) shows how GitHub renders it. A model has [a diagram too](./core-concepts.md#how-the-parts-fit-together).
 
 The diagram shows the commands that can change the state, with their guards. It doesn't guarantee that a guard will ever match or that a command will pass every check.

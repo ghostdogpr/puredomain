@@ -1,6 +1,6 @@
 # Event sourcing
 
-An event-sourced [aggregate](./aggregates.md) keeps the events that led to its current state. In the [shop](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/domain/src/main/scala/shop/Inventory.scala), `Inventory` knows how many boxes of tea are available and which orders have reservations. To count every box sold since the shop opened, a new [sales view](./events-and-views.md#adding-or-changing-a-view) can replay the inventory's history.
+An event-sourced [aggregate](./aggregates.md) keeps the events that led to its current state. In the [shop](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/domain/src/main/scala/shop/Inventory.scala), `Inventory` knows how many boxes of tea are available and which orders have reservations. To count every box sold since the shop opened, a new [sales view](./views.md#adding-or-changing-a-view) can replay the inventory's history.
 
 Use `EventSourced` when you need that history. A regular `Aggregate` can also emit events for views and policies.
 

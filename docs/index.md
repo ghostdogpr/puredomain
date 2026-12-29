@@ -11,7 +11,7 @@ hero:
   actions:
     - theme: brand
       text: Core concepts
-      link: /why-puredomain
+      link: /core-concepts
     - theme: alt
       text: GitHub
       link: https://github.com/ghostdogpr/puredomain
@@ -19,7 +19,7 @@ hero:
 features:
   - title: Readable by humans
     details: You write concise, expressive code that reads like your business rules. PureDomain handles storage and concurrency.
-    link: /why-puredomain#what-does-a-command-do
+    link: /core-concepts#what-does-a-command-do
   - title: Constrained for agents
     details: A small set of operations and strict compiler checks leave agents fewer ways to implement a feature incorrectly.
     link: /aggregates#commands-and-replies

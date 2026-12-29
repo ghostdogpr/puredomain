@@ -2,7 +2,7 @@
 
 PureDomain is a Scala 3 library for writing, testing and running business rules. You describe the decisions your application makes. The **runtime** stores the results and coordinates concurrent requests.
 
-Consider an [online shop](./shop.md) with one box of tea left. Ann and Bob both put it in their baskets and check out. Both get receipts. Only one can buy the tea.
+Consider an [online shop](./shop-checkout.md) with one box of tea left. Ann and Bob both put it in their baskets and check out. Both get receipts. Only one can buy the tea.
 
 ## Who decides?
 
@@ -44,7 +44,7 @@ The runtime saves the changes and pending work together. The receipt confirms th
 
 Two parts of the shop react to `Placed` in the background.
 
-- A [view](./events-and-views.md) keeps data ready for a particular lookup. `Orders` adds the order to the customer's list.
+- A [view](./views.md) keeps data ready for a particular lookup. `Orders` adds the order to the customer's list.
 - A [policy](./policies.md) takes action. `Fulfillment` asks inventory to reserve the items. If it succeeds, it calls the bank through `Payments`, a **capability** the application implements.
 
 For Ann, the policy records payment. For Bob, it cancels the order because the tea is out of stock. A [query](./aggregates.md#queries) reads the current status of one order without changing it. The customer's list can take a moment to catch up.
@@ -65,7 +65,7 @@ You can start with a single aggregate, such as `Model(Order)`. Scala's safe mode
 
 ## How does the application use the model?
 
-PureDomain runs inside your application. You choose a store and the [runtime](./runtime.md) loads and saves the data for you. You can test the same model [in memory](./testing.md).
+PureDomain runs inside your application. You choose a store and the [runtime](./runtime.md) loads and saves the data for you. You can test the same model [in memory](./test-runtime.md).
 
 You decide how clients interact with the model. The shop's [HTTP endpoint](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/app/direct/src/main/scala/shop/app/ShopRoutes.scala) turns a checkout request into a `CheckOut` command and sends the receipt back as JSON. A command-line tool could send the same command and print the receipt.
 
@@ -81,4 +81,4 @@ onCommand("a paid order never changes") {
 
 In a test, `Shop.check()` tries sample command sequences on each aggregate. If it finds a violation, it shows the steps that led to it.
 
-[Build a bank account](./getting-started.md) to try one aggregate and check that its balance never goes negative. To see the whole shop in action, [run Ann and Bob's checkout](./shop.md).
+[Build a bank account](./getting-started.md) to try one aggregate and check that its balance never goes negative. To see the whole shop in action, [run Ann and Bob's checkout](./shop-checkout.md).

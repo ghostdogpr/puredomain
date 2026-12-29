@@ -35,7 +35,7 @@ The [example shop](https://github.com/ghostdogpr/puredomain/tree/main/examples/s
 | Directory | What to put there |
 | --- | --- |
 | `domain/src/main/scala` | The aggregates, views, policies, capability traits such as `Payments` and the `Shop` model. |
-| `domain/src/test/scala` | [Tests](./testing.md), fake services and [samples for `check`](./invariants.md#choosing-samples). |
+| `domain/src/test/scala` | [Tests](./test-runtime.md), fake services and [samples for `check`](./invariants.md#choosing-samples). |
 | `app/src/main/scala` | The implementation of `Payments`, the store, the runtime and the server that handles requests. |
 
 Safe mode applies to every main source file in `domain`, so you can omit `import scala.language.experimental.safe` from those files. Tests can use mutable fakes.
@@ -53,7 +53,7 @@ val Shop = Model(Inventory, Order, Delivery)(Sales, Orders, Fulfillment)
 type Shop = Shop.type
 ```
 
-Let Scala infer the [model's type](./why-puredomain.md#how-the-parts-fit-together) so the compiler can check which objects the runtime can use. The type alias lets you write `Runtime[Shop]` in method signatures.
+Let Scala infer the [model's type](./core-concepts.md#how-the-parts-fit-together) so the compiler can check which objects the runtime can use. The type alias lets you write `Runtime[Shop]` in method signatures.
 
 ## Choosing the application dependencies
 

@@ -85,7 +85,7 @@ Ann's `Book(Solo)` returns `1` and emits `Booked`. Ben's `Book(Pair)` fails the 
 
 ## List a member's lessons
 
-Ann wants to see all her lessons. The club stores bookings by lesson, so we need a [view](./events-and-views.md) keyed by member. Save this as `MyLessons.scala`.
+Ann wants to see all her lessons. The club stores bookings by lesson, so we need a [view](./views.md) keyed by member. Save this as `MyLessons.scala`.
 
 ```scala [MyLessons.scala]
 import scala.language.experimental.safe
@@ -187,7 +187,7 @@ Run both tests.
 scala test .
 ```
 
-Both should pass. [TestRuntime](./testing.md#following-a-command-through-the-model) processes the events before `send` returns, so the test can read the view and check the emails immediately. After Ann cancels, Ben gets both places. Each member gets one confirmation.
+Both should pass. [TestRuntime](./test-runtime.md#following-a-command-through-the-model) processes the events before `send` returns, so the test can read the view and check the emails immediately. After Ann cancels, Ben gets both places. Each member gets one confirmation.
 
 ## Can we overbook a lesson?
 

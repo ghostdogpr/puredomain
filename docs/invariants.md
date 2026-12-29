@@ -30,7 +30,7 @@ override val invariants = List(
 )
 ```
 
-Suppose the shop reserved three boxes of tea for an order. `Sell` removes the reservation. If the `Sold` event says two boxes, the inventory still looks right, but the [sales view](./events-and-views.md#defining-a-view) counts only two. The event invariant catches the mistake.
+Suppose the shop reserved three boxes of tea for an order. `Sell` removes the reservation. If the `Sold` event says two boxes, the inventory still looks right, but the [sales view](./views.md#defining-a-view) counts only two. The event invariant catches the mistake.
 
 Each rule applies only to the cases it matches. If `Sell` emits nothing, `onEvent` has nothing to check. To require an event, check `events` in `onCommand`.
 
@@ -38,7 +38,7 @@ Both `onCommand` and `onEvent` can read `id`, `context`, `now` and all the `even
 
 ## Searching for a violation
 
-[`TestRuntime`](./testing.md#checking-invariants) checks the commands you send in a test. To have the testkit choose the commands and their order, call `check` on an aggregate or a model. Here's how the [shop's test](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/domain/src/test/scala/shop/ShopRules.scala) checks the whole model.
+[`TestRuntime`](./test-runtime.md#checking-invariants) checks the commands you send in a test. To have the testkit choose the commands and their order, call `check` on an aggregate or a model. Here's how the [shop's test](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/domain/src/test/scala/shop/ShopRules.scala) checks the whole model.
 
 ```scala ignore
 import puredomain.testkit.*
@@ -56,7 +56,7 @@ Starting from the initial state, `check` tries sample commands with sample conte
 
 To leave room for longer sequences, `check` runs up to three searches that try individual field values, then pairs, then all combinations. Each search tries at most 64 combinations per case class, such as `AddItem(sku, quantity, price)`.
 
-As soon as a search finds a violation, `check` stops exploring that aggregate and fails the test. The [failure report](./modelling.md#can-we-overbook-a-lesson) names the rule and shows the sequence that broke it. A later search might have found a shorter one. `check` also reports commands and invariants that throw.
+As soon as a search finds a violation, `check` stops exploring that aggregate and fails the test. The [failure report](./lesson-bookings.md#can-we-overbook-a-lesson) names the rule and shows the sequence that broke it. A later search might have found a shorter one. `check` also reports commands and invariants that throw.
 
 ## Reading the result
 

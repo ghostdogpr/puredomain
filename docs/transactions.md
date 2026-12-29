@@ -51,7 +51,7 @@ While the store [keeps the outcome](./runtime.md#retrying-a-request), retrying w
 
 ## Test both balances
 
-Add this test to `BankSpec`. [TestRuntime](./testing.md#sending-commands) checks the account's invariants after each accepted command. `Bank.check()` explores individual accounts and skips transactions.
+Add this test to `BankSpec`. [TestRuntime](./test-runtime.md#sending-commands) checks the account's invariants after each accepted command. `Bank.check()` explores individual accounts and skips transactions.
 
 ```scala ignore
 test("a rejected transfer leaves both balances unchanged") {

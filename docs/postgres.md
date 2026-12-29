@@ -41,7 +41,7 @@ Changing this argument doesn't move any data. If the store can't find a table wi
 
 ## Using your own tables
 
-`PostgresStore` keeps states and view values as JSON. If you want to list them in SQL or join them with other tables, you can keep an aggregate or a view in a table of your own instead. For example, the shop could keep its [`Sales` view](./events-and-views.md#defining-a-view) in this table.
+`PostgresStore` keeps states and view values as JSON. If you want to list them in SQL or join them with other tables, you can keep an aggregate or a view in a table of your own instead. For example, the shop could keep its [`Sales` view](./views.md#defining-a-view) in this table.
 
 ```sql
 CREATE TABLE sales (
@@ -93,7 +93,7 @@ object OrderTable extends Table(
 }
 ```
 
-You can't keep an `EventSourced` aggregate in your own table. Instead, define a view with the data you want to query and give it a table. When you [raise the version of a view](./events-and-views.md#adding-or-changing-a-view), give the new version another table.
+You can't keep an `EventSourced` aggregate in your own table. Instead, define a view with the data you want to query and give it a table. When you [raise the version of a view](./views.md#adding-or-changing-a-view), give the new version another table.
 
 When you [delete an instance](./runtime.md#deleting-an-instance), `Table.delete` writes `initial` to its row. Override it with a SQL `DELETE` if you need to remove the row.
 
@@ -106,7 +106,7 @@ If PureDomain has already saved states or values as JSON, they stay as JSON unti
 An `Aggregate` or a `StateMachine` starts from the rows that are already in its table, so you can use PureDomain with an `orders` table that your application already fills. Queries see these orders, and commands are decided on them. An order without a row starts at `initial`. If PureDomain has already saved an order as JSON, it uses that state, and overwrites the row when the state next changes.
 
 - Before you start the runtime, stop the code that wrote to the table. If this code changes an order between the moment PureDomain reads it and its first write, its change is lost.
-- Existing rows have no past events and no scheduled commands. For example, if an order in the [shop](./shop.md) was already placed, the payment policy doesn't run for it, and it isn't cancelled after 30 minutes.
-- To [fill a view](./events-and-views.md#adding-or-changing-a-view) from an aggregate's table, the runtime reads the rows of the `ids` that you give to its table. Rows PureDomain has never written come first in `oldest`, in the order of `ids`.
+- Existing rows have no past events and no scheduled commands. For example, if an order in the [shop](./shop-checkout.md) was already placed, the payment policy doesn't run for it, and it isn't cancelled after 30 minutes.
+- To [fill a view](./views.md#adding-or-changing-a-view) from an aggregate's table, the runtime reads the rows of the `ids` that you give to its table. Rows PureDomain has never written come first in `oldest`, in the order of `ids`.
 - A new view that reads the aggregate needs a `fill` if its table has rows. Without one, the runtime doesn't start.
 - The view's own table must be empty. The view ignores existing rows and overwrites them as it saves its values.

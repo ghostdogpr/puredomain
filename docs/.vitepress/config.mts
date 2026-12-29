@@ -24,7 +24,7 @@ export default defineConfig({
   themeConfig: {
     nav: [
       { text: 'Home', link: '/' },
-      { text: 'Documentation', link: '/why-puredomain' },
+      { text: 'Documentation', link: '/core-concepts' },
       { text: 'FAQ', link: '/faq' },
       { text: 'About', link: '/about' },
       { text: 'Scaladoc', link: 'https://javadoc.io/doc/com.github.ghostdogpr/puredomain-core_3/' },
@@ -36,7 +36,7 @@ export default defineConfig({
       {
         text: 'Documentation',
         items: [
-          { text: 'Core concepts', link: '/why-puredomain' },
+          { text: 'Core concepts', link: '/core-concepts' },
           { text: 'Getting started', link: '/getting-started' },
           { text: 'Project setup', link: '/project-setup' }
         ]
@@ -52,7 +52,7 @@ export default defineConfig({
               { text: 'State machines', link: '/state-machines' }
             ]
           },
-          { text: 'Views', link: '/events-and-views' },
+          { text: 'Views', link: '/views' },
           { text: 'Policies', link: '/policies' },
           { text: 'Time and deadlines', link: '/time-and-deadlines' },
           { text: 'Transactions', link: '/transactions' }
@@ -61,7 +61,7 @@ export default defineConfig({
       {
         text: 'Testing',
         items: [
-          { text: 'Test runtime', link: '/testing' },
+          { text: 'Test runtime', link: '/test-runtime' },
           { text: 'Invariants', link: '/invariants' }
         ]
       },
@@ -76,8 +76,8 @@ export default defineConfig({
       {
         text: 'Examples',
         items: [
-          { text: 'Shop checkout', link: '/shop' },
-          { text: 'Lesson bookings', link: '/modelling' },
+          { text: 'Shop checkout', link: '/shop-checkout' },
+          { text: 'Lesson bookings', link: '/lesson-bookings' },
           { text: 'Blackbird Air', link: 'https://github.com/ghostdogpr/puredomain/tree/main/examples/airport' }
         ]
       },

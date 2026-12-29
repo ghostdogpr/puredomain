@@ -34,7 +34,7 @@ Return outcomes the policy can act on as values. A declined card is a `Payment.D
 
 List the capabilities, aggregates and [transactions](./transactions.md) the policy can call in its header. The compiler rejects calls to anything else.
 
-As in a [view](./events-and-views.md#defining-a-view), `from` supplies the instance id and the event. `orElse` lets the same policy react to several aggregates. Here are the delivery cases in `Fulfillment`.
+As in a [view](./views.md#defining-a-view), `from` supplies the instance id and the event. `orElse` lets the same policy react to several aggregates. Here are the delivery cases in `Fulfillment`.
 
 ```scala
 object Fulfillment extends Policy(Payments, Inventory, Order, Delivery) {
@@ -117,9 +117,9 @@ Suppose the shop reserves the tea but runs out of mugs. The `Placed` case sends 
 
 ## Running a policy
 
-Register `Fulfillment` alongside the views in the [second argument list of `Model`](./why-puredomain.md#how-the-parts-fit-together). Include every aggregate and transaction the policy uses in the first list.
+Register `Fulfillment` alongside the views in the [second argument list of `Model`](./core-concepts.md#how-the-parts-fit-together). Include every aggregate and transaction the policy uses in the first list.
 
-Pass the payment implementation to `Runtime(Shop, store, BankPayments(bank))`. The runtime uses the first implementation it finds for each capability. Missing implementations or aggregates prevent startup. In tests, [supply a fake bank](./testing.md#setting-up-a-test).
+Pass the payment implementation to `Runtime(Shop, store, BankPayments(bank))`. The runtime uses the first implementation it finds for each capability. Missing implementations or aggregates prevent startup. In tests, [supply a fake bank](./test-runtime.md#setting-up-a-test).
 
 A new policy only receives events from runtimes that include it. It never replays past events automatically, even for an event-sourced aggregate. See [how to roll out a policy](./deploying-changes.md#background-work-during-a-rollout).
 
@@ -143,7 +143,9 @@ The default is ten attempts over about nine minutes, including the first call. T
 override val retries = Retries(attempts = 5, first = 1.second, max = 4.seconds)
 ```
 
-If the service might be offline overnight, use `Retries.default.copy(attempts = Int.MaxValue)`. This keeps the default delays and allows over two billion attempts per event. With a persistent store such as [Postgres](./postgres.md), the runtime resumes unfinished work after a crash. You don't need a separate queue or a retry loop around the capability call.
+If the service might be offline overnight, use `Retries.default.copy(attempts = Int.MaxValue)`. This allows over two billion attempts per event. The delay grows to ten minutes, so a payment can wait that long after the service recovers unless you set a lower `max`.
+
+With a persistent store such as [Postgres](./postgres.md), the runtime resumes unfinished work after a crash. You don't need a separate queue or a retry loop around the capability call.
 
 Later events from the same instance wait for the retry. The policy can still handle events from other instances. A slow service can occupy all the policy's workers, so put unrelated work that must continue during an outage in a separate policy.
 

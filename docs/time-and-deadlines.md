@@ -34,7 +34,7 @@ With `import puredomain.*`, you can write durations such as `30.minutes`, in sec
 
 The clock belongs to the server handling the request. Clocks on different servers can disagree, so timestamps alone can't tell you which of two commands ran first.
 
-A [view](./events-and-views.md#choosing-keys-and-sources) reads `time`, the `now` of the command that emitted the event. A [policy](./policies.md) has neither `now` nor `time`. If it needs to know when something happened, include that time in the event.
+A [view](./views.md#choosing-keys-and-sources) reads `time`, the `now` of the command that emitted the event. A [policy](./policies.md) has neither `now` nor `time`. If it needs to know when something happened, include that time in the event.
 
 ## Scheduling a command
 
