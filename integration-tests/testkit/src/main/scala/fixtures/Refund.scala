@@ -72,7 +72,8 @@ object PatientPayouts extends Policy(Transfers, Notices, Refund) {
 
 // Its retries are deliberately invalid, in two ways.
 object Hasty extends Policy() {
-  override val retries = Retries(attempts = 0, first = 2.seconds, max = 1.second)
+  override val retries     = Retries(attempts = 0, first = 2.seconds, max = 1.second)
+  override val parallelism = 0
 
   val on = from(Refund) { case _ => () }
 }

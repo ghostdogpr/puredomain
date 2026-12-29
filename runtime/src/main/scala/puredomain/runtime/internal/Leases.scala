@@ -8,9 +8,9 @@ import puredomain.Decider
 import puredomain.runtime.Store
 import puredomain.runtime.Store.{Key, Schedule}
 
-// Renew leases while tasks run and stop a task before another runtime can claim it.
 final private[runtime] class Leases(
   works: Map[String, Work],
+  policies: List[(groups: Set[String], parallelism: Int)],
   store: Store,
   background: Background,
   clock: () -> Long,
@@ -22,50 +22,47 @@ final private[runtime] class Leases(
   private val tick       = duration / 50
   private var leases     = Set.empty[Lease]
 
-  // Time doesn't pass in a test, which can wait in a debugger.
   private def now: Long = if (isTest) 0L else System.nanoTime()
 
   private def all: Iterable[Lease] = synchronized(leases)
 
-  // While a task that was stopped still runs, this runtime leaves its group to the others.
-  private def freeGroups: Set[String] = {
-    val running = all.groupBy(_.key.group)
-    works.keySet.filter(group => running.get(group).forall(tasks => tasks.size < Leases.Places && !tasks.exists(_.isLost)))
+  // Taking all batches up front would leave earlier leases unused if a later `take` failed.
+  def due(limit: Int = Leases.Places): Iterator[Lease] = {
+    val running         = all.groupBy(_.key.group).withDefaultValue(Nil)
+    val free            = works.keySet.filterNot(running(_).exists(_.isLost))
+    val rooms           = policies.map((groups, parallelism) => (groups & free, parallelism - groups.iterator.map(running(_).size).sum))
+    val others          = (free -- policies.flatMap(_.groups)).filter(running(_).size < Leases.Places)
+    val (shared, alone) = ((others, limit) :: rooms).partition((_, room) => room >= limit)
+    val takes           = (shared.flatMap((groups, _) => groups).toSet, limit) :: alone
+    takes.iterator.filter((groups, room) => groups.nonEmpty && room > 0).flatMap(take)
   }
 
-  // A slow store can return a claim after its lease expired here. The previous task may still be running.
-  def take(limit: Int = Leases.Places): Vector[Lease] = {
-    val groups = freeGroups
-    if (groups.isEmpty) Vector.empty
-    else {
-      val start  = now
-      val claims = store.take(groups, duration, limit)
-      synchronized {
-        val lost  = leases.filter(_.isOver).map(_.key)
-        val tasks = for {
-          (key, row) <- claims if !lost(key)
-          work       <- works.get(key.group)
-        } yield new Lease(work, Claim(key, row.version, row.text), start)
-        leases ++= tasks
-        tasks
-      }
+  // If a lease expires during `store.take`, the store can return a key whose task is still running.
+  private def take(groups: Set[String], limit: Int): Vector[Lease] = {
+    val start  = now
+    val claims = store.take(groups, duration, limit)
+    synchronized {
+      val lost  = leases.filter(_.isOver).map(_.key)
+      val tasks = for {
+        (key, row) <- claims if !lost(key)
+        work       <- works.get(key.group)
+      } yield new Lease(work, Claim(key, row.version, row.text), start)
+      leases ++= tasks
+      tasks
     }
   }
 
-  // Renew independently so a blocked store call cannot delay other renewals or task completion.
   def start(): Unit = background.repeat("puredomain-leases") { () =>
     Decider.attempt(all.foreach(_.renewIfDue())): Unit
     tick
   }
 
-  // It ends at the first failure, since each write could block. The other leases then end by themselves.
   def giveBack(): Unit = Decider.attempt(all.foreach(_.giveBack())): Unit
 
-  // Conflicts once the turn has ended, since every write that ends a turn changes the version of the row.
   private def renewal(claim: Claim, delay: FiniteDuration): Write =
     Write(expect = Map(claim.key -> claim.version), schedule = SeqMap(claim.key -> Schedule.Hold(delay)))
 
-  // `start` is a time before the store started the lease, so the lease never seems to end later than it does.
+  // Measure from before the store call so its latency cannot extend the lease locally.
   final class Lease(work: Work, private var current: Claim, private var start: Long) extends Running {
     val key: Key          = current.key
     private var thread    = Option.empty[Thread]
@@ -83,7 +80,7 @@ final private[runtime] class Leases(
 
     def giveBack(): Unit = renewal(claim, Duration.Zero).saveTo(store): Unit
 
-    // A task that `close` interrupts stays, to be given back.
+    // A lease stays when `close` interrupts its task, so that `giveBack` can release it.
     def run(): Unit = {
       synchronized { thread = Some(Thread.currentThread()) }
       try {
@@ -98,7 +95,7 @@ final private[runtime] class Leases(
       } finally Leases.this.synchronized(if (background.isRunning) leases -= this)
     }
 
-    // Check the clock as well as interruptions because the process may have been suspended.
+    // After a pause, the process may resume with expired leases before any interrupt.
     def proceed(): Unit = {
       background.proceed()
       if (isOver) throw ended
@@ -122,7 +119,7 @@ final private[runtime] class Leases(
       }
     }
 
-    // Puts `text` and starts a new lease, since a renewal of the current one can conflict with this write.
+    // Changing the version can cause a pending renewal to fail.
     def put(claim: Claim, text: String): Option[Claim] = {
       proceed()
       val time = now
@@ -153,6 +150,5 @@ final private[runtime] class Leases(
 }
 
 private object Leases {
-  // How many tasks of one group run at once, and how many a step takes. A group can go over it by one step.
   private val Places = 16
 }

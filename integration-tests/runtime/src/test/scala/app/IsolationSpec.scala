@@ -3,7 +3,7 @@ package app
 import java.io.IOException
 import java.util.concurrent.{ConcurrentLinkedQueue, CountDownLatch}
 import java.util.concurrent.TimeUnit.SECONDS
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
 
 import scala.concurrent.duration.DurationInt
 import scala.jdk.CollectionConverters.*
@@ -11,18 +11,22 @@ import scala.util.chaining.*
 
 import fixtures.{Earnings, Points}
 
-import puredomain.{CallKey, Duration, Model}
+import puredomain.{CallKey, Duration, Model, Policy, Retries}
 import puredomain.runtime.*
 
 abstract class IsolationSpec extends RuntimeSuite {
   import WatchedStore.Call
 
   final private class FakeCarrier(wait: => Unit = ()) extends Carrier {
-    private val calls = new ConcurrentLinkedQueue[String]
+    private val calls   = new ConcurrentLinkedQueue[String]
+    private val running = new AtomicInteger
+    val mostAtOnce      = new AtomicInteger
 
     def ship(parcel: String)(using CallKey): Unit = {
       calls.add(parcel): Unit
-      wait
+      mostAtOnce.accumulateAndGet(running.incrementAndGet(), _.max(_)): Unit
+      try wait
+      finally running.decrementAndGet(): Unit
     }
 
     def parcels: List[String] = calls.asScala.toList
@@ -60,15 +64,16 @@ abstract class IsolationSpec extends RuntimeSuite {
   // More than a runtime runs at once for one policy or one view.
   private val many = (1 to 40).map(n => s"parcel $n").toList
 
-  test("more slow handlings of a policy than a runtime runs at once don't delay the other work, and the others run after them") {
+  test("policies run as many slow handlings at once as their parallelism, which don't delay the other work, and the others after them") {
     val (store, gate)      = (newStore(), new Gate)
     val (carrier, mailbox) = (FakeCarrier(gate.pass()), FakeMailbox())
     val older              = Runtime(RebuildSpec.NoView, store.node()).tap(_.close())
     val parcels            = Runtime(IsolationSpec.ParcelsAndPoints, store, mailbox, carrier)
     def send(id: String)   = parcels.send(Parcel(id, Parcel.Command.Send(puredomain.seconds(0))))
+    def shipped            = carrier.parcels.partition(_.endsWith("by van")).toList.map(_.size)
     useRuntimes(parcels) {
       many.foreach(send)
-      eventually(carrier.parcels.size >= 16, true)
+      eventually(shipped, List(30, 16))
       send("late")
       eventually(("late" :: many).map(id => parcels.read(Tracking(id))).distinct, List(List("Sent", "Delayed")))
       eventually(mailbox.parcels.sorted, ("late" :: many).flatMap(id => List(id, id)).sorted)
@@ -76,9 +81,25 @@ abstract class IsolationSpec extends RuntimeSuite {
       older.send(Points("ann", Points.Command.Earn(1))): Unit
       store.endHour()
       eventually(parcels.read(Earnings("ann")), 1)
-      assert(carrier.parcels.size < many.size, carrier.parcels.size)
+      assertEquals(shipped, List(30, 16))
       gate.open()
-      eventually(carrier.parcels.sorted, ("late" :: many).sorted)
+      eventually(carrier.parcels.sorted, ("late" :: many).flatMap(id => List(id, s"$id by van")).sorted)
+    }
+  }
+
+  test("a policy that reads two aggregates never handles more events at once than its parallelism, onFailure included, and handles them all") {
+    val (store, gate)  = (newStore(), new Gate)
+    val (ids, members) = ((1 to 10).map(n => s"parcel $n").toList, (1 to 10).map(n => s"member $n").toList)
+    val carrier        = FakeCarrier(gate.pass())
+    val sender         = Runtime(IsolationSpec.OneVan, store.node(), carrier).tap(_.close())
+    ids.foreach(id => sender.send(Parcel(id, Parcel.Command.Send(puredomain.hours(1)))))
+    members.foreach(member => sender.send(Points(member, Points.Command.Earn(1))): Unit)
+    useRuntimes(Runtime(IsolationSpec.OneVan, store, carrier)) {
+      eventually(carrier.parcels.size, 2)
+      eventually(ids.map(id => sender.read(Tracking(id))).distinct, List(List("Sent")))
+      gate.open()
+      eventually(carrier.parcels.sorted, (ids ++ ids.map(id => s"$id again") ++ members).sorted)
+      assertEquals(carrier.mostAtOnce.get, 2)
     }
   }
 
@@ -171,6 +192,33 @@ abstract class IsolationSpec extends RuntimeSuite {
     }
   }
 
+  test("handlings that are stopped and go on all the same still count in the parallelism of a policy that reads two aggregates") {
+    val (store, stop, end) = (newStore(), new Gate, new Gate(2))
+    val node               = store.node()
+    val carrier            = FakeCarrier {
+      stop.passInterrupted()
+      end.pass()
+    }
+    val sender             = Runtime(IsolationSpec.OneVan, store, carrier).tap(_.close())
+    def send(id: String)   = sender.send(Parcel(id, Parcel.Command.Send(puredomain.hours(1))))
+    node.before = { case Call.Renew => throw new IOException("the store can't be reached") }
+    useRuntimes(Runtime.withLease(500.millis)(IsolationSpec.OneVan, node, carrier)) {
+      try {
+        List("a", "b").foreach(send)
+        end.waitUntilReached()
+        sender.send(Points("ann", Points.Command.Earn(1))): Unit
+        // Wait twice so the runtime rechecks the limit before the gates open.
+        List("c", "d").foreach { id =>
+          send(id)
+          eventually(sender.read(Tracking(id)), List("Sent"))
+        }
+        node.before = PartialFunction.empty
+      } finally List(stop, end).foreach(_.open())
+      eventually(carrier.parcels.contains("ann"), true)
+      assertEquals(carrier.mostAtOnce.get, 2)
+    }
+  }
+
   test("a view that waits for a store that doesn't answer is stopped when its lease can't be renewed, and runs again later") {
     val store   = newStore()
     val sender  = Runtime(Parcels, store.node(), FakeMailbox(), FakeCarrier()).tap(_.close())
@@ -252,5 +300,22 @@ abstract class IsolationSpec extends RuntimeSuite {
 }
 
 object IsolationSpec {
-  val ParcelsAndPoints = Model(Parcel, Points)(Tracking, Shipping, Letters, Earnings)
+  val ParcelsAndPoints = Model(Parcel, Points)(Tracking, Shipping, Vans, Letters, Earnings)
+
+  object Vans extends Policy(Carrier) {
+    override val parallelism = 30
+    val on                   = from(Parcel) { case (id, Parcel.Event.Sent) => Carrier.ship(s"$id by van") }
+  }
+
+  object Van extends Policy(Carrier) {
+    override val retries     = Retries.none
+    override val parallelism = 2
+    val on                   = from(Parcel) {
+      case (id, Parcel.Event.Sent) =>
+        Carrier.ship(id)
+        throw new IOException("the van broke down")
+    }.orElse(from(Points) { case (member, _) => Carrier.ship(member) })
+    override val onFailure   = from(Parcel) { case (id, _) => Carrier.ship(s"$id again") }
+  }
+  val OneVan = Model(Parcel, Points)(Tracking, Van)
 }

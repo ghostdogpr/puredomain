@@ -34,6 +34,9 @@ private[puredomain] object Members {
       ).flatten
       Option.when(reasons.nonEmpty)(s"${name(policy)}'s retries are invalid: ${reasons.mkString(", ")}.")
     }
+    val limits   = model.policies.collect {
+      case policy if policy.parallelism < 1 => s"${name(policy)}'s parallelism is ${policy.parallelism}, and must be at least 1."
+    }
     val views    = model.subscribers.collect { case view: View[?, ?] => view }
     val fills    = for {
       view <- views
@@ -53,7 +56,7 @@ private[puredomain] object Members {
       case aggregate: EventSourced[?, ?] if aggregate.snapshotEvery < 1 =>
         s"${name(aggregate)}'s snapshotEvery is ${aggregate.snapshotEvery}, and must be at least 1."
     }
-    (sources ++ changed ++ missing ++ invalid ++ fills ++ versions ++ counts).distinct
+    (sources ++ changed ++ missing ++ invalid ++ limits ++ fills ++ versions ++ counts).distinct
   }
 
   def union(using q: Quotes)(t: q.reflect.TypeRepr): List[q.reflect.TypeRepr] = {
