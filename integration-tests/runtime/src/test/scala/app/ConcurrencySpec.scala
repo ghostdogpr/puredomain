@@ -19,7 +19,6 @@ abstract class ConcurrencySpec extends RuntimeSuite {
   private def deposit(bank: Runtime[Bank.type], amount: Int): Int =
     Abort(bank.send(Account(alice, Command.Deposit(amount)))).fold(r => fail(s"rejected: $r"), identity)
 
-  // Runs `body` while the first deposit waits for the store.
   private def testQueue(name: String)(body: (WatchedStore, Runtime[Bank.type], Gate) => Unit): Unit = test(name) {
     val (store, gate) = (newStore(), new Gate)
     val bank          = Runtime(Bank, store)
@@ -44,7 +43,6 @@ abstract class ConcurrencySpec extends RuntimeSuite {
     assertEquals(bank.query(Account.balance(alice)), 0)
     gate.open()
     assertEquals(balances.map(_.get(10, SECONDS)), List(11, 31, 71))
-    // None of them was decided again.
     assertEquals(store.calls { case Call.Write => }, 5)
   }
 
@@ -140,7 +138,6 @@ abstract class ConcurrencySpec extends RuntimeSuite {
 
   test("a command that is decided again, since another runtime changed its instance, reads the time again") {
     val store   = newStore()
-    // The clock moves each time that a runtime reads it.
     val ticks   = new AtomicLong
     val (a, b)  = (
       Runtime.withClock(() => ticks.incrementAndGet())(Stopwatches, store),

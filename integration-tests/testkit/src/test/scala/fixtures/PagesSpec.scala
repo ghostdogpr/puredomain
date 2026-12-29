@@ -66,7 +66,6 @@ class PagesSpec extends munit.FunSuite {
   }
 }
 
-// A line for each change to the points of a member and for each of their friends.
 object Journal extends View[(String, EventId), String] {
   def initial = ""
 

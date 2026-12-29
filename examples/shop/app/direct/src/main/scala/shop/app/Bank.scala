@@ -6,8 +6,6 @@ import shop.*
 
 import puredomain.CallKey
 
-// A fake bank, in memory. It accepts every charge, and does each one once for an idempotency key, as a payment provider
-// does.
 final class Bank {
   private val done = ConcurrentHashMap.newKeySet[String]()
 

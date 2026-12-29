@@ -11,7 +11,6 @@ import fixtures.Points
 import puredomain.{Model, Subscriber, View}
 import puredomain.runtime.*
 
-// The views that are filled from the states of an aggregate that keeps no history.
 abstract class FillSpec extends RuntimeSuite {
   import Bill.Command.{Order, Pay}
   import FillSpec.*
@@ -20,7 +19,6 @@ abstract class FillSpec extends RuntimeSuite {
   // Whether the last write of `node` has entries for a view that it may not know.
   private def isWritingForView(node: WatchedStore): Boolean = node.keysOfWrites.last.exists(WatchedStore.isOf(_, "delivery"))
 
-  // Sends commands through a node, whatever the views of its model are.
   final private class Till(send: (String, Bill.Command[Nothing, Int]) => Unit) {
     def order(guests: String*): Unit            = guests.foreach(send(_, Order))
     def pay(guest: String, amounts: Int*): Unit = amounts.foreach(amount => send(guest, Pay(amount)))
@@ -33,10 +31,8 @@ abstract class FillSpec extends RuntimeSuite {
 
   private def pay[W <: Subscriber](node: Runtime[? <: Model[Bill.type, W]], guest: String, amounts: Int*): Unit = tillOf(node).pay(guest, amounts*)
 
-  // A node that ran before the view was added, or that is still running since. It only sends commands.
   private def openOlder(store: WatchedStore) = Runtime(Restaurant, store.node()).tap(_.close())
 
-  // Makes the background work of `store` wait, so that no view is filled before the gate is open.
   private def holdFills(store: WatchedStore): Gate = new Gate().tap(gate => store.before = { case Call.Take => gate.pass() })
 
   test("a view that is added to a model gets the state of each instance once, then its later events, and can't be read before") {
@@ -84,7 +80,6 @@ abstract class FillSpec extends RuntimeSuite {
         store.endHour()
         sender.pay("bob", 1)
         eventually(newer.read(Visits("bob")), List("paid 1"))
-        // The second pass has gone through all of them once it has found the last one.
         List("cat", "dan").foreach(guest => pay(newer, guest, 2))
         eventually(List("cat", "dan").map(guest => newer.read(Visits(guest))), List(List("paid 2"), List("paid 2")))
       }
@@ -93,7 +88,7 @@ abstract class FillSpec extends RuntimeSuite {
 
   test("a node that doesn't know the view, and has kept an instance in its cache, alive or deleted, passes its next event to the view") {
     val store  = newStore()
-    // Two of them, since one that knows about the view from an instance passes the events of the other too.
+    // Use separate nodes because learning about the view on one instance also affects later sends to the other.
     val (a, b) = (openOlder(store), openOlder(store))
     pay(a, "ann", 1)
     pay(b, "bob", 1)
@@ -166,7 +161,6 @@ abstract class FillSpec extends RuntimeSuite {
     val store              = newStore()
     val older              = openOlder(store)
     val count              = new AtomicInteger
-    // As many as a pass goes through at a time.
     def openTables(): Unit = List.fill(100)(count.incrementAndGet()).foreach(n => order(older, s"guest $n"))
     openTables()
     store.before = { case Call.List => openTables() }
@@ -197,7 +191,6 @@ abstract class FillSpec extends RuntimeSuite {
     val gate   = new Gate
     nodes.foreach(_.before = { case Call.Take => gate.pass() })
     val older  = nodes.take(2).map(Runtime(Restaurant, _))
-    // They have the instances in their caches.
     older.foreach(node => guests.foreach(pay(node, _, 3)))
     val newer  = nodes.drop(2).map(Runtime(Diner, _))
     val tills  = older.map(tillOf(_)) ++ newer.map(tillOf(_))
@@ -213,7 +206,6 @@ abstract class FillSpec extends RuntimeSuite {
       val reader               = newer(0)
       eventually(filled(reader.read(Income("all"))), Some(20 * 69 + 60))
       eventually(filled(guests.map(guest => reader.read(Income(guest))).distinct), Some(List(69)))
-      // What the state had, plus the later events.
       def total(guest: String) = reader.read(Visits(guest)) match {
         case s"had 0 items and paid $paid" :: later => paid.toInt + later.map(_.stripPrefix("paid ").toInt).sum
         case other                                  => fail(s"$guest: $other")
@@ -282,7 +274,6 @@ abstract class FillSpec extends RuntimeSuite {
         filled(List("ann", "bob", "cat").map(guest => newer.read(Visits(guest)))),
         Some(List(List("had 1 items and paid 0"), List("had 1 items and paid 0", "paid 1"), Nil))
       )
-      // They are new now.
       pay(newer, "ann", 2)
       eventually(newer.read(Visits("ann")), List("had 1 items and paid 0", "paid 2"))
     }
@@ -347,7 +338,6 @@ abstract class FillSpec extends RuntimeSuite {
     val first = Runtime(model, store.node())
     useRuntimes(first) {
       eventually(filled(first.read(WithoutFill("ann"))), Some(0))
-      // The older node passes its events to this view too.
       pay(older, "bob", 1)
       eventually(first.read(WithoutFill("bob")), 1)
     }
@@ -368,7 +358,7 @@ abstract class FillSpec extends RuntimeSuite {
 object FillSpec {
   val Diner = Model(Bill)(Income, Visits)
 
-  // How often each guest has paid. A state only tells whether they have.
+  // The current state only records whether a guest has paid, so it cannot recover the number of payments.
   object Payers extends View[String, Int] {
     def initial = 0
 

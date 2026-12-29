@@ -10,16 +10,14 @@ import puredomain.{minute, seconds, Duration}
 import puredomain.testkit.internal.{Combinations, Coverage, Derivation, Number, Place, Template}
 
 /**
-  * Values that `check` and `explore` use for ids, commands and contexts. The testkit derives samples for enums, sealed
-  * traits and case classes from their cases and fields.
+  * Supplies ids, commands and contexts for `check` and `explore`. Samples for enums, sealed traits and case classes
+  * are derived from their cases and fields.
   *
-  * For `Int`, `Long`, `BigInt` and `BigDecimal` in commands, the testkit tries extreme values and both sides of any limits it
-  * finds. A given replaces all samples of its type, including those extra values. For example, with
-  * `given Sample[Int] = Sample(10_000)`, the testkit tries only 10,000 for every `Int` field.
+  * A given `Sample[A]` replaces all samples of that type, including numeric extremes and values around detected
+  * limits.
   */
 final class Sample[A] private (
   val first: A,
-  // The samples of a step of an exploration, where the number at each place also has the values that it is given.
   private[testkit] val choose: (Coverage, Place => List[BigInt]) -> List[A],
   private[testkit] val templates: List[Template[A]]
 ) {
@@ -37,7 +35,7 @@ object Sample {
   given unit: Sample[Unit] = Sample(())
 
   /**
-    * These samples, each once.
+    * Keeps the first occurrence of each distinct sample.
     */
   def apply[A](first: A, more: A*): Sample[A] = {
     val values = first :: more.toList.distinct.filterNot(_ == first)
@@ -45,7 +43,7 @@ object Sample {
   }
 
   /**
-    * The given samples of `A`, or else those derived from its cases and fields.
+    * Uses the given samples for `A` or derives them from its cases and fields.
     */
   inline def of[A]: Sample[A] = ${ Derivation.sample[A] }
 

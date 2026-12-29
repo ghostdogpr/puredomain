@@ -16,7 +16,7 @@ abstract class TransactionsSpec extends RuntimeSuite {
 
   private val (alice, bob, carol, dave) = (AccountId("alice"), AccountId("bob"), AccountId("carol"), AccountId("dave"))
 
-  // Runs each action of `actions` before the store of `store` is asked for a value for the time that it has as a key.
+  // Each action runs just before the corresponding numbered read.
   private def beforeGets(store: WatchedStore)(actions: Map[Int, () => Any]): AtomicInteger = {
     val gets = new AtomicInteger
     store.before = { case Call.Get => actions.get(gets.incrementAndGet()).foreach(_()) }
@@ -95,7 +95,6 @@ abstract class TransactionsSpec extends RuntimeSuite {
       assertEquals(first.get(10, SECONDS), Right(List(2, 2)))
       assertEquals(second.result.get(10, SECONDS), Right(12))
       assertEquals(third.result.get(10, SECONDS), Right(112))
-      // None of them was decided again after a conflict.
       assertEquals(store.calls { case Call.Write => }, 5)
     }
   }
@@ -181,7 +180,6 @@ abstract class TransactionsSpec extends RuntimeSuite {
     useRuntimes(faulty, other) {
       intercept[ArithmeticException](faulty.send(DivideByAverage("b", "a"))): Unit
       assertEquals(store.calls { case Call.Write => }, 0)
-      // After it has read both.
       beforeGets(store)(Map(3 -> (() => other.send(Fault("a", Fault.Command.Divide(1)))))): Unit
       assertEquals(faulty.send(DivideByAverage("b", "a")), 100)
     }
@@ -192,7 +190,6 @@ abstract class TransactionsSpec extends RuntimeSuite {
     val (bank, other) = (Runtime(Banks, store), Runtime(Banks, store.node()))
     useRuntimes(bank, other) {
       store.before = { case Call.Write => store.before = PartialFunction.empty; Abort(other.send(Share(1, List(bob)))): Unit }
-      // `bob` has nothing at first.
       assertEquals(Abort(bank.send(Follow(bob, 0, dave, carol))), Right(10))
       assertEquals(List(bob, carol, dave).map(account => bank.send(Total(List(account)))), List(11, 10, 0))
     }
@@ -256,7 +253,6 @@ abstract class TransactionsSpec extends RuntimeSuite {
   }
 }
 
-// Deposits in `account`, and then in `first` if its balance was `expected`, or else in `second`.
 object Follow extends Transaction(Account) {
   case class Command(account: AccountId, expected: Int, first: AccountId, second: AccountId)
 
@@ -271,7 +267,6 @@ object Follow extends Transaction(Account) {
   }
 }
 
-// Withdraws 5, and leaves at least 5 on the two accounts.
 object Spare extends Transaction(Account) {
   case class Command(from: AccountId, other: AccountId)
 
@@ -328,7 +323,6 @@ object DivideByAverage extends Transaction(Fault) {
 
 val Averages = Model(Fault, DivideByAverage)
 
-// Sets two alarms that ring after an hour.
 object BothAlarms extends Transaction(Alarm) {
   case class Command(first: String, second: String, by: String)
 

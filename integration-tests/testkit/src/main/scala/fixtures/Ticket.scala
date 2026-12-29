@@ -4,7 +4,6 @@ import puredomain.*
 
 final case class Agent(name: String)
 
-// Only the agent that a ticket is assigned to can close it.
 object Ticket extends StateMachine[Int, Agent] {
   enum State {
     case Open

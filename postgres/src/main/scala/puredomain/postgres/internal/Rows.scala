@@ -5,7 +5,6 @@ import com.augustnagro.magnum.{DbCon, DbTx}
 import puredomain.postgres.Table
 import puredomain.runtime.internal.Keys
 
-// The rows of a table of the application, as the JSON texts of a runtime.
 final private[postgres] class Rows[I, V](table: Table[I, V]) {
 
   export table.part.{instances, main}

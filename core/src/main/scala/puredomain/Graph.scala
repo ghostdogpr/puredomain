@@ -13,9 +13,8 @@ final case class Graph(initial: String, states: List[String], transitions: List[
   def finalStates: List[String] = states.filterNot(s => transitions.exists(_.from == s))
 
   /**
-    * The transitions that change the state, as a Mermaid state diagram. The label of a transition has its command, and
-    * its conditions in brackets. When a command has several transitions from a state, the one without conditions is
-    * labelled `[otherwise]`. The states that the machine never leaves are green.
+    * Renders state changes as a Mermaid diagram. Labels show commands and conditions. States with no outgoing
+    * moves appear in green.
     */
   def mermaid: String = {
     def label(t: Graph.Transition)                  = {
@@ -43,9 +42,8 @@ final case class Graph(initial: String, states: List[String], transitions: List[
 object Graph {
 
   /**
-    * What one case declares: in the state `from`, `command` leads to one of the states in `to`, which is empty if the case
-    * always rejects. `conditions` has the guards as they are written, and what the patterns require of the fields, such
-    * as `track = 0` for `Playing(0)`.
+    * A case for `command` in state `from`. An empty `to` means the case always rejects. `conditions` includes guards
+    * and pattern constraints such as `track = 0` for `Playing(0)`.
     */
   final case class Transition(from: String, command: String, to: List[String], conditions: List[String])
 
@@ -58,20 +56,15 @@ object Graph {
       if (isPlain(name) && names.indexOf(name) == index) name else unusedId(s"s$index")
     }
 
-  // The words that Mermaid doesn't accept as the id of a state, whatever their letter case, and the ids of its own
-  // nodes.
   private val Keywords =
     List("accDescr", "accTitle", "class", "classDef", "click", "default", "href", "note", "scale", "state", "stateDiagram", "style") ++
       List("root", "root_start", "root_end")
 
-  // Whether Mermaid accepts the name as an id, in a state diagram and in a flowchart, which reserves words in lower case
-  // such as `end`. After a line that ends with `direction`, it also misreads a name that starts with a direction, such as
-  // the LR of `LRU`.
+  // Avoid reserved words and direction prefixes. Mermaid can read the LR in LRU as a layout instruction.
   private def isPlain(name: String): Boolean =
     name.matches("[A-Z][a-zA-Z0-9_]*") && !name.matches("(?i)(tb|td|bt|rl|lr).*") && !Keywords.exists(_.equalsIgnoreCase(name))
 
-  // Escapes the characters that end a label, start a comment, or are read as Markdown or a formula. It also escapes the
-  // space after `direction`, since Mermaid reads `direction LR` as a setting of the diagram.
+  // Mermaid can interpret label text as Markdown, a formula or a directive such as `direction LR`.
   private[puredomain] def escape(label: String): String =
     label
       .flatMap {

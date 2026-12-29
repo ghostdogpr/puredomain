@@ -6,7 +6,6 @@ import puredomain.runtime.{DeadLetter, Store}
 import puredomain.runtime.Store.Key
 import puredomain.runtime.internal.Records.{Job, Letter}
 
-// Each policy has a group with its dead letters, in the order in which it gave up.
 final private[runtime] class DeadLetters(store: Store, policies: List[String], clock: () -> Long) {
 
   def all: List[DeadLetter] = policies.flatMap(letters).map(_.letter.deadLetter)
@@ -19,7 +18,7 @@ final private[runtime] class DeadLetters(store: Store, policies: List[String], c
       (Records.letter.decode(row.text), removal(Key(Keys.letters(policy), id), row.version))
     }
 
-  // Completes `turn` in the same write, so that the failed event is either still to handle or a dead letter.
+  // Commit both changes together so a crash cannot lose the failed event.
   def add(letter: Letter, turn: Task.Turn): Unit =
     turn.finish(others = Write(put = Map(keyOf(letter.deadLetter) -> Records.letter.encode(letter)))): Unit
 
@@ -34,7 +33,6 @@ final private[runtime] class DeadLetters(store: Store, policies: List[String], c
 
   def drop(letter: DeadLetter): Boolean = remove(letter)(kept => Some(Write(remove = outcomesOf(kept.job))))
 
-  // Tries again after a conflict, until another call has removed the letter.
   @tailrec private def remove(letter: DeadLetter)(write: Letter => Option[Write]): Boolean = {
     val key    = keyOf(letter)
     val isDone = for {

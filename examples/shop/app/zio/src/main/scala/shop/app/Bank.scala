@@ -6,8 +6,6 @@ import zio.{Console, Ref, Task, ULayer, ZLayer}
 import puredomain.CallKey
 import puredomain.runtime.await
 
-// A fake bank, in memory. It accepts every charge, and does each one once for an idempotency key, as a payment provider
-// does.
 final class Bank(done: Ref[Set[String]]) {
   def charge(reference: String, customer: String, cents: BigInt, idempotencyKey: String): Task[String] =
     once(idempotencyKey)(s"The bank charges $customer $cents cents for $reference.").as(s"pay-$reference")

@@ -2,8 +2,6 @@ package fixtures
 
 import puredomain.*
 
-// Its states are a sealed trait that groups some of them. Pausing a job that hasn't made progress puts it back in the
-// queue.
 object Job extends StateMachine[String, Unit] {
   sealed trait State
 

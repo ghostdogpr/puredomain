@@ -88,7 +88,6 @@ class RuntimesSpec extends CompileSuite {
         |""".stripMargin
     // A member that the model doesn't list is only reported once the code has no other errors.
     for (runtime <- List("Runtime", "TestRuntime")) {
-      // Only the test runtime reads the state of an instance, and only the other one has a lag.
       val own      = if (runtime == "TestRuntime") "state(Tally, \"a\")" else "lag(Tally)"
       val unlisted = code + application(s"""import puredomain.testkit.*
                                            |  def up(r: $runtime[Counters.type])(using Abort[Any]) = r.send(Tally("a", Tally.Command.Up))
@@ -173,7 +172,6 @@ class RuntimesSpec extends CompileSuite {
         storageErrors("a rejection of Counter.Add, Closed: it is the name of 2 of its rejections, which are stored by name. Rename one.")
       )
     )
-    // The same rejection can be in two groups.
     val groups = aggregate(members = "case class Late()\n  type Access = Closed | Late\n  type Change = Late | Closed")
       .replace("Command[Closed, Int]", "Command[Access | Change, Int]")
     assertApplicationErrors(groups + application("def memory = Runtime(Counters, Store.inMemory())"))
@@ -189,7 +187,6 @@ class RuntimesSpec extends CompileSuite {
         storageErrors("a rejection of Counter.Add, Seq[Int]: it can't be told apart from List[String] when it is stored.")
       )
     )
-    // A type without arguments can be told apart from another type of its family.
     for (rejection <- List("BitSet | Set[String]", "Set[String] | BitSet"))
       assertApplicationErrors(
         aggregate().replace("Command[Closed, Int]", s"Command[${rejection.replace("BitSet", "scala.collection.immutable.BitSet")}, Int]") +

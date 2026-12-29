@@ -17,8 +17,7 @@ abstract class DeletionSpec extends RuntimeSuite {
 
   private val alice = AccountId("alice")
 
-  // Runs `work` just before the next deletion on `node` is saved. This is the next write there, since the runtime of
-  // `node` is closed and the views have nothing to handle.
+  // With the runtime closed and the views caught up, the next write must be the deletion.
   private def beforeNextDeletion(node: WatchedStore)(work: => Unit): Unit = {
     val isFirst = new AtomicBoolean(true)
     node.before = { case Call.Write | Call.Finish(_) if isFirst.getAndSet(false) => work }
@@ -118,7 +117,6 @@ abstract class DeletionSpec extends RuntimeSuite {
     a.delete(Points, "ann")
     assertEquals(first.read(Earnings("ann")), 5)
     assertEquals(first.send(Points("ann", Earn(1))), 1)
-    // This command only schedules another one.
     val (alarms, b)     = (Runtime(Alarms, store.node()).tap(_.close()), Runtime(Alarms, clock).tap(_.close()))
     def set(by: String) = alarms.send(Alarm("tea", Alarm.Command.Set(early = false)), by)
     beforeNextDeletion(clock)(set("ann"))
@@ -150,7 +148,6 @@ abstract class DeletionSpec extends RuntimeSuite {
     List(1, 2, 3).foreach(earn)
     older.delete(Points, "ann")
     List(10, 20).foreach(earn)
-    // This one had no history when it was deleted.
     older.delete(Points, "bob")
     older.send(Points("bob", Earn(5))): Unit
     val newer             = Runtime(First, store)

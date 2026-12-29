@@ -5,11 +5,9 @@ import puredomain.internal.Handler
 import puredomain.testkit.internal.Explorer
 
 /**
-  * The result for one aggregate. If a command throws or an invariant fails, `failure` shows how to reproduce it and
-  * `cause` holds any exception. Otherwise, `summary` counts the distinct states reached and lists what the
-  * samples missed: the states and transitions of a state machine, or the commands that another aggregate never accepted.
-  *
-  * `isComplete` is true if every search ran out of new states. A failure or a warning about the state limit makes it false.
+  * Reports the states reached and any gaps in coverage for one aggregate. On failure, `failure` gives the steps to
+  * reproduce it and `cause` holds any exception. `isComplete` is false on failure or when the search hits the state
+  * limit.
   */
 final case class Exploration(summary: String, isComplete: Boolean, failure: Option[String], cause: Option[Throwable] = None)
 
@@ -41,15 +39,11 @@ extension [G <: Handler](model: Model[G, ?]) {
 extension (aggregate: Decider) {
 
   /**
-    * Checks one instance with sample commands and contexts. Its id is the first value of the [[Sample]] for its
-    * id type. The clock stays at 1970-01-01T00:00:00Z. Use [[TestRuntime]] to test rules that depend on time passing.
+    * Explores one instance with sample commands and contexts, the first sampled id and a clock fixed at the Unix
+    * epoch. The search stops at the first failure or after roughly `maxStates` states.
     *
-    * Up to three searches share `maxStates`. They try individual field values, pairs and then combinations of all
-    * fields. Each search starts from the initial state and tries shorter sequences first. The first search to find
-    * a failure stops the exploration.
-    *
-    * Commands and invariants run in parallel. Check sizes before allocating memory since commands can receive
-    * values as large as `Int.MaxValue`.
+    * Commands and invariants run in parallel. Check sizes before allocating memory because samples can include
+    * `Int.MaxValue`.
     */
   inline def explore(maxStates: Int = 100000): Exploration =
     Explorer.explore(aggregate)(

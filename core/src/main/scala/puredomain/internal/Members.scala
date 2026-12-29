@@ -8,7 +8,6 @@ private[puredomain] object Members {
 
   def article(name: String): String = s"${if (name.headOption.exists(c => "AEIO".contains(c.toUpper))) "an" else "a"} $name"
 
-  // One message for each problem that keeps a runtime from running `model` with these capabilities.
   def problems(model: Model[?, ?], capabilities: Seq[Any]): List[String] = {
     def name(member: Handler | Subscriber): String = Model.nameOf(member.getClass)
 

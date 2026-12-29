@@ -133,7 +133,6 @@ object Order extends Aggregate[OrderId, Customer] {
   private def mustFit(sku: Sku, quantity: Int): Rule[InvalidQuantity] =
     ensure(quantity > 0 && quantity <= MaxQuantity - state.quantityOf(sku), InvalidQuantity(sku, quantity))
 
-  // An order that is cancelled isn't placed any more.
   private def mustBeUnpaid: Rule[PaymentError] = {
     mustBeCustomer
     ensureNot(state.isPaid, AlreadyPaid(id))

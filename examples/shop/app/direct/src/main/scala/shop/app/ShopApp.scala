@@ -9,7 +9,6 @@ import puredomain.postgres.PostgresStore
 import puredomain.runtime.{Runtime, Store}
 
 object ShopApp extends OxApp.Simple {
-  // When the process is stopped, the server ends its requests, then the runtime and the pool are closed.
   def run(using Ox): Unit = {
     val pool   = useCloseableInScope(Settings.connect())
     val server = serve(PostgresStore(pool), Settings.port)

@@ -17,7 +17,6 @@ import puredomain.runtime.*
 abstract class IsolationSpec extends RuntimeSuite {
   import WatchedStore.Call
 
-  // Records each parcel that it ships, then runs `wait`.
   final private class FakeCarrier(wait: => Unit = ()) extends Carrier {
     private val calls = new ConcurrentLinkedQueue[String]
 
@@ -52,7 +51,6 @@ abstract class IsolationSpec extends RuntimeSuite {
       eventually(parcels.read(Tracking("a")).sorted, List("Delayed", "Delayed", "Sent", "Sent"))
       eventually(parcels.read(Tracking("b")), List("Sent", "Delayed"))
       eventually(mailbox.parcels.sorted, List("a", "a", "a", "a", "b", "b"))
-      // The second shipment of "a" waits for the first one.
       eventually(carrier.parcels, List("a", "b"))
       gate.open()
       eventually(carrier.parcels, List("a", "b", "a"))
@@ -124,7 +122,6 @@ abstract class IsolationSpec extends RuntimeSuite {
     val (store, gate, view) = (newStore(), new Gate, new Gate)
     val carrier             = FakeCarrier(gate.pass())
     val slow                = store.node()
-    // The view of the first runtime waits here.
     slow.before = { case Call.Get => view.pass() }
     val sender              = Runtime(Parcels, store, FakeMailbox(), carrier).tap(_.close())
     (1 to 2).foreach(_ => send(sender, "a", puredomain.hours(1)))
@@ -136,7 +133,6 @@ abstract class IsolationSpec extends RuntimeSuite {
         eventually(slow.calls { case Call.Renew => } >= 8, true)
         assertEquals((carrier.parcels, sender.read(Tracking("a"))), (List("a"), Nil))
         List(gate, view).foreach(_.open())
-        // The next event is handled once the first one is complete.
         eventually((carrier.parcels, sender.read(Tracking("a"))), (List("a", "a"), List("Sent", "Sent")))
       }
     }
@@ -219,7 +215,6 @@ abstract class IsolationSpec extends RuntimeSuite {
       eventually(ids.map(id => alarms.read(Rings(id))).distinct, List(List("ann")))
       eventually(ids.map(id => parcels.read(Tracking(id))).distinct, List(List("Sent", "Delayed")))
     }
-    // The work that a stopped application leaves doesn't hold back the other one either.
     useRuntimes(Runtime(Alarms, store)) {
       ids.foreach(id => send(parcels, id))
       alarms.send(Alarm("last", Alarm.Command.Set(early = false)), "bob")
@@ -251,7 +246,6 @@ abstract class IsolationSpec extends RuntimeSuite {
         send(parcels, "a")
         eventually(parcels.read(Tracking("a")), List("Sent", "Delayed", "Sent", "Delayed"))
         eventually(mailbox.parcels.size, 4)
-        // This handling and the next ones of the same policy wait for the lease.
         assertEquals(carrier.parcels.size, 1)
       }
     }

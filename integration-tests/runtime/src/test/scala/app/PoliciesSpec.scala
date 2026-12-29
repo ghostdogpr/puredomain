@@ -19,7 +19,6 @@ import puredomain.runtime.*
 abstract class PoliciesSpec extends RuntimeSuite {
   import WatchedStore.Call
 
-  // Records each call with its key, and runs `before`, which can throw or make the runtime crash.
   final private class FakeTransfers extends Transfers {
     val calls                                   = new CopyOnWriteArrayList[(to: String, amount: Int, key: String)]
     @volatile var before: (String, Int) => Unit = (_, _) => ()
@@ -49,7 +48,6 @@ abstract class PoliciesSpec extends RuntimeSuite {
       // A poll that reaches the store after endLeases could reclaim the job for the closed runtime.
       case Call.Take if node.isHolding => throw new IOException("crash")
       case Call.Finish(_)              => finish.pass()
-      // A runtime that crashes gives nothing back.
       case Call.Renew                  => throw new IOException("crash")
     }
     val opened = runtime
@@ -108,7 +106,6 @@ abstract class PoliciesSpec extends RuntimeSuite {
     useRuntimes(rewarding) {
       rewarding.send(Refund("ann", Ask(10)))
       gate.waitUntilReached()
-      // Another runtime looks for old outcomes when it starts.
       useRuntimes(open(node))(eventually(node.calls { case Call.Sweep => } == 1 && node.isIdle, true))
       gate.open()
       eventually(rewarding.query(Refund.transfers("ann")), List("t-ann-10"))
@@ -341,7 +338,6 @@ abstract class PoliciesSpec extends RuntimeSuite {
     }
   }
 
-  // Runs `Payback` until its transaction is saved, then gives the bank more money.
   private def payThenCrash(shared: WatchedStore, notices: Notices, amount: Int): Unit = {
     val (first, other) = (shared.node(), Runtime(Banking, shared.node()))
     def deposit()      = Abort(other.send(Account(Payback.bank, Account.Command.Deposit(10)))): Unit
@@ -452,7 +448,6 @@ abstract class PoliciesSpec extends RuntimeSuite {
         gate.passInterrupted()
         isRunning.set(false)
       }
-      // The first runtime could still save what it does.
       first.before = { case Call.Renew | Call.Take if first.isHolding => if (isStuck) answer.pass() else throw new IOException("connection refused") }
       val sender                       = Runtime(Careful.Refunding, shared, transfers, notices).tap(_.close())
       sender.send(Refund("ann", Ask(10)))
@@ -524,7 +519,6 @@ abstract class PoliciesSpec extends RuntimeSuite {
       late.endLeases()
       useRuntimes(Runtime(PayingOnce, shared.node(), transfers, notices)) {
         eventually(notices.told.size, 1)
-        // What the late runtime does right after its send, whether the store refuses it or not.
         def next = late.calls { case Call.Get | Call.Finish(_) => }
         val done = next
         gate.open()
@@ -541,7 +535,6 @@ abstract class PoliciesSpec extends RuntimeSuite {
     val (store, transfers) = (newStore(), FakeTransfers())
     val crashed            = new AtomicBoolean(false)
     store.crashBeforeNextFinish(crashed)
-    // An older version of the policy, which handles this event.
     val before             = Runtime(Refunding, store.node(), transfers, FakeNotices()).tap(_.close())
     before.send(Refund("ann", Ask(5)))
     val refunding          = Runtime(Unsure.Refunding, store, transfers)
@@ -622,7 +615,6 @@ abstract class PoliciesSpec extends RuntimeSuite {
     val before                       = Runtime(Hourly.Refunding, first, transfers, notices)
     useRuntimes(before) {
       before.send(Refund("ann", Ask(10)))
-      // The job waits for its retry once its first failure is saved.
       eventually(first.calls { case Call.Finish(_) => }, 1)
       eventually(first.isIdle, true)
     }
@@ -690,11 +682,9 @@ abstract class PoliciesSpec extends RuntimeSuite {
       refunding.send(Refund("ann", Ask(30)))
       eventually(refunding.deadLetters.map(_.event), List("Asked(30)"))
       val (letters, dropped) = (refunding.deadLetters, new AtomicBoolean(false))
-      // The write that adds the letter of the second job also removes the job.
       store.before = { case Call.Finish(2) if dropped.compareAndSet(false, true) => letters.foreach(refunding.drop(_): Unit) }
       refunding.send(Refund("ann", Ask(10)))
       eventually(refunding.deadLetters.map(l => (l.event, l.attempts)), List(("Asked(10)", 3)))
-      // This refund is handled after the others.
       refunding.send(Refund("ann", Ask(20)))
       eventually(refunding.query(Refund.transfers("ann")), List("t-ann-20"))
       assertEquals((dropped.get, transfers.calls.asScala.count(_.amount == 10)), (true, 3))
@@ -750,10 +740,8 @@ abstract class PoliciesSpec extends RuntimeSuite {
       eventually(refunding.deadLetters.size, 1)
       transfers.before = (_, _) => ()
       val (letters, replayed) = (refunding.deadLetters, new AtomicBoolean(false))
-      // The other replay happens between the read and the write of this one.
       store.before = { case Call.Write if replayed.compareAndSet(false, true) => assertEquals(letters.map(refunding.replay), List(true)) }
       assertEquals(letters.map(refunding.replay), List(false))
-      // This refund is handled after what the replays left.
       refunding.send(Refund("ann", Ask(20)))
       eventually(refunding.query(Refund.transfers("ann")), List("t-ann-10", "t-ann-20"))
       assertEquals((replayed.get, transfers.calls.size), (true, 5))
@@ -782,7 +770,6 @@ object Quick {
   val Refunding = puredomain.Model(Refund)(Refunds)
 }
 
-// A version of `Quick.Refunds` that settles each refund twice, then closes it.
 object Repeating {
   object Refunds extends puredomain.Policy(Transfers, Notices, Refund) {
     override val retries = Quick.Refunds.retries
@@ -798,7 +785,7 @@ object Repeating {
   val Refunding = puredomain.Model(Refund)(Refunds)
 }
 
-// A version of `Refunds` that waits an hour before it tries again. A test ends this wait with `WatchedStore.endHour`.
+// The test can end the one-hour retry delay with `WatchedStore.endHour`.
 object Hourly {
   object Refunds extends puredomain.Policy(Transfers, Notices, Refund) {
     override val retries = puredomain.Retries(attempts = 3, first = puredomain.hour(1), max = puredomain.hour(1))
@@ -807,7 +794,6 @@ object Hourly {
   val Refunding = puredomain.Model(Refund)(Refunds)
 }
 
-// A version of `Refunds` that tries to tell the customer when it can't settle the refund.
 object Careful {
   object Refunds extends puredomain.Policy(Transfers, Notices, Refund) {
     val on = from(Refund) {
@@ -820,7 +806,6 @@ object Careful {
   val Refunding = puredomain.Model(Refund)(Refunds)
 }
 
-// A newer version of `Refunds`, which pays twice as much and catches what fails.
 object Doubled {
   object Refunds extends puredomain.Policy(Transfers, Notices, Refund) {
     val on = from(Refund) {
@@ -835,7 +820,6 @@ object Doubled {
   val Refunding = puredomain.Model(Refund)(Refunds)
 }
 
-// A newer version of `Payback`, which pays twice as much.
 object Generous {
   object Payback extends puredomain.Policy(Transfer) {
     val on = from(Refund) {
@@ -904,7 +888,6 @@ object Sorry {
   val Refunding = puredomain.Model(Refund)(Refunds)
 }
 
-// A newer version of `Refunds`, which doesn't read the events of `Refund` any more.
 object Moved {
   object Refunds extends puredomain.Policy() {
     val on = from(Points) { case _ => () }

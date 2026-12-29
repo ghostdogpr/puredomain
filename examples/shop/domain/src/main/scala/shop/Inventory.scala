@@ -28,7 +28,6 @@ object Inventory extends EventSourced[Sku, Unit] {
   enum Command[+E, +A] {
     case Restock(quantity: Int)                 extends Command[InvalidQuantity, Int]
     case Reserve(order: OrderId, quantity: Int) extends Command[InvalidQuantity | OutOfStock, Int]
-    // These two change nothing for an order without a reservation.
     case Release(order: OrderId)                extends Command[Nothing, Unit]
     case Sell(order: OrderId)                   extends Command[Nothing, Unit]
   }
@@ -84,6 +83,5 @@ object Inventory extends EventSourced[Sku, Unit] {
   private def mustFit(quantity: Int): Rule[InvalidQuantity] =
     ensure(quantity > 0 && quantity <= MaxRestock && quantity <= MaxTotal - state.total, InvalidQuantity(id, quantity))
 
-  // Without it, reserving a negative quantity would add stock.
   private def mustBePositive(quantity: Int): Rule[InvalidQuantity] = ensure(quantity > 0, InvalidQuantity(id, quantity))
 }

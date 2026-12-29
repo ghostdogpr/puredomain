@@ -8,9 +8,7 @@ import puredomain.internal.{Handler, Members, PageRequest}
 import puredomain.runtime.{DeadLetter, Formats, Store}
 import puredomain.runtime.Store.Key
 
-// Runs a model on a store: it decides commands, answers queries and reads views, and does the rest of the work in the
-// background. The engine of a test has no background, so `runNext` does this work instead. It also checks the
-// invariants, and lets an AssertionError that a policy throws reach the caller.
+// Tests drive background work through `runNext` so failures reach the caller.
 final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
   model: Model[G, W],
   store: Store,
@@ -35,7 +33,6 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
   private val instances  = model.aggregates.map(aggregate => openInstances(entryOf(formats.aggregates)(_.aggregate, aggregate)))
   private val recipients = instances ++ model.transactions.map(one => openTransaction(entryOf(formats.transactions)(_.transaction, one)))
 
-  // A method, so that its type parameters name the types of the aggregate.
   private def openInstances[C, I, S, Ev, Cmd](one: Formats.Aggregate[C, I, S, Ev, Cmd]): Instances[?] = {
     def reads(subscriber: Subscriber) = subscriber.on.all.exists(_.aggregate eq one.aggregate)
     val folds                         = values.filter(value => reads(value.view)).map(value => new value.Reader(one))
@@ -46,7 +43,7 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
   private def openTransaction[C](one: Formats.Transaction[C]): Recipient =
     new Transactions[one.transaction.type](one.transaction)(store, one, this, queues, clock)
 
-  // Checks all of them before it starts any, since one that has started is never refused.
+  // Validate all rebuilds before starting any. A started rebuild cannot be refused.
   private val rebuilds = values.flatMap(_.rebuilds)
   private val refusals = rebuilds.flatMap(_.refusal)
   if (refusals.nonEmpty) throw new IllegalArgumentException(refusals.mkString("\n"))
@@ -69,7 +66,7 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
     query.aggregate.answer(instances.state(query.id), instances.callOf(context, query.id))(query.read)
   }
 
-  // Here and below, this is what runs this member of the model, but the compiler can't tell.
+  // Reference equality in entryOf guarantees the singleton types used in these casts.
   def instancesOf(aggregate: Decider): Instances[aggregate.type] =
     entryOf(instances)(_.aggregate, aggregate).asInstanceOf[Instances[aggregate.type]]
 
@@ -105,8 +102,7 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
     this
   }
 
-  // Removes the outcomes whose time has come. Each one still has the version that the take gave, so this never removes the
-  // outcome of a command that is sent again meanwhile.
+  // Check the versions returned by take to avoid deleting a newer outcome for the same id.
   @tailrec private def removeOutcomes(): Unit = {
     val old = store.take(Set(Keys.Outcomes), Lease, MostOutcomes)
     if (old.nonEmpty) store.write(expect = old.map((key, row) => key -> row.version).toMap, remove = old.map(_._1).toSet): Unit
@@ -114,10 +110,8 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
     if (old.size == MostOutcomes) removeOutcomes()
   }
 
-  // Runs one task that is due on this thread, if there is any, and lets its failure reach the caller.
   def runNext(): Unit = leases.take(limit = 1).foreach(_.run())
 
-  // Starts tasks that are due, and returns how long to wait before the next step.
   private def step(prepare: () -> Unit): FiniteDuration =
     Decider
       .attempt {
@@ -140,9 +134,7 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
 }
 
 private[puredomain] object Engine {
-  // How long a runtime keeps a task without renewing its lease. After that, any runtime can take the task again.
   private val Lease = 10.seconds
-  // How long to wait when no task is due, and when the store fails.
   private val Poll  = 100.millis
   private val Pause = 1.second
 

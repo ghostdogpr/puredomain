@@ -18,7 +18,6 @@ enum Payment {
 
 object Payments extends Capability[Payments]
 
-// What the shop does when something happens to an order or to its delivery.
 object Fulfillment extends Policy(Payments, Inventory, Order, Delivery) {
   import Inventory.Command.{Release, Reserve, Sell}
   import Order.Command.{Cancel, Pay}

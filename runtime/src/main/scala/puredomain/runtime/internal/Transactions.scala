@@ -12,7 +12,6 @@ import puredomain.runtime.{Formats, Store}
 import puredomain.runtime.Store.Key
 import puredomain.runtime.internal.Recipient.{Attempt, Members}
 
-// Decides the commands of one transaction, on the instances that it opens.
 final private[runtime] class Transactions[T <: Transaction[?]](val aggregate: T)(
   store: Store,
   protected val formats: Formats.Transaction[aggregate.Command],

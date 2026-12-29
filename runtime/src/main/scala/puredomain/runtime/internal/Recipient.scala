@@ -10,8 +10,6 @@ import puredomain.runtime.{Formats, IdReuse, Json, Store, StoreFailure}
 import puredomain.runtime.Store.{Key, Schedule}
 import puredomain.runtime.internal.Records.Receipt
 
-// An aggregate or a transaction of the model, which decides the requests that are sent to it, and saves what they
-// change.
 abstract private[puredomain] class Recipient(store: Store, queues: Queues) extends caps.Pure {
   import Recipient.*
 
@@ -22,16 +20,14 @@ abstract private[puredomain] class Recipient(store: Store, queues: Queues) exten
 
   final def name: String = formats.name
 
-  // What a write that keeps something for the instance `id` without changing it also puts.
+  // Force a conflict with deletion even when the instance state is unchanged.
   protected def guard(id: String): Write
 
-  // Here and below, `id` is the id of a request as JSON.
   protected def keysOf(id: String): Set[Key]
 
   // Reads the latest states if `last` is None.
   protected def decide[E, A](id: String, request: Sent[E, A], context: aggregate.Context, last: Option[Members]): Attempt[E, A]
 
-  // `as` gives the id of the command, if it has one, for the owner of its outcome.
   final def send[E, A](request: Sent[E, A], context: aggregate.Context, as: (=> String) => Option[CommandId]): Either[E, A] = {
     val id = encode(request.id)
     new Sending(id, request, context, as(Keys.ownerOf(name, id))).settle(keysOf(id))
@@ -39,21 +35,18 @@ abstract private[puredomain] class Recipient(store: Store, queues: Queues) exten
 
   final def encode(id: aggregate.Id): String = Keys.ascii(formats.id.encode(id))
 
-  // Sends one request, and keeps a receipt if it has an id.
   final protected class Sending[E, A](id: String, request: Sent[E, A], context: aggregate.Context, as: Option[CommandId]) {
     import request.command
 
-    // Decides and saves with the turns of the instances `held`. If the request uses others and conflicts with another
-    // write, it starts again with their turns too. Without any turn, it only saves what changes no instance.
+    // A transaction can discover more instances as it runs. Acquire their turns together on retry to avoid deadlocks.
     @tailrec def settle(held: Set[Key], last: Option[Members] = Some(Nil)): Either[E, A] =
       queues.run(held)(settleWith(held, last)) match {
         case Right(outcome) => outcome
-        // After a conflict, it needs the latest states, since it can use a new instance each time.
         case Left(used)     => settle(held ++ used.map(_.key), Option.when(held.isEmpty)(used))
       }
 
-    // Decides again after each conflict. It keeps its turns meanwhile, since other commands could otherwise make it wait
-    // each time. Returns the instances that it used if some of them have no turn.
+    // Keep the current turns across retries while they cover every instance, or competing commands could starve this
+    // one.
     @tailrec private def settleWith(held: Set[Key], last: Option[Members]): Either[Members, Either[E, A]] = {
       val attempt = decide(id, request, context, last)
       if (held.isEmpty && attempt.changesSomething) Left(attempt.members)
@@ -66,8 +59,7 @@ abstract private[puredomain] class Recipient(store: Store, queues: Queues) exten
         }
     }
 
-    // `others` is saved with the changes. Returns None if the request must be decided again, since another runtime has
-    // changed an instance.
+    // Return None on conflict so the caller can decide again on fresh state.
     def save(attempt: Attempt[E, A], others: Write = Write.Nothing): Option[Either[E, A]] =
       Decider.attempt(changesOf(attempt, others)) match {
         case Success(changes) if !changes.isEmpty =>
@@ -76,10 +68,10 @@ abstract private[puredomain] class Recipient(store: Store, queues: Queues) exten
               if (attempt.outcome.isRight) attempt.members.foreach(_.keep())
               Some(attempt.outcome)
             case Success(false) => readReceipt().map(firstOutcome(_, _))
-            // The write may have been done all the same, or an earlier send may have saved an outcome.
+            // The store may have committed before reporting the failure.
             case Failure(error) => Some(firstOutcomeOrFail(error))
           }
-        // There is nothing to write, so no conflict tells that a state is old.
+        // Without a write, stale reads need an explicit version check.
         case Success(_)                           => Option.when(isCurrent(attempt))(attempt.outcome)
         case Failure(error: InterruptedException) => throw error
         // A failure on an old state may not happen on the latest one.
@@ -122,12 +114,11 @@ abstract private[puredomain] class Recipient(store: Store, queues: Queues) exten
     private def readReceipt(): Option[(CommandId, String)] =
       as.flatMap(as => store.get(Set(as.outcome)).get(as.outcome).map(row => (as, row.text)))
 
-    // Sending a request again can fail because the states have changed since. The outcome of the first send is then in
-    // the receipt. Otherwise it throws `error`, even if reading the receipt fails too.
+    // A repeat send can fail on newer state. Prefer the original receipt and preserve the first error if the lookup
+    // fails.
     private def firstOutcomeOrFail(error: Throwable): Either[E, A] =
       Try(readReceipt()).toOption.flatten.fold(throw error)(firstOutcome(_, _))
 
-    // The outcome in the receipt. Throws an IdReuse if the receipt is the one of another command.
     private def firstOutcome(as: CommandId, first: String): Either[E, A] = {
       val kept   = Records.receipt.decode(first)
       val isSame = isText(kept.command, formats.command, command) && isText(kept.context, formats.context, context)
@@ -145,7 +136,6 @@ abstract private[puredomain] class Recipient(store: Store, queues: Queues) exten
 private[runtime] object Recipient {
   type Members = List[Instances[?]#Member]
 
-  // The outcome of one decision, and the instances that it used, in order.
   final class Attempt[+E, +A](val members: Members, result: Try[Either[E, A]]) {
     def outcome: Either[E, A] = result.get
 
@@ -155,11 +145,9 @@ private[runtime] object Recipient {
 
     def isLatest: Boolean = members.sizeIs <= 1 && members.forall(_.isRead)
 
-    // Whether `changes` conflicts if an instance has changed since, or it doesn't matter. A store can't check that an
-    // instance is still new without creating it.
+    // The store can only check an absent row when creating it. Read-only attempts may need a separate version check.
     def isChecked: Boolean = isLatest || !changesNothing || members.forall(_.version > 0)
 
-    // They at least check that the instances haven't changed since.
     def changes: Write =
       if (changesNothing) Write.all(members.map(_.check)) else Write.all(members.map(_.changes(isAlone = isLatest)))
   }

@@ -14,7 +14,6 @@ trait Mailbox {
 
 object Mailbox extends Capability[Mailbox]
 
-// Its events go to a view and to two policies, and it schedules a command.
 object Parcel extends Aggregate[String, Unit] {
   type State = Unit
 

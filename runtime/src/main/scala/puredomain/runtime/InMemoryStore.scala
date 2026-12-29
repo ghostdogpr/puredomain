@@ -50,7 +50,7 @@ final private[puredomain] class InMemoryStore(clock: () -> Long) extends Store {
     val claims = ready.take(limit).flatMap((key, times) => data.rows.get(key).map(row => (key, times, row.copy(version = row.version + 1))))
     data = claims.foldLeft(data) {
       case (Data(rows, all), (key, times, row)) =>
-        // Moves the row after those that are ready at the same time, so that one that is always ready doesn't hold them back.
+        // Reinsert at the end so a row that stays ready cannot starve its peers.
         Data(rows.updated(key, row), (all - key).updated(key, times.copy(held = now + lease.toMillis)))
     }
     claims.map((key, _, row) => (key, row))
@@ -65,7 +65,6 @@ final private[puredomain] class InMemoryStore(clock: () -> Long) extends Store {
 }
 
 private[puredomain] object InMemoryStore {
-  // Since when a row is due, and until when it is held.
   final private case class Times(due: Long, held: Long) {
     def ready: Long = due.max(held)
   }
@@ -77,7 +76,7 @@ private[puredomain] object InMemoryStore {
       case Schedule.Wake(delay)      => current.copy(due = current.due.min(now + delay.toMillis))
       case Schedule.Set(Some(delay)) =>
         val end = now + delay.toMillis
-        // Held until now, so that a row that is late again and again isn't ready before the others.
+        // Reset the hold to now so a repeatedly overdue row goes behind other ready rows.
         Times(if (current.due == Never.due) end else current.due.max(end), held = now)
       case Schedule.Set(None)        => Never
       case Schedule.Hold(delay)      => current.copy(held = now + delay.toMillis)
@@ -86,6 +85,6 @@ private[puredomain] object InMemoryStore {
 
   private given Ordering[Key] = Ordering.by(key => (key.group, key.id))
 
-  // A TreeSeqMap keeps the keys in the order in which they were added, so that a test always runs in the same order.
+  // Insertion order makes tests deterministic when several rows become ready together.
   final private case class Data(rows: TreeMap[Key, Row], times: TreeSeqMap[Key, Times])
 }

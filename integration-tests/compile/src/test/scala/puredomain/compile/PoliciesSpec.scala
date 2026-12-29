@@ -30,7 +30,6 @@ class PoliciesSpec extends CompileSuite {
   test("a policy calls the capabilities that its header names, and sends commands whose rejections it matches") {
     assertCompiles(policy("send(Counter(counter, Counter.Command.Add(Payments.charge(counter))), ())"))
     assertCompiles(policy("Mail.write(Payments.charge(counter).toString)", header = "Payments, Mail, Counter"))
-    // A method that the cases share can call capabilities and send commands.
     assertCompiles(
       policy(
         "charge(counter): Unit",

@@ -10,7 +10,6 @@ import puredomain.runtime.{Store, ZioRuntime}
 
 object ShopApp extends ZIOAppDefault {
 
-  // When the process is stopped, the server ends its requests, then the runtime and the pool are closed.
   def run: Task[Nothing] =
     ZIO
       .scoped(serve(Settings.port).flatMap(server => Console.printLine(s"The shop is open on http://localhost:${server.port}")) *> ZIO.never)

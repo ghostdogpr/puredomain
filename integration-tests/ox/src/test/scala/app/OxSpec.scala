@@ -13,10 +13,8 @@ import ox.{fork, never, supervised, useCloseableInScope, Ox}
 import puredomain.CallKey
 import puredomain.runtime.*
 
-// Only covers what depends on Ox. The tests of the runtime cover the rest.
 class OxSpec extends RuntimeSuite with InMemory {
 
-  // Records the key of each call, then runs `pay`.
   final private class OxTransfers(pay: (String, Int) => String) extends Transfers {
     private val keys = new ConcurrentLinkedQueue[String]
 

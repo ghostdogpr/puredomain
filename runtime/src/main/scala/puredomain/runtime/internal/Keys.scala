@@ -10,13 +10,8 @@ import puredomain.View
 import puredomain.runtime.Json
 import puredomain.runtime.Store.Key
 
-// The keys of all that a runtime stores. A group is a JSON array of what it is about, and an id is the JSON text of the
-// id of an instance or of the key of a view, so both stay readable.
-//
-// A store such as Postgres locks rows in the order of their groups, and saves a round trip if the rows whose versions it
-// checks come before the others, and if only the last of them can be new. So the words that start the groups sort in the
-// order in which the runtime needs them: "aggregate", "command", "delivery", "task", "value", "view page", "work command",
-// then "work". The rows that a write removes come last, so two folds of a value could deadlock if its pages came before it.
+// Group names determine lock order in Postgres. Checked rows come first to allow a single round trip. Values must
+// precede their page entries to avoid deadlocks with concurrent removals.
 private[puredomain] object Keys {
   private val Most = 500
 
@@ -33,7 +28,7 @@ private[puredomain] object Keys {
   // As a JSON array, so that the parts `a` and `b` can't be confused with the part `a,b`.
   def join(parts: String*): String = ascii(names.encode(parts.toList))
 
-  // A hash replaces a JSON text that is too long, and no JSON text looks like it. The texts of the rows have the whole id.
+  // A leading # distinguishes a hash from JSON. The row still contains the full id.
   private def short(json: String, most: Int): String = if (json.length <= most) json else s"#${Hash(json)}"
   def of(group: String, id: String): Key             = Key(group, short(id, Most))
   def isHash(key: Key): Boolean                      = key.id.startsWith("#")
@@ -50,9 +45,8 @@ private[puredomain] object Keys {
   // The ids of the instances that have a state, in the order of their first saves.
   def instances(aggregate: String): String               = group("instance", aggregate)
   def snapshots(aggregate: String): String               = group("snapshot", aggregate)
-  // A write that keeps something for an instance without changing it puts its guard, so that a deletion conflicts.
+  // Updating the guard makes a write conflict with deletion even when the state stays unchanged.
   def guards(aggregate: String): String                  = group("guard", aggregate)
-  // How late the scheduled commands that failed are.
   def delays(aggregate: String): String                  = group("late", aggregate)
   def additions(aggregate: String): Key                  = Key(group("addition"), join(aggregate))
   def deliveries(task: List[String]): String             = group("delivery" :: task*)
@@ -62,27 +56,21 @@ private[puredomain] object Keys {
   def pages(view: String, first: Option[String]): String = group("view page" :: view :: first.toList*)
   def letters(policy: String): String                    = group("dead letter", policy)
 
-  // The outcomes of the commands that the application sends, and those of the commands that a policy sends for a job.
   val Outcomes: String                                = group("command")
   def outcomesOf(job: String): String                 = group("work command", job)
-  // How the ids of the outcomes of an instance start.
   def ownerOf(name: String, id: String): String       = join(name, short(id, Most / 5)).init + ","
   def outcome(owner: String, command: String): String = owner + short(join(command).tail, Most / 5)
 
-  // The id of an entry of a history, or of what is delivered to a task. A dead letter that is replayed comes after the
-  // entries of `version` and before those of the next one, since these have a `replay` of 0.
+  // The replay suffix sorts a replay after the current version and before the next delivery.
   def entry(version: Long, replay: Long = 0L): String = hex.toHexDigits(version) + hex.toHexDigits(replay)
   def versionIn(entry: String): Long                  = HexFormat.fromHexDigitsToLong(entry, 0, 16)
 
-  // One that is unique, and that comes after those that this runtime asked for before.
   def next(time: Long): String = hex.toHexDigits(time) + hex.toHexDigits(count.incrementAndGet()) + hex.toHexDigits(Random.nextInt())
 
-  // The entries of one delivery. Exactly one of them `isFirst`.
   def part(delivery: String, index: Int): String = delivery + hex.toHexDigits(index)
   def isFirst(part: String): Boolean             = HexFormat.fromHexDigits(part, 32, 40) == 0
 
-  // The name of an aggregate or a view, as the model gives it. An object that is declared in a method has a number after
-  // its name.
+  // The compiler adds a numeric suffix to local objects.
   def nameOf(part: AnyRef): String = NameTransformer.decode(part.getClass.getSimpleName.replaceFirst("(\\$\\d+)?\\$$", ""))
 
   def versionOf(view: View[?, ?]): String = s"${nameOf(view)}/${view.version}"

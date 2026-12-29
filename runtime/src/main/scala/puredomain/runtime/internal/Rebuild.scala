@@ -9,7 +9,6 @@ import puredomain.runtime.{Formats, Store}
 import puredomain.runtime.Store.{Key, Row, Schedule}
 import puredomain.runtime.internal.Records.{Addition, PassProgress}
 
-// Fills one version of a view from the histories of one aggregate, or from its states if it keeps no history.
 final private[runtime] class Rebuild(store: Store, view: Formats.View[?, ?], source: Formats.Aggregate[?, ?, ?, ?, ?], task: Task, hasFill: Boolean)(
   fold: (id: String, rank: String, lease: Leases#Lease) -> Unit
 ) extends Work {
@@ -18,8 +17,7 @@ final private[runtime] class Rebuild(store: Store, view: Formats.View[?, ?], sou
   private val instances        = if (hasStates) Keys.instances(aggregate) else Keys.contents(aggregate)
   private val additions        = Keys.additions(aggregate)
   private val first            = keyOf("first")
-  // Runs an hour later. The events that older nodes save during a deploy don't wake the task of this version of the
-  // view, so this pass finds them.
+  // Older nodes do not wake this view during deployment. A second pass an hour later picks up their changes.
   private val second           = keyOf("second")
   @volatile private var isDone = false
 
@@ -27,13 +25,11 @@ final private[runtime] class Rebuild(store: Store, view: Formats.View[?, ?], sou
 
   def describe: String -> String = _ => s"Filling ${view.versionName} from $aggregate"
 
-  // The view can be read once the first pass is over.
   def isOver: Boolean = {
     if (!isDone) isDone = firstProgress.exists(_.isOver)
     isDone
   }
 
-  // Why the view can't be added. The instances can come from a runtime that has just started it.
   def refusal: Option[String] =
     Option.when(hasStates && !hasFill && firstProgress.isEmpty && hasInstances && firstProgress.isEmpty) {
       s"${view.name} is new and reads $aggregate, which already has instances but keeps no history.\n" +
@@ -56,8 +52,8 @@ final private[runtime] class Rebuild(store: Store, view: Formats.View[?, ?], sou
 
   def run(store: Store, lease: Leases#Lease): Unit = {
     val claim   = lease.claim
-    // Starts from the newest one, or it could follow the new instances forever. The first page also has all the states that
-    // are only in a table of the application, whose version is 0.
+    // Scan newest first so new instances cannot prolong the scan indefinitely. The first page also includes version 0
+    // rows from application tables.
     val lines   = store.list(instances, Records.pass.decode(claim.text).last, isReversed = true, Task.Most)
     val done    = lines.map(_._2.text).grouped(Task.Most).flatMap(task.withoutEntries(store, _)).toSet
     lease.proceed()
@@ -66,7 +62,6 @@ final private[runtime] class Rebuild(store: Store, view: Formats.View[?, ?], sou
     val removal =
       if (isOver && hasStates && claim.key == second) changeAdditions(store.get(Set(additions)))(_.filterNot(_.task == task.names))
       else Write.Nothing
-    // Conflicts if another runtime has taken the pass.
     val end     = put(claim.key, claim.version, PassProgress(lines.lastOption.map(_._1), isOver)) ++
       Write(schedule = SeqMap(claim.key -> Schedule.Set(Option.when(!isOver)(Duration.Zero))))
     (end ++ removal).saveTo(store): Unit

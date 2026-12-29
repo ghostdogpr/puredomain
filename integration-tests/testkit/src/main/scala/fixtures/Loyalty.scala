@@ -108,7 +108,6 @@ object Card extends StateMachine[String, Unit] {
   }
 }
 
-// What happened to each member. A referral is listed for both members.
 object Activity extends View[String, List[String]] {
   def initial = Nil
 
@@ -132,8 +131,7 @@ object Earnings extends View[String, Int] {
   }
 }
 
-// The last change to the points of each member. The second fold matches every event, but only gets those that the first
-// one doesn't match.
+// The second fold matches every event but should only see events the first fold skipped.
 object LastChange extends View[String, String] {
   def initial = ""
 
@@ -144,7 +142,6 @@ object LastChange extends View[String, String] {
   }
 }
 
-// When each member earned points or referred someone, and whether it was on the first day.
 object Timeline extends View[String, List[(String, Instant)]] {
   def initial = Nil
 
@@ -160,7 +157,6 @@ val Timelines = Model(Points, Referral)(Timeline)
 
 val Loyalty = Model(Points, Referral, Card)(Activity, Earnings, LastChange)
 
-// Gives two bonuses for each friend that a member refers.
 object Bonus extends Policy(Points) {
   val on = from(Referral) {
     case (member, Referral.Event.Referred(_)) =>

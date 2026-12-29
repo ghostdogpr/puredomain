@@ -10,26 +10,14 @@ import puredomain.runtime.{DeadLetter, Formats, InMemoryStore, Store}
 import puredomain.runtime.internal.Engine
 
 /**
-  * Runs a model in memory, for tests. `send`, `advance` and `replay` return once the views and the policies have done
-  * all the work that is due:
-  * {{{
-  * val runtime = TestRuntime(Bank)
-  * runtime.send(Account(alice, Deposit(10)))  // Right(10)
-  * runtime.query(Account.balance(alice))      // Right(10)
-  * runtime.state(Account, alice)              // Account.State(10, open = true)
-  * }}}
-  * Only `advance` moves the time, and the scheduled commands and the retries that are due later wait for it. The
-  * policies call the capabilities that the runtime is given, which are usually fakes. When a fake sends a command, the
-  * events of this command are handled after the policy returns. A policy that fails is retried as its `retries` say,
-  * and the later events of the same instance wait for it. After the last attempt, the event goes to `onFailure`, or
-  * becomes a dead letter. The failed attempts aren't logged: the error of the last one is in `deadLetters`.
+  * Runs a model in memory with a clock controlled by `advance`. Calls to `send`, `advance` and `replay` finish all
+  * work due before returning. If a capability sends a command, the policy finishes before the runtime handles that
+  * command's events.
   *
-  * A command that breaks an invariant isn't saved, and the call that led to it fails with an `AssertionError` that
-  * names the rule. The call also fails when a view or a scheduled command throws, or when an assertion fails in a fake
-  * and the policy doesn't catch it.
+  * A broken invariant prevents the command from being saved and raises an `AssertionError`. View and scheduled
+  * command errors also reach the caller. Policies follow their retry settings.
   */
 final class TestRuntime[M <: Model[?, ?]] private (open: (Store, () -> Long) -> Engine[?, ?]) {
-  // In milliseconds since 1970. `end` is the time that `advance` goes to.
   private var time      = 0L
   private var end       = 0L
   private var isRunning = false
@@ -56,18 +44,16 @@ final class TestRuntime[M <: Model[?, ?]] private (open: (Store, () -> Long) -> 
   def deadLetters: List[DeadLetter] = engine.deadLetters
 
   /**
-    * Gives the event of `letter` to its policy again, with all its retries and the same keys. It returns `false` if the
-    * letter was already replayed or dropped.
+    * Retries the event with its original keys and a full set of attempts. Returns `false` if the letter is gone.
     */
   def replay(letter: DeadLetter): Boolean = settle(engine.replay(letter))
 
   /**
-    * Removes `letter`. It returns `false` if the letter was already replayed or dropped.
+    * Discards the dead letter. Returns `false` if it was already replayed or dropped.
     */
   def drop(letter: DeadLetter): Boolean = engine.drop(letter)
 
-  // Does the work that is due until `end`, then returns `outcome`. When a capability calls the runtime during this
-  // work, the outer call does the rest.
+  // A capability can call back into the runtime. Leave pending work to the outermost call.
   private def settle[A](outcome: A): A = {
     if (!isRunning) {
       isRunning = true
@@ -93,9 +79,8 @@ final class TestRuntime[M <: Model[?, ?]] private (open: (Store, () -> Long) -> 
 object TestRuntime {
 
   /**
-    * A runtime for `model`, whose instances are all new. A policy that needs a capability gets the first of
-    * `capabilities` that implements it. The codecs of the model are derived as for a [[puredomain.runtime.Runtime]]. It
-    * throws an exception that names each problem when the model can't run, such as when a capability is missing.
+    * Starts a fresh model with the first matching implementation of each capability. Missing capabilities and other
+    * invalid settings fail at startup.
     */
   def apply[G <: Handler, W <: Subscriber](model: Model[G, W], capabilities: Any*)(
     using formats: Formats[G, W]
@@ -105,11 +90,8 @@ object TestRuntime {
   extension [G <: Handler, W <: Subscriber](runtime: TestRuntime[? <: Model[G, W]]) {
 
     /**
-      * Sends `request` with `context`, and returns its reply or its rejection.
-      *
-      * With an `id`, it sends `request` once. If it is sent again to the same instance with the same `id` and the same
-      * context, it isn't applied again and has the same outcome. If the `id` was used for another command or with
-      * another context, it throws an [[puredomain.runtime.IdReuse]].
+      * Returns the reply or rejection. With an `id`, the same command and context on the same instance or transaction
+      * return the original outcome. Changing the command or context throws `IdReuse`.
       */
     def send[D <: Handler, E, A, C](request: Request[D, E, A], context: C = (), id: String | None.type = None)(
       using @unused listed: Model.Lists[G, D],
@@ -137,7 +119,7 @@ object TestRuntime {
     def read[V <: View[?, ?], A](page: PageRequest[V, A])(using @unused listed: Model.Lists[W, V]): Page[A] = runtime.engine.read(page)
 
     /**
-      * Shows what sending `request` with `context` would do, and changes nothing. It doesn't check the invariants.
+      * Shows the outcome, state change and events without saving anything or checking invariants.
       */
     def inspect[D <: Decider, E, A, C](request: Request[D, E, A], context: C = ())(
       using @unused listed: Model.Lists[G, D],
@@ -156,8 +138,7 @@ object TestRuntime {
       runtime.engine.instancesOf(aggregate).state(id)
 
     /**
-      * Deletes the data of the instance `id` of `aggregate` and the work that it still has. The views keep their values,
-      * and the instance starts from `initial` again.
+      * Removes the instance and its pending work. Views retain their values. The next command starts from `initial`.
       */
     def delete[D <: Decider](aggregate: D, id: aggregate.Id)(using @unused listed: Model.Lists[G, D]): Unit =
       runtime.settle(runtime.engine.instancesOf(aggregate).delete(id))

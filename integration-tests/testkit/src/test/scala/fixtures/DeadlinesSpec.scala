@@ -92,7 +92,6 @@ class DeadlinesSpec extends munit.FunSuite {
   }
 }
 
-// Rings later, or again and again at once, until it is stopped or gives up. It breaks an hour after an overload.
 object Alarm extends Aggregate[String, Unit] {
   final case class State(rings: Int, isOn: Boolean) {
     def ring: State = copy(rings = rings + 1)

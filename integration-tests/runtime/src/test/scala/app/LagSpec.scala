@@ -19,7 +19,6 @@ abstract class LagSpec extends RuntimeSuite {
 
   private val hour = puredomain.hour(1)
 
-  // Runs `ship` for each call, with its number.
   final private class FakeCarrier(run: Int => Unit) extends Carrier {
     private val calls                                   = new AtomicInteger
     def ship(parcel: String)(using call: CallKey): Unit = run(calls.incrementAndGet())
@@ -29,7 +28,7 @@ abstract class LagSpec extends RuntimeSuite {
     def write(parcel: String)(using CallKey): Unit = ()
   }
 
-  // What is as late as something that was done at `time` or after it can't have a longer lag than this.
+  // Work done at or after `time` cannot have accumulated more lag than this.
   private def since(time: Long): FiniteDuration = (System.currentTimeMillis() - time).millis
 
   test("a policy is late by the age of the oldest event that it hasn't finished, also when it is behind others, and the other parts aren't") {
@@ -101,7 +100,6 @@ abstract class LagSpec extends RuntimeSuite {
     def lag             = sender.lag(Alarm)
     store.before = {
       case Call.Read => read.pass()
-      // Each command reads the state of its instance.
       case Call.Get  => if (first.isReached) second.pass() else first.pass()
     }
     val alarms          = Runtime.withLease(longLease)(Alarms, store)
@@ -134,7 +132,6 @@ abstract class LagSpec extends RuntimeSuite {
     // The view doesn't match these events, and reads 100 of them at a time.
     def spend[W <: Subscriber](runtime: Runtime[? <: Model[Points.type, W]], count: Int): Unit =
       (1 to count).foreach(_ => Abort(runtime.send(Points("ann", Spend(1)))): Unit)
-    // Where the runtime waits before it saves this part.
     def holdPart(part: Int): Gate                                                              = {
       val gate  = new Gate
       def folds = store.calls { case Call.Finish(_) | Call.Write => }

@@ -2,7 +2,6 @@ package shop
 
 import puredomain.*
 
-// The orders that each customer has checked out.
 object Orders extends View[(Customer, OrderId), Order.Status] {
   def initial = Order.Status.Open
 

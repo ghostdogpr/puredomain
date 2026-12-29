@@ -2,8 +2,7 @@ package puredomain.internal
 
 import puredomain.Graph
 
-// Computes the graph of a state machine and its problems from the names that its cases use, without macros. `P` is the
-// position of a case in the user's code.
+// The analysis uses case names and source positions (`P`) so it can run without compiler trees.
 final private[puredomain] case class MachineAnalysis[P](states: List[String], initial: String, cases: List[MachineAnalysis.Outer[P]]) {
   import MachineAnalysis.*
 
@@ -11,8 +10,7 @@ final private[puredomain] case class MachineAnalysis[P](states: List[String], in
   private def from(o: Outer[P]): List[String] =
     states.filter(s => o.pattern.conditions.contains(s) && cases.exists(_.pattern.names.contains(s)))
 
-  // For each outer case, the transitions of each of its commands, or why the command never applies. A case without a
-  // guard that matches every value of a command hides it from the later ones.
+  // Only an unguarded case covering every value can hide a later case.
   private val (_, results) = cases.foldLeft((Map.empty[Pair, P], List.empty[(P, List[Either[Problem[P], List[Graph.Transition]]])])) {
     case ((winners, results), o) =>
       val (decided, result) = o.commands.foldLeft((winners, List.empty[Either[Problem[P], List[Graph.Transition]]])) {
@@ -47,8 +45,7 @@ final private[puredomain] case class MachineAnalysis[P](states: List[String], in
 
 private[puredomain] object MachineAnalysis {
 
-  // `names` has the cases that a pattern names, and `conditions` those that it can match, each with what every
-  // alternative requires of its value, which is Nil if it matches every value.
+  // A wildcard can match cases it never names. Each alternative lists its constraints, with Nil for a full match.
   final case class Matched(names: List[String], conditions: Map[String, List[List[String]]]) {
     def covers(name: String): Boolean = conditions.get(name).exists(_.contains(Nil))
 
@@ -58,14 +55,13 @@ private[puredomain] object MachineAnalysis {
 
   final case class Outer[P](at: P, pattern: Matched, guard: Option[String], commands: List[Inner[P]])
 
-  // A target that is None is the state that the case is in.
+  // A None target keeps the current state.
   final case class Inner[P](at: P, pattern: Matched, guard: Option[String], targets: List[Option[String]])
 
   final case class Pair(state: String, command: String)
 
   final case class Hidden[P](pair: Pair, by: P)
 
-  // `hidden` has the earlier cases that handle the same commands. It is empty if the case only matches final states.
   final case class Problem[P](at: P, hidden: List[Hidden[P]]) {
     def message(where: P => String): String =
       if (hidden.isEmpty) "This case never applies: it only matches states that no case names, which are final."

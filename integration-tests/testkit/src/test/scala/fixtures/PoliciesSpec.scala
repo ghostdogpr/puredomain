@@ -59,7 +59,6 @@ class PoliciesSpec extends munit.FunSuite {
     val keys                 = transfers.calls.map(_.key)
     assertEquals(keys.map(keys.indexOf(_)).toList, List(0, 0, 2))
     assertEquals(notices.keys, keys)
-    // The command that is sent between the calls is applied once.
     assertEquals(runtime.query(Refund.transfers("ann")), Right(List("t-ann-10")))
   }
 
@@ -77,7 +76,6 @@ class PoliciesSpec extends munit.FunSuite {
     val runtime   = TestRuntime(Refunding, transfers, new FakeNotices)
     transfers.isDown = true
     assertEquals(runtime.send(Refund("ann", Refund.Command.Ask(10))), Right(()))
-    // The policy makes three attempts, and waits 1 second, then 2.
     val tries     = List(0.seconds, 1.second, 1.second, 1.second, 1.hour).map { wait =>
       runtime.advance(wait)
       (transfers.calls.size, runtime.deadLetters.size)
@@ -343,7 +341,6 @@ object `Add mail` extends Policy(Mail) {
   val on = from(Task) { case (task, Task.Event.Added) => Mail.write(task, "added") }
 }
 
-// Pays each refund in two transfers, through a method.
 object Halves extends Policy(Transfers, Notices) {
   private def pay(refund: String, half: String, amount: Int): Handling[Unit] = {
     Transfers.transfer(refund, amount)(using key(half)): Unit

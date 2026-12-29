@@ -7,14 +7,11 @@ import scala.quoted.*
 import puredomain.internal.Members
 import puredomain.testkit.Sample
 
-// Derives the samples of a type where the user asks for them. An error names the path to the type that has none, such
-// as Command.AddItem.sku.
 object Derivation {
 
   def sample[A: Type](using Quotes): Expr[Sample[A]] = {
     import quotes.reflect.*
 
-    // A nested type is named with the types that enclose it, such as Order.Command.
     def name(s: Symbol): String =
       if (s.isNoSymbol || s.isPackageDef || s.owner.isPackageDef) s.name.stripSuffix("$")
       else s"${name(s.owner)}.${s.name.stripSuffix("$")}"

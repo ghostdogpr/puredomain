@@ -43,7 +43,6 @@ class AirportStories extends munit.FunSuite {
   private val aisle     = Seat(1, "B")
   private val reykjavik = Airport(AirportCode("KEF"), "Reykjavik", 63.99, -22.61)
 
-  // Flight 7 has two seats and boards after two minutes.
   final private class Story(val weather: FakeWeather = FakeWeather(), val notifications: FakeNotifications = FakeNotifications()) {
     val airport = TestRuntime(BlackbirdAir, weather, notifications)
     val plan    = Plan(reykjavik, "B4", airport.now + 2.minutes)

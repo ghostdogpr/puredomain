@@ -4,8 +4,6 @@ import puredomain.*
 
 final case class Reviewer(name: String)
 
-// Some of its states have names that a diagram must escape. An article that is submitted without a reviewer is reviewed
-// by whoever submits it.
 object Review extends StateMachine[Int, Reviewer] {
   enum State {
     case Draft

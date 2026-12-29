@@ -16,18 +16,12 @@ import puredomain.runtime.{CodecFailure, Json, Store, StoreFailure}
 import puredomain.runtime.Store.*
 
 /**
-  * A [[Store]] that keeps everything in Postgres, so that the runtimes of several nodes can share it:
-  * {{{
-  * val store = PostgresStore(dataSource)
-  * Using.resource(Runtime(Shop, store, BankPayments(bank)))(serve)
-  * }}}
-  * The application owns `dataSource`, such as a pool of connections, and closes it after its runtimes.
+  * A PostgreSQL `Store` that multiple nodes can share. The application closes the data source after its runtimes.
   */
 final class PostgresStore private (transactor: Transactor, rows: SqlLiteral, tables: List[Table[?, ?]]) extends Store {
   import PostgresStore.{*, given}
 
-  // For an operation that is a single statement, which then commits by itself in one round trip. A pool may turn
-  // auto-commit off by default.
+  // Pools can disable auto-commit. Enable it for single statements to save a round trip.
   private val single = transactor.withConnectionConfig(_.setAutoCommit(true))
 
   private val appTables = new AppTables(tables)(select)
@@ -36,13 +30,13 @@ final class PostgresStore private (transactor: Transactor, rows: SqlLiteral, tab
     if (keys.exists(key => appTables.isUsed(key.group))) readAtOnce(appTables.get(keys)) else single.connect(select(keys))
   }
 
-  // Reads one snapshot, so that the versions are those of the rows of the application.
+  // The store's versions and the application rows must come from the same snapshot.
   private def readAtOnce[A](run: DbTx ?=> A): A = transactor.transact {
     sql"SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY".update.run(): Unit
     run
   }
 
-  // Without this LIMIT, Postgres would plan to read the whole table while it is small, and keep this plan once it is large.
+  // LIMIT prevents Postgres from reusing a full scan plan chosen while the table was small.
   private def select(using DbCon)(keys: Set[Key]): Map[Key, Row] =
     sql"""SELECT found.* FROM json_to_recordset(${Keys.encode(keys.toList)}::json) AS wanted ("group" text, id text)
           CROSS JOIN LATERAL (
@@ -60,13 +54,13 @@ final class PostgresStore private (transactor: Transactor, rows: SqlLiteral, tab
   def write(expect: Map[Key, Long], put: Map[Key, String], remove: Set[Key], schedule: Map[Key, Schedule]): Boolean = attempt {
     val texts              = appTables.refer(put)
     def isChange(key: Key) = put.contains(key) || schedule.contains(key) || remove.contains(key)
-    // Every write locks its rows in the same order, so that two of them don't deadlock.
+    // A consistent lock order prevents deadlocks.
     val keys               = (expect.keySet ++ put.keySet ++ schedule.keySet).toList.sortBy(key => (key.group, key.id))
-    // They wait for the other rows. In a single statement, they miss a row that another write inserts while this one waits
-    // for a lock. The runtime then always expects the version of a row that this other write changes.
+    // A delete can miss a concurrent insert while waiting for a lock. The runtime also checks a version changed by
+    // that insert.
     val removals           = (remove -- expect.keySet).groupMap(_.group)(_.id).toList.map(Part.Removal(_, _))
-    // A single statement can commit by itself if a conflict leaves nothing to roll back, which saves a round trip. So it
-    // only locks the rows that come before the last one that it expects, and changes them at the end.
+    // Auto-commit is safe only if a conflict leaves nothing to undo. Lock earlier rows and defer changes until the
+    // final version check.
     val checks             = keys.take(keys.lastIndexWhere(expect.contains))
     val isAlone            = put.keys.forall(key => !appTables.isUsed(key.group)) &&
       keys.size + checks.count(isChange) + removals.size <= MostParts && checks.forall(expect.get(_).exists(_ > 0))
@@ -75,7 +69,7 @@ final class PostgresStore private (transactor: Transactor, rows: SqlLiteral, tab
     val parts: List[Part]  =
       locks.map(key => Part.Step(stepOf(key, expect.get(key), None, isRemoved = false, None))) ++
         (keys.drop(locks.size) ++ locks.filter(isChange)).map(change) ++ removals
-    // The commit is included, since it checks the deferred constraints.
+    // Deferred constraints can fail at commit.
     try
       if (isAlone) single.connect(run(parts))
       else
@@ -88,8 +82,7 @@ final class PostgresStore private (transactor: Transactor, rows: SqlLiteral, tab
     catch { case NonFatal(error) if hasState(error)(state => RefusalClasses(state.take(2))) => throw CodecFailure(error) }
   }
 
-  // Runs `parts` in one statement. Returns false if a row doesn't have the expected version. Postgres can run them in any
-  // order, so each step reads the one before it, which keeps the order of the locks.
+  // Each step depends on the previous one so Postgres acquires locks in order.
   private def run(parts: List[Part])(using DbCon): Boolean = {
     def follows(i: Int) = if (i < 0) sql"true" else sql"EXISTS (SELECT FROM ${nameOf(i)})"
     val isDone          = follows(parts.lastIndexWhere(_.isInstanceOf[Part.Step]))
@@ -107,8 +100,7 @@ final class PostgresStore private (transactor: Transactor, rows: SqlLiteral, tab
       .forall(parts => sql"WITH $parts SELECT CASE WHEN $isDone THEN true ELSE $SkipSync END".query[Boolean].run().contains(true))
   }
 
-  // Changes the row of `key`, or only locks it, if it has the expected version. It returns a row if it is done. An upsert
-  // would create a row again that another write has just removed, so it is only for a row with any version.
+  // An upsert could recreate a concurrently deleted row, so only use it without a version check.
   private def stepOf(key: Key, expect: Option[Long], text: Option[String], isRemoved: Boolean, schedule: Option[Schedule])(follows: Frag): Frag = {
     val times                   = schedule.map(timesOf)
     val changes                 = (text.map(text => sql"version = r.version + 1, text = $text") ++ times.map(_.changes)).reduceOption((a, b) => sql"$a, $b")
@@ -126,21 +118,20 @@ final class PostgresStore private (transactor: Transactor, rows: SqlLiteral, tab
     }
   }
 
-  // The times of a new row, and what changes in the times of another one. `least` and `greatest` ignore NULL.
+  // Postgres ignores NULL arguments to least and greatest.
   private def timesOf(schedule: Schedule): (due: Frag, held: Frag, changes: Frag) = {
     def endOf(delay: FiniteDuration) = sql"$Now + ${delay.toMillis}"
     schedule match {
       case Schedule.Wake(delay)      => (endOf(delay), Null, sql"due = least(r.due, ${endOf(delay)})")
-      // Held until now, so that a row that is late again and again isn't ready before the others.
+      // Reset the hold to now so a repeatedly overdue row goes behind other ready rows.
       case Schedule.Set(Some(delay)) => (endOf(delay), Now, sql"due = greatest(r.due, ${endOf(delay)}), held = $Now")
       case Schedule.Set(None)        => (Null, Null, sql"due = NULL, held = NULL")
       case Schedule.Hold(delay)      => (Null, endOf(delay), sql"held = ${endOf(delay)}")
     }
   }
 
-  // Looks for the groups in a random order and stops once it has enough rows, so that each row is found in the end.
-  // Looking for one group at a time lets the index skip the rows of the others. ARRAY makes Postgres run the subquery only
-  // once, since it would lock other rows each time.
+  // Shuffling prevents starvation. Scanning one group at a time uses the index. ARRAY runs the locking subquery once
+  // so it cannot lock extra rows on a second evaluation.
   def take(groups: Set[String], lease: FiniteDuration, limit: Int): Vector[(Key, Row)] = attempt {
     single.connect {
       sql"""UPDATE $rows SET held = $Now + ${lease.toMillis}, version = version + 1
@@ -169,48 +160,41 @@ final class PostgresStore private (transactor: Transactor, rows: SqlLiteral, tab
 object PostgresStore {
 
   /**
-    * A store whose table is in the database of `dataSource`. It creates it if it doesn't exist, and throws if it can't. It
-    * blocks the calling thread, so wrap it in `ZIO.attemptBlocking` with ZIO.
+    * Opens the case-sensitive table `rows`, creating it if missing. This call blocks. Changing `rows` does not
+    * migrate data.
     *
-    * `rows` is the name of the table, used exactly as given, case included. Another name makes a new, empty table. To keep
-    * the data of an application when the name changes, first stop its nodes, then rename the table.
-    *
-    * `tables` are those of the application, for the aggregates and the views that it keeps in its own ones. What the
-    * store has already saved as JSON moves there when it next changes. Stop the nodes that run without a table before
-    * you add it, since they can't read what it holds.
+    * Use `tables` to store aggregate states or view entries in application tables. Stop nodes that lack the mapping
+    * first. Existing JSON values move to the mapped table on their next update.
     */
   def apply(dataSource: DataSource, rows: String = "puredomain_rows", tables: List[Table[?, ?]] = Nil): PostgresStore = {
     val transactor = Transactor(dataSource)
     val own        = RowTable(rows)
     def create()   = transactor.transact(own.create())
-    // When several nodes create the table at the same time, all but one can fail. The second attempt finds the table.
+    // A concurrent creator may win the race. A second attempt finds its table.
     try create()
     catch { case NonFatal(_) => create() }
     new PostgresStore(transactor, own.rows, tables)
   }
 
-  // A part of a write: a row that it changes or checks, or the rows of a group that it removes whatever their versions are.
   private enum Part {
     case Step(change: Frag => Frag)
     case Removal(group: String, ids: Set[String])
   }
 
-  // The time of the database in milliseconds, so that the nodes agree on it. Unlike `clock_timestamp()`, it doesn't
-  // change during a statement, so Postgres can look it up in an index.
+  // The database clock is shared across nodes. A timestamp fixed for the statement allows an index scan.
   private val Now = sql"(extract(epoch FROM statement_timestamp()) * 1000)::bigint"
 
   private val Null = sql"NULL::bigint"
 
-  // After a conflict, there is nothing to save, so the commit doesn't have to wait for the disk. This is false, and only
-  // applies to the current transaction.
+  // A conflict leaves nothing to flush. This expression returns false and disables synchronous commit only for this
+  // transaction.
   private val SkipSync = sql"set_config('synchronous_commit', 'off', true) IS NULL"
 
-  // How many parts a statement has at most. Postgres takes disproportionately longer with more of them.
+  // Larger statements take disproportionately longer to plan and run.
   private val MostParts = 50
 
   private def nameOf(part: Int): SqlLiteral = SqlLiteral(s"part$part")
 
-  // Passes several texts or keys to a query as one JSON array.
   private val Texts: Json[List[String]] = Json.derived
   private val Keys: Json[List[Key]]     = Json.derived
 
@@ -218,15 +202,12 @@ object PostgresStore {
 
   private given DbCodec[Row] = DbCodec[(Long, String)].biMap(Row(_, _), row => (row.version, row.text))
 
-  // The errors with which Postgres stops a transaction because of another one. Nothing is written then. The order of
-  // the writes prevents them at READ COMMITTED, but a database or a pool can use a stricter isolation level by default,
-  // and the tables of the application can cause others.
+  // Stricter isolation or application tables can cause serialization failures and deadlocks even with ordered locks.
   private val StopCodes = Set("40001", "40P01")
 
-  // The classes of the errors with which Postgres refuses a row for good: data exceptions and broken constraints.
+  // Data exceptions and constraint violations permanently reject the write.
   private val RefusalClasses = Set("22", "23")
 
-  // Runs `operation` again each time that Postgres stops it because of another transaction.
   @tailrec private def attempt[A](operation: => A): A =
     Try(operation) match {
       case Success(a)                                   => a

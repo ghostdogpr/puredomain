@@ -5,16 +5,14 @@ import java.util.concurrent.locks.ReentrantLock
 
 import puredomain.runtime.Store.Key
 
-// Runs the work on each key one at a time, such as the commands of an instance or the changes of a view value, in the
-// order in which it came. A queue only exists while it has work.
+// Work on the same key runs in arrival order. Idle queues are discarded.
 final private[runtime] class Queues {
   import Queues.*
 
   private val queues = new ConcurrentHashMap[Key, Queue]
 
-  // Runs `work` with the turns of all `keys`.
   def run[A](keys: Set[Key])(work: => A): A = keys.toList match {
-    // Most commands use one instance, and `runAll` would make them 25% slower in memory.
+    // Avoid allocating a collection of turns for the common single-instance command.
     case List(key) => runOne(key)(work)
     case several   => runAll(several.sortBy(key => (key.group, key.id)))(work)
   }
@@ -28,8 +26,7 @@ final private[runtime] class Queues {
     } finally leave(key)
   }
 
-  // All take their turns in the same order, so that two never wait for each other. Nested calls for many keys would
-  // overflow the stack.
+  // Acquire turns in a consistent order to avoid deadlocks. Recursion would overflow on large transactions.
   private def runAll[A](keys: List[Key])(work: => A): A = {
     if (Thread.interrupted()) throw new InterruptedException
     val locks = keys.map(enter(_).turn)

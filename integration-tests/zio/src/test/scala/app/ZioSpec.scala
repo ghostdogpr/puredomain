@@ -7,7 +7,6 @@ import zio.ZIO
 import puredomain.Page
 import puredomain.runtime.{IdReuse, RuntimeFailure, StoreFailure, ZioRuntime}
 
-// Only covers what depends on ZIO. The tests of the runtime cover the rest.
 class ZioSpec extends munit.ZSuite with InMemory {
   private val alice = AccountId("alice")
 

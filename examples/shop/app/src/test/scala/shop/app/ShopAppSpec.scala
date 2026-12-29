@@ -7,15 +7,12 @@ import sttp.client4.*
 import sttp.model.{Method, Uri}
 import sttp.model.Method.{GET, PATCH, POST}
 
-// Each server runs it.
 trait ShopAppSpec extends munit.FunSuite {
 
-  // Tests a new shop, whose server keeps it in memory.
   protected def testShop(name: String)(check: Client => Unit): Unit
 
   private val http = DefaultSyncBackend()
 
-  // Each call returns the status and the body of the response.
   final class Client(port: Int) {
     def get(path: String, customer: String = "ann"): (Int, String)                                      = call(GET, path, customer, "")
     def post(path: String, body: String, customer: String = "ann", key: String = "none"): (Int, String) = call(POST, path, customer, body, key)
@@ -33,7 +30,6 @@ trait ShopAppSpec extends munit.FunSuite {
     }
   }
 
-  // The policy and the views run in the background, so their effects show a moment after the call.
   @tailrec private def eventually(call: => (Int, String), expected: (Int, String), tries: Int = 500): Unit = {
     val response = call
     if (response != expected && tries > 0) {

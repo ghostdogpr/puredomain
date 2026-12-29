@@ -10,13 +10,11 @@ import puredomain.runtime.{Formats, RebuildInProgress, Store}
 import puredomain.runtime.Store.{Key, Row}
 import puredomain.runtime.internal.Records.{Batch, Before, Content}
 
-// Reads and folds the values of one version of a view, which has its own values and tasks. The values are written with
-// the progress of the task that folds them, so each event is folded once.
+// Commit view changes and task progress together so each event is folded once.
 final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store: Store, queues: Queues) {
   val view: View[K, A] = formats.view
 
   private val name: String = formats.versionName
-  // Each reader adds its own one, before the first read.
   private var fillers      = List.empty[Rebuild]
 
   def rebuilds: List[Rebuild] = fillers
@@ -30,7 +28,6 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
   def read[B](page: PageRequest[?, B], group: Option[First[K]], entry: (K, A) -> B): Page[B] = {
     checkFilled()
     val size  = page.count.max(0).min(Int.MaxValue - 1)
-    // Reads one more, to know whether there are others.
     val all   = store.list(Keys.pages(name, group.map(encodeFirst)), page.after.filter(Ranks.isRank), page.isNewestFirst, size + 1)
     val lines = all.take(size)
     Page(
@@ -43,8 +40,7 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
 
   private def checkFilled(): Unit = if (!rebuilds.forall(_.isOver)) throw RebuildInProgress(formats.name)
 
-  // Folds the events of one aggregate into the view. The task has the name of both, so a runtime whose version of the
-  // view doesn't read this aggregate leaves its events to the others.
+  // Include the aggregate in the task name so only nodes that read this source handle its events.
   final class Reader[I, S, Ev](source: Formats.Aggregate[?, I, S, Ev, ?]) {
     private val folds   = source.handlers(view.on)
     private val fills   = source.stateHandlers(view.fill)
@@ -63,9 +59,8 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
     // An event only has its id once it is saved.
     def matches(event: (I, Ev), time: Instant): Boolean = folds.exists(_(event)(EventId(time, "")).isDefined)
 
-    // Folds the instance `id` while the view is being filled. The first of its entries has the state that fills the view, so
-    // this adds one if there is none yet. It also saves the state again: the next write of a runtime that has cached it
-    // conflicts, and this runtime then learns about the view. A row that only the application wrote gets `rank`.
+    // If there are no entries, add one with the state needed for the fill. Rewriting the state forces nodes with
+    // cached copies to learn about the new view on their next write.
     @tailrec def fillAll(id: String, rank: Option[String], running: Running): Unit = {
       val (state, head) = (stateOf(id), task.headOf(id))
       val saved         = store.get(Set(state, head))
@@ -86,7 +81,7 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
       if (turn.entries.nonEmpty && !(finish(turn) && turn.isLast)) foldAll(id, running)
     }
 
-    // The instances that change the same value take turns, so that they only conflict with those of other runtimes.
+    // Serialize local changes to the same key to avoid conflicts within this runtime.
     private def finish(turn: Task.Turn): Boolean = {
       val changes = fold(turn)
       queues.run(changes.keySet.map(rowOf)) {
@@ -96,7 +91,6 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
       }
     }
 
-    // What the entries of `turn` do to each value. Each event is folded by the first fold that matches it.
     private def fold(turn: Task.Turn): Map[String, Vector[Change]] = {
       val instance = source.id.decode(turn.id)
       // Instances of two aggregates can have the same id.
@@ -126,12 +120,11 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
     private def stateOf(id: String): Key = Keys.of(source.content, id)
   }
 
-  // A change of the value of `key`. The least of its ranks gives the place of the key in the pages.
+  // The earliest rank determines the key's position even if events arrive out of order.
   final private class Change(val key: K, val rank: String, val change: A -> A)
 
   private def rowOf(key: String): Key = Keys.of(Keys.values(name), key)
 
-  // Each value is also in a row of the page of all the keys, and in one of the page of its group if it has one.
   private def save(changes: Map[String, Vector[Change]]): Write = {
     val current = if (changes.isEmpty) Map.empty[Key, Row] else store.get(changes.keySet.map(rowOf))
     Write.all(changes.map { (key, all) =>

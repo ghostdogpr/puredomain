@@ -84,7 +84,6 @@ export class Airport {
     await this.#show(api.flight(wanted))
   }
 
-  // Only the answer to the latest request counts.
   async #show(answer: Promise<Flight>): Promise<void> {
     const request = ++this.#requests
     const flight = await answer

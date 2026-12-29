@@ -7,8 +7,7 @@ import puredomain.runtime.Store.{Key, Row}
 import puredomain.runtime.internal.{Keys, Ranks}
 import puredomain.runtime.internal.Records.Content
 
-// The tables of the application. Where one of them has a value, the rows of the store only say so. A state that the store
-// never saved has the version 0, and the runtime knows what this means. `select` reads rows of the store.
+// Application tables hold the actual values. Version 0 identifies rows the store has never saved.
 final private[postgres] class AppTables(tables: List[Table[?, ?]])(select: DbCon ?-> Set[Key] -> Map[Key, Row]) {
   import AppTables.*
 
@@ -28,13 +27,11 @@ final private[postgres] class AppTables(tables: List[Table[?, ?]])(select: DbCon
     saved.map((key, row) => key -> complete(key.group, row)) ++ initial
   }
 
-  // Completes `page`, which the store has. The first page of the instances also has those that the store never saved, all at
-  // once and before the others.
   def list(group: String, isStart: Boolean)(page: Vector[(String, Row)])(using DbCon): Vector[(String, Row)] =
     all.filter(_ => isStart).find(_.instances.contains(group)).fold(Vector.empty)(listUnsaved) ++
       page.map((id, row) => (id, complete(group, row)))
 
-  // From the last one, so that if a rebuild saves only some of them, the places of the others still come before.
+  // Process rows in reverse so a partial rebuild preserves the positions of the remaining rows.
   private def listUnsaved(rows: Rows[?, ?])(using DbCon): Vector[(String, Row)] = {
     def keyOf(id: String) = Keys.of(rows.main, id)
     val ids               = rows.ids
@@ -46,7 +43,7 @@ final private[postgres] class AppTables(tables: List[Table[?, ?]])(select: DbCon
     key -> Some(text).filter(_ => all.exists(_.hasValues(key.group))).flatMap(Content.in).fold(text)(_.copy(json = InTable).text)
   }
 
-  // What to do in the tables once the store has put its own rows. It finds the ids first, since a row can have one.
+  // Resolve ids before overwriting store rows because a row may contain the full id behind a hash.
   def changes(put: Map[Key, String])(using DbCon): List[DbTx ?=> Unit] =
     for {
       (key, text) <- put.toList
@@ -72,8 +69,7 @@ final private[postgres] class AppTables(tables: List[Table[?, ?]])(select: DbCon
 }
 
 private object AppTables {
-  // The JSON of a value that is in a table. It isn't JSON, so a runtime that doesn't know this table fails to decode it
-  // instead of using the initial state.
+  // An invalid JSON marker forces nodes without this table mapping to fail on read.
   private val InTable = "in a table of the application"
 
   private val PageSize = 100

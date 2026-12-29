@@ -91,7 +91,6 @@ abstract class SendingSpec extends RuntimeSuite {
     val first  = Cell("a", Cell.Command.Set(Text("first")))
     a.send(first, id = "1")
     a.send(Cell("a", Cell.Command.Set(ReadFailure)), id = "2")
-    // This runtime has no cached state.
     val b      = Runtime(Cells, shared.node())
     useRuntimes(a, b) {
       b.send(first, id = "1")
@@ -111,7 +110,6 @@ abstract class SendingSpec extends RuntimeSuite {
     other.before = { case Call.Read => throw new IOException("no history") }
     assertEquals(d.send(earn, id = "1"), 5)
     assertEquals(intercept[StoreFailure](d.send(earn, id = "2")).cause.getMessage, "no history")
-    // The first failure is the one that is reported.
     other.before = {
       case Call.Read =>
         other.before = { case Call.Get => throw new IOException("no receipt") }
@@ -183,7 +181,6 @@ abstract class SendingSpec extends RuntimeSuite {
       assertEquals(cells.query(Cell.content("a")), Text("empty"))
       // A character that Postgres can't store in a text.
       cells.send(set(Text("one")), id = "\u0000")
-      // The id is already used, whatever is sent with it now.
       assertEquals(intercept[IdReuse](cells.send(set(WriteFailure), id = "\u0000")), IdReuse("Cell", "a", "\u0000"))
     }
   }
@@ -205,14 +202,12 @@ abstract class SendingSpec extends RuntimeSuite {
       assertEquals(second.query(Basket.contents("filled")).items, many)
       assertEquals(second.query(Basket.contents("packed")).wrap, boxes)
       assertEquals(second.query(Basket.contents("weighed")).weight, weight)
-      // The second runtime compares the command with the one in the receipt of the first runtime.
       List(first, second).foreach(_.send(fill, id = "1"))
     }
   }
 
   test("a decision reads the clock once, and another runtime reads back the time that it keeps") {
     val (store, ticks) = (newStore(), new AtomicLong)
-    // The clock of the first runtime moves each time that it is read.
     val (a, b)         = (Runtime.withClock(() => ticks.incrementAndGet())(Stopwatches, store), Runtime(Stopwatches, store.node()))
     val measure        = Stopwatch("a", Stopwatch.Command.Measure)
     useRuntimes(a, b) {

@@ -124,7 +124,6 @@ export class Globe {
     if (this.airport.board) this.#drawRoutes(this.airport.board, project, x, y, radius, time)
   }
 
-  // It drifts around the hub, or turns until the selected destination is where the aircraft doesn't hide it.
   #turn(elapsed: number): void {
     const target = this.airport.selected
     const swing = this.isStill ? 0 : Math.sin((this.#last / 1000) * 0.07)
@@ -134,7 +133,7 @@ export class Globe {
     this.#longitude = shortest(this.#longitude + shortest(longitude - this.#longitude) * share)
   }
 
-  // The center of the globe when `place` is in the middle, or up and to the left of the aircraft.
+  // Offset the destination on wide screens so the aircraft does not cover it.
   #facing(place: Place, isBesideAircraft: boolean): [latitude: number, longitude: number] {
     if (!isBesideAircraft || this.canvas.clientWidth < 600) return [place.latitude * 0.8, place.longitude]
     const latitude = place.latitude * radians

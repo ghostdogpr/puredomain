@@ -7,8 +7,6 @@ import puredomain.{Decider, NotAllowed, Policy, StateMachine, Transaction, View}
 import puredomain.internal.{First, Members}
 import puredomain.runtime.{Formats, Json}
 
-// Finds the Json of each type of a model where the user creates a runtime, and reports there everything that prevents
-// the runtime from storing the model.
 object FormatsMacro {
 
   def derive[G: Type, W: Type](using Quotes): Expr[Formats[G, W]] = {
@@ -32,8 +30,7 @@ object FormatsMacro {
         none[A]
     }
     def member(of: Symbol, name: String): TypeRepr                                     = of.termRef.select(of.moduleClass.typeMember(name)).dealias
-    // A type that the object leaves abstract, such as the events of an aggregate that emits none, isn't declared. An
-    // opaque type looks abstract too.
+    // Opaque types look abstract too, so an abstract flag alone cannot identify an omitted type.
     def isDeclared(t: TypeRepr): Boolean                                               =
       !(t =:= TypeRepr.of[Nothing]) && (!t.typeSymbol.isAbstractType || t.typeSymbol.flags.is(Flags.Opaque))
     def nameOf(t: TypeRepr): String                                                    = t match {
@@ -43,11 +40,9 @@ object FormatsMacro {
     }
     def instanceOf(t: TypeRepr): Expr[Any -> Boolean]                                  = t.asType match { case '[a] => '{ (x: Any) => x.isInstanceOf[a] } }
     def isNotAllowed(t: TypeRepr): Boolean                                             = t <:< TypeRepr.of[NotAllowed[?, ?]]
-    // Whether the values of `one` pass the test of `isA` for `t`.
     def passes(one: TypeRepr, t: TypeRepr): Boolean                                    =
       one.derivesFrom(t.typeSymbol) && (!isNotAllowed(t) || one.typeArgs.zip(t.typeArgs).forall((a, b) => passes(a.dealias, b.dealias)))
     def isA(t: TypeRepr, command: String): Expr[Any -> Boolean]                        = t match {
-      // Objects and constants.
       case _ if t.isSingleton                                   => instanceOf(t)
       // A transaction can have those of several state machines.
       case AppliedType(_, List(state, sent)) if isNotAllowed(t) =>
@@ -92,7 +87,6 @@ object FormatsMacro {
       }
       '{ new Formats.Outcomes($replied, ${ Expr.ofList(stored) }) }
     }
-    // Each command declares its outcomes in the type that it extends.
     def byCommand[T: Type, C[+_, +_]: Type](name: String): Expr[T -> Formats.Outcomes] =
       Expr.summon[Mirror.SumOf[T]] match {
         case Some('{ $m: Mirror.SumOf[T] { type MirroredElemTypes = cases } }) =>

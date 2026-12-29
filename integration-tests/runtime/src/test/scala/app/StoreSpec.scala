@@ -5,7 +5,6 @@ import scala.concurrent.duration.*
 import puredomain.runtime.Store
 import puredomain.runtime.Store.*
 
-// Covers what runtimes rely on in a store and the other suites don't show.
 abstract class StoreSpec extends RuntimeSuite {
   private def key(group: String, id: String = "a"): Key                        = Key(s"""["$group"]""", s"\"$id\"")
   private val (one, two)                                                       = (key("one"), key("two"))
@@ -18,7 +17,7 @@ abstract class StoreSpec extends RuntimeSuite {
   private val now: Schedule   = Schedule.Wake(Duration.Zero)
   private val never: Schedule = Schedule.Set(None)
 
-  // A store may find a row some time after it is due, and nothing tells when, so this tries again for a while.
+  // The store guarantees eventual delivery without a deadline, so allow repeated takes.
   private def takeSoon(take: => Option[(Key, Row)]): (Key, Row) =
     Iterator.fill(500)(take.orElse { Thread.sleep(10); None }).flatten.nextOption().getOrElse(fail("nothing was taken"))
 
@@ -41,7 +40,7 @@ abstract class StoreSpec extends RuntimeSuite {
 
   test("a write checks all the versions that it expects before it changes anything") {
     val store                           = open()()
-    // These come before and after the others, to find a store that changes some rows and doesn't undo it.
+    // Put changes on both sides of the conflict to catch partial writes.
     val (first, last)                   = (key("a"), key("z"))
     val before                          = Map(first -> Row(1L, "1"), one -> Row(1L, "1"), last -> Row(1L, "1"))
     assert(store.write(put = before.keySet.map(_ -> "1").toMap))
@@ -121,7 +120,7 @@ abstract class StoreSpec extends RuntimeSuite {
 
   test("a group is listed a page at a time in both orders, which are those of the characters of the ids") {
     val store                                                                             = open()()
-    // Each of these comes before the next one, unlike in most languages.
+    // These ids distinguish ASCII ordering from locale-sensitive collation.
     val ids                                                                               = Vector(" ", "\"b", "#", "-", "0", "00", "10", "9", "A", "B", "[", "_", "a", "a b", "aB", "ab", "b", "{", "~")
     val group                                                                             = one.group
     def list(isReversed: Boolean = false, after: Option[String] = None, limit: Int = 100) = store.list(group, after, isReversed, limit).map(_._1)
@@ -131,7 +130,6 @@ abstract class StoreSpec extends RuntimeSuite {
     assertEquals(list(limit = 3), ids.take(3))
     assertEquals(list(after = Some("9"), limit = 3), Vector("A", "B", "["))
     assertEquals(list(isReversed = true, after = Some("9"), limit = 3), Vector("10", "00", "0"))
-    // No row has these ids.
     assertEquals(list(after = Some("9a"), limit = 2), Vector("A", "B"))
     assertEquals(list(isReversed = true, after = Some("9a"), limit = 2), Vector("9", "10"))
     assertEquals(list(after = Some("~")) ++ list(isReversed = true, after = Some(" ")), Vector.empty)
@@ -161,7 +159,7 @@ abstract class StoreSpec extends RuntimeSuite {
     val keys        = (1 to 1000).map(n => key("one", n.toString))
     val put         = keys.map(_ -> "1").toMap
     val expect      = keys.map(_ -> 0L).toMap
-    // These come before and after the others, to find a store that writes in several parts and doesn't undo all of them.
+    // Force a write spanning multiple batches to check that a conflict rolls back all of them.
     val ends        = List(key("a"), key("z"))
     def left: Int   = store.get(keys.toSet ++ ends).size
     ends.foreach(end => assert(!store.write(expect + (end -> 1L), put)))
@@ -171,7 +169,6 @@ abstract class StoreSpec extends RuntimeSuite {
     ends.foreach(end => assert(!store.write(expect = Map(end -> 2L), remove = keys.toSet)))
     ends.foreach(end => assert(!store.write(expect = keys.map(_ -> 1L).toMap + (end -> 2L), remove = keys.toSet)))
     assertEquals(left, 1002)
-    // A store may remove them by group.
     val (some, all) = (keys.take(120).toSet, keys.map(key => Key(key.id, key.id)))
     assert(store.write(put = all.map(_ -> "1").toMap))
     assert(!store.write(expect = Map(ends.last -> 2L), remove = some ++ all))
@@ -226,7 +223,6 @@ abstract class StoreSpec extends RuntimeSuite {
     assertEquals(takeOne, None)
     set(Schedule.Wake(50.millis), Schedule.Wake(1.hour))
     isTaken()
-    // It stays due, but someone holds it.
     set(now, Schedule.Wake((-1).hour))
     assertEquals(takeOne, None)
     set(Schedule.Hold(Duration.Zero))
@@ -245,7 +241,6 @@ abstract class StoreSpec extends RuntimeSuite {
     assertEquals(takeOne, None)
     set(Schedule.Hold(50.millis))
     isTaken()
-    // A row that isn't due can be held too.
     set(never, Schedule.Hold(1.hour), now)
     assertEquals(takeOne, None)
     val last                    = key("last")
@@ -272,7 +267,6 @@ abstract class StoreSpec extends RuntimeSuite {
     val store                                             = open()()
     def lag(keys: Key*)                                   = store.lag(keys.map(_.group).toSet)
     def isAbout(key: Key, expected: FiniteDuration): Unit = assert(lag(key) >= expected && lag(key) < expected + 1.minute, lag(key))
-    // What each change does to a row that is 10 minutes late, and to one that isn't due.
     val changes                                           = List[(change: Schedule, late: FiniteDuration, other: FiniteDuration)](
       (now, 10.minutes, 0.minutes),
       (Schedule.Wake(1.hour), 10.minutes, 0.minutes),

@@ -11,22 +11,14 @@ import puredomain.Duration
 import puredomain.runtime.internal.Codecs
 
 /**
-  * How runtimes encode an `A` for their store, as JSON text. The codec is derived with jsoniter-scala, unless a
-  * `JsonValueCodec[A]` is given where the runtime is created. A value that can't be encoded or decoded throws a
-  * [[CodecFailure]].
+  * Encodes and decodes stored values. The runtime derives a codec with jsoniter-scala unless you supply a
+  * `JsonValueCodec[A]` at runtime creation. Conversion errors throw [[CodecFailure]].
   *
-  * Ids of an aggregate and keys of a view are compared by their texts, so equal ones must have the same text. The
-  * derived codecs don't ensure it for a type that contains a `Set`, a `Map`, a `BigDecimal`, a `Double` or a `Float`.
-  * For example, `Set(1, 2)` and `Set(2, 1)` are equal, but their texts are `[1,2]` and `[2,1]`. For such a type, give a
-  * codec that always writes equal values in the same way. Adding a field to the type of an id or a key, even an
-  * optional one, also changes its text, so what was stored under the old text isn't found any more.
+  * The store compares aggregate ids and view keys by their JSON text. Keep their encoding stable across releases and
+  * ensure equal values encode identically. Sets, maps and decimal or floating-point numbers may need custom codecs.
   *
-  * The derived codecs read two kinds of values back as different ones. `Some(None)` is read as `None` when the inner
-  * option is in a value class or an opaque type. An empty collection or option whose type is opaque is read as the
-  * default of its field, so don't give such a field a default that isn't empty.
-  *
-  * A command that is sent again with its id must be equal to the first one or have the same text, and so must its
-  * context.
+  * Derived codecs can lose nested options wrapped in value classes or opaque types. Empty opaque collections or
+  * options can also decode as the field default. Use a custom codec if these distinctions matter.
   */
 final class Json[A] @publicInBinary private[runtime] (codec: JsonValueCodec[A]) {
   def encode(value: A): String = convert(writeToString(value)(using codec))
@@ -36,7 +28,7 @@ final class Json[A] @publicInBinary private[runtime] (codec: JsonValueCodec[A]) 
     try conversion
     catch {
       case NonFatal(error)           => throw CodecFailure(error)
-      // A value that is nested too deeply.
+      // Deeply nested values can overflow the stack during conversion.
       case error: StackOverflowError => throw CodecFailure(error)
     }
 }
@@ -47,8 +39,7 @@ object Json {
   private val Reader = ReaderConfig.withMaxCharBufSize(Int.MaxValue - 2)
 
   inline given derived: [A] => Json[A] = {
-    // Lazy, since most types use none of them. They are found outside the block of the givens, so that they don't find
-    // these givens.
+    // Resolve overrides outside the scope of the local givens to avoid selecting those givens recursively.
     lazy val unit       = Codecs.find(Codecs.unit)
     lazy val duration   = Codecs.find(Codecs.duration)
     lazy val bigDecimal = Codecs.find(Codecs.bigDecimal)
@@ -58,10 +49,8 @@ object Json {
       given JsonValueCodec[BigDecimal] = bigDecimal
       summonFrom {
         case codec: JsonValueCodec[A] => codec
-        // Every field is written, and none is read as its default when it is empty, so that a stored value never changes
-        // when a default does. A map is written as an array of pairs, since its keys can be of any type. Each case is
-        // written as an object with its name, even without fields, so that it can have a codec of its own and get fields
-        // later. Nothing limits the sizes, since it only reads what it wrote.
+        // Writing defaults and empty values preserves stored data when defaults change. Encoding every case as an
+        // object lets it gain fields later. Maps need pairs because keys can have any type.
         case _                        =>
           JsonCodecMaker.make[A](
             CodecMakerConfig

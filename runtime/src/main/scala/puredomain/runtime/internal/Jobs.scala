@@ -10,8 +10,7 @@ import puredomain.runtime.{DeadLetter, Formats, IdReuse, StoreFailure}
 import puredomain.runtime.Store.Key
 import puredomain.runtime.internal.Records.{GiveUp, Job, Letter}
 
-// Handles the events of one aggregate for one policy. After a failure or a crash, a job runs again from the start with
-// the same keys, and the later events of the same instance wait for it.
+// Each policy handles one instance's events in order. Retries restart the job with the same keys.
 final private[runtime] class Jobs[I, Ev](
   policy: Policy[?],
   source: Formats.Aggregate[?, I, ?, Ev, ?],
@@ -33,7 +32,6 @@ final private[runtime] class Jobs[I, Ev](
   def matches(event: (I, Ev)): Boolean = on.exists(_(event)(Jobs.Check))
 
   private def handle(turn: Task.Turn, lease: Leases#Lease): Unit =
-    // There is none if another runtime has just done the last job.
     turn.entries.headOption.foreach { entry =>
       val job = Records.job.decode(entry.text)
       new Run(turn, lease, job, source.id.decode(turn.id), source.event.decode(job.event)).run()
@@ -45,10 +43,9 @@ final private[runtime] class Jobs[I, Ev](
       if (giveUp.isEmpty) (on, policy.retries, "on") else (onFailure, Retries.default, "onFailure")
     private val attempt                        = first.progress.failures + 1
     private val isLast                         = attempt >= retries.attempts
-    // Those that this run may have saved.
     private var outcomes                       = Set.empty[Key]
     private var counts                         = Map.empty[String, Int]
-    // Empty once the run is over, since a case can keep a function that calls or sends later.
+    // A policy can retain a callback beyond the end of the job.
     @volatile private var sender               = Option.empty[Task.Turn]
     // The failure of a send, which fails the run even if the policy catches it.
     private var unsent                         = Option.empty[IllegalStateException | StoreFailure | AssertionError]
@@ -58,7 +55,7 @@ final private[runtime] class Jobs[I, Ev](
     def run(): Unit =
       if (giveUp.nonEmpty || !isLast) handle(first)
       else if (Decider.attempt(matches((id, event))) == Success(false)) complete(first)
-      // It gives up before its last attempt, so that this attempt never runs twice, even after a crash.
+      // Record the last attempt before running it so a crash cannot cause it to run twice.
       else
         first.giveUp(lease, attempt, "The last attempt was interrupted.").foreach { turn =>
           try handle(turn)
@@ -69,10 +66,8 @@ final private[runtime] class Jobs[I, Ev](
           }
         }
 
-    // When the store fails, the exception leaves the job to its lease, and it is taken again. When a send is refused
-    // because another command has its number, the policy gives up at once, since trying again changes nothing. In
-    // a test, a failed assertion reaches the caller. Any other failure is retried, even a fatal error, or the later
-    // events of the instance would wait forever.
+    // A store failure leaves the job for the next lease. Even fatal errors in policy code must count as attempts or
+    // later events could wait forever.
     private def handle(turn: Task.Turn): Unit = {
       sender = Some(turn)
       val handling = Decider.attempt(handlers.exists(_((id, event))(this)))
@@ -87,7 +82,6 @@ final private[runtime] class Jobs[I, Ev](
       }
     }
 
-    // Removes the outcomes of what it sent. Another run may have saved others if this isn't the first one.
     private def complete(turn: Task.Turn): Unit =
       turn.finish(others = Write(remove = if (first.isFirst && !job.isReplay) outcomes else letters.outcomesOf(job))): Unit
 
@@ -130,7 +124,6 @@ final private[runtime] class Jobs[I, Ev](
       try engine.recipientOf(request.aggregate).send(request, context, idFor(_))
       catch {
         case reuse: IdReuse                         =>
-          // A transaction has no instance.
           val target = s"${reuse.aggregate} ${reuse.instance}".stripTrailing
           stop(
             new IllegalStateException(
@@ -149,8 +142,7 @@ final private[runtime] class Jobs[I, Ev](
       throw error
     }
 
-    // No call or send starts once the handling is stopped or after a failed send, even if the policy caught the
-    // interruption or the failure.
+    // User code can catch a failed send or interruption, so check again before each call or send.
     private def checkRunning(): Task.Turn = {
       val turn = sender.getOrElse {
         throw new IllegalStateException(s"$name can only call its capabilities and send commands while it handles an event.")
@@ -166,10 +158,10 @@ final private[runtime] class Jobs[I, Ev](
       letters.add(Letter(letter, job, task.group, turn.id), turn)
     }
 
-    // A string that is cut in the middle of a character can't be encoded, and the job would then run again forever.
+    // Splitting a surrogate pair would make the error impossible to store and the job retry forever.
     private def repair(text: String): String = new String(text.getBytes(UTF_8), UTF_8)
 
-    // A Double, since a Long could overflow before the maximum applies.
+    // A Long can overflow before the delay is capped.
     private def delay: FiniteDuration = Task.delay((retries.first.millis * math.pow(2, attempt - 1)).min(retries.max.millis.toDouble).toLong)
   }
 }

@@ -3,7 +3,6 @@ package app
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit.SECONDS
 
-// Where a call of a runtime waits until a test opens it, or until the runtime is closed, which interrupts the call.
 final class Gate(parties: Int) {
   def this() = this(1)
 

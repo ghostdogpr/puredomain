@@ -12,7 +12,6 @@ import ox.{forever, forkDiscard, sleep, Ox}
 
 import puredomain.runtime.{Abort, Runtime, StoreFailure}
 
-// Simulated travellers, so that the airport lives when nobody is on the page. They only do what a visitor can do.
 object Travellers {
   def arrive(airport: Runtime[BlackbirdAir])(using Ox): Unit = forkDiscard {
     var known = Set.empty[FlightNumber]
@@ -24,7 +23,6 @@ object Travellers {
     }
   }
 
-  // The database can be away for a while, and the travellers wait for it.
   @tailrec private def insist[A](call: => A): A =
     try call
     catch {
@@ -61,7 +59,7 @@ object Travellers {
 
     private def summary: Option[Flight.Summary] = insist(Abort(airport.query(Flight.summary(flight), Tower))).toOption
 
-    // A rejection is fine: a seat can be taken in the meantime.
+    // Another passenger may have taken the seat.
     private def tell(command: Flight.Command, traveller: Passenger): Unit =
       insist(Abort(airport.send(Flight(flight, command), traveller))): Unit
 
