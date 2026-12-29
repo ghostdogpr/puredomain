@@ -6,13 +6,15 @@ Each instance has its own id. A command changes only the instance it addresses. 
 
 ## Which kind of aggregate do you need?
 
-Start with `Aggregate` when the current state is enough to make the next decision. PureDomain also offers two specialised ways to define an aggregate.
+Start with `Aggregate` if your process has no distinct stages. Use a `StateMachine` when the allowed commands or the data you need depend on the stage.
+
+State machine commands return `Unit` on success. You can then [query the current state](#queries), as the shop does with `Delivery.status(order)`. Use `Aggregate` if the command itself must return a value, such as the receipt from `CheckOut`.
 
 | Type | How the state changes | Example from the shop |
 | --- | --- | --- |
 | `Aggregate` | A command updates the state directly. | `Order` adds an item to a basket. |
 | [`EventSourced`](./event-sourcing.md) | Each change goes through an event. You can replay the full history. | `Inventory` records every sale so the shop can count past sales by product. |
-| [`StateMachine`](./state-machines.md) | Each named state defines the commands it accepts and the transitions they can make. | `Delivery` allows cancellation until the parcel ships. |
+| [`StateMachine`](./state-machines.md) | A transition returns the next state. | `Delivery` allows cancellation until the parcel ships. |
 
 All three can answer queries, emit events and schedule commands. Only `EventSourced` keeps the event history. The rest of this page uses `Order` to show how to write an `Aggregate`.
 
@@ -153,8 +155,6 @@ Choose the helper's return type according to what it needs to do.
 
 For a long command, move the case body into a method with a concrete reply type, like `checkOut(): Decide[CheckoutError, Receipt]`. If you return the wrong value, the compiler can tell you it expected a `Receipt` instead of the generic `A` in `handle`.
 
-To test a rule across commands, such as "a paid order never changes", [declare an invariant](./invariants.md).
-
 ## Queries
 
 A query reads one instance and either returns a value or rejects the request. Define it as a method on the aggregate with the return type `Query[E, A]`. Use `Query[Nothing, A]` if the query can always answer.
@@ -195,3 +195,7 @@ emit(Event.Placed(context, state.quantities, state.total))
 ::: tip Keep personal data out of events
 Store details such as email addresses in a separate profile and refer to the customer by id in events. You can then [delete the profile](./runtime.md#deleting-an-instance) and keep the amounts in the payment history.
 :::
+
+## Checking invariants
+
+Declare the rules that must always hold as [invariants](./invariants.md) on the aggregate. Write one test that calls `check()` on the model.
