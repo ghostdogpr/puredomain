@@ -48,6 +48,8 @@ Shop.check()
 
 The shop accepts at most 10,000 boxes in one restock. How does `check` know to try that many? It varies the quantity to find where the shop starts rejecting deliveries. It tries both `Restock(10000)` and `Restock(10001)` without you having to supply either quantity.
 
+The same goes for limits on the number of distinct ids. If the shop allows at most eight orders to reserve the same product, `check` can try a ninth by sending `Reserve` with a new order id each time.
+
 `check` explores one instance of each aggregate independently, using the first sample of its id type. Policies, views and deadlines don't run. The clock stays at `1970-01-01T00:00:00Z`, so a delivery can never become too old to return. Use [a test with `advance`](./time-and-deadlines.md#advancing-time-in-tests) for rules that depend on time passing.
 
 ### How the search works
@@ -83,7 +85,7 @@ The testkit provides samples for `Unit`, `Boolean`, `Int`, `Long`, `BigInt`, `Bi
 
 For `Option`, `List`, `Vector`, `Seq`, `Set` and `Map`, it tries the empty case and each sample element on its own. It derives samples for enums, sealed traits and case classes from their cases and fields. For example, the shop gets samples for `Money` because it wraps a `BigInt`.
 
-`Sample.of[A].values` shows the starting samples. For example, `Sample.of[Int].values` gives `List(0, 1, 2, -1)`. For `Int`, `Long`, `BigInt` and `BigDecimal` in commands, the search also tries both sides of the limits it finds. For `BigDecimal`, these are whole numbers. To catch overflows it tries the smallest and largest `Int` and `Long` values. For `BigInt` and `BigDecimal`, it tries values just outside the range of a `Long`.
+`Sample.of[A].values` shows the starting samples. For example, `Sample.of[Int].values` gives `List(0, 1, 2, -1)`. For `String` and `UUID` fields in commands and their contexts, the search can try about 100 distinct values. For `Int`, `Long`, `BigInt` and `BigDecimal` in commands, the search also tries both sides of the limits it finds. For `BigDecimal`, these are whole numbers. To catch overflows it tries the smallest and largest `Int` and `Long` values. For `BigInt` and `BigDecimal`, it tries values just outside the range of a `Long`.
 
 ::: warning Check sizes before allocating memory
 If a command builds a list of `n` items, reject excessive values of `n` before building the list. Otherwise a single command can take minutes to fail with an `OutOfMemoryError`. Lowering `maxStates` won't limit the size of `n`.

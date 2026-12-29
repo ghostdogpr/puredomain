@@ -149,12 +149,12 @@ object Explorer {
 
     aggregate.brokenInvariants(Left(initial)).foreach(broken => fail(Problem(s"breaks ${broken.rules}", broken.cause, Nil)))
     val callers = Coverage.values.toList.map(coverage => (coverage, contexts.choose(coverage, _ => Nil)))
-    val limits  = Limits.of(aggregate)(id, commands.templates, callers.flatMap(_._2).distinct, fail)
+    val limits  = Limits.of(aggregate)(id, commands.templates, callers.flatMap(_._2).distinctBy(_.value), contexts.templates, fail)
     val sends   = callers.map { (coverage, contexts) =>
       for {
-        command <- commands.choose(coverage, limits.values.getOrElse(_, Nil)).distinct
+        command <- commands.choose(coverage, limits.values.getOrElse(_, Nil)).map(_.value).distinct
         context <- contexts
-      } yield (command, context)
+      } yield (command, context.value)
     }
     val steps   = sends.zip(Nil :: sends).collect { case (step, before) if step.toSet != before.toSet => step }
     val walks   = steps.zipWithIndex.foldLeft(List.empty[Walk]) {

@@ -188,6 +188,35 @@ class ExplorationSpec extends munit.FunSuite {
     )
   }
 
+  test("exploring changes the text and the UUID of a command together when neither can be used twice, and reports the shortest sequence") {
+    assertEquals(
+      Crate.explore().failure,
+      Some(
+        """|Crate a breaks "a crate holds at most 100 items" after 3 commands:
+           |     State(Map(),Set())
+           |  1. Add(a,00000000-0000-0000-0000-000000000001,50) → State(Map(a -> 50),Set(00000000-0000-0000-0000-000000000001))
+           |  2. Add(b,00000000-0000-0000-0000-000000000002,50) → State(Map(a -> 50, b -> 50),Set(00000000-0000-0000-0000-000000000001, 00000000-0000-0000-0000-000000000002))
+           |  3. Add(c,00000000-0000-0000-0000-000000000003,50) → State(Map(a -> 50, b -> 50, c -> 50),Set(00000000-0000-0000-0000-000000000001, 00000000-0000-0000-0000-000000000002, 00000000-0000-0000-0000-000000000003))""".stripMargin
+      )
+    )
+  }
+
+  test("exploring repeats a command with new ids from a later state when the commands and contexts have many samples") {
+    assertEquals(
+      Course.explore().failure,
+      Some(
+        """|Course a breaks "a course never has more students than its capacity" after 6 commands:
+           |     State(,0,false,Set())
+           |  1. Student(a,a,0,false,false): Create(a,a,a,a,3,1) → State(a,3,false,Set())
+           |  2. Student(a,a,0,false,false): Publish → State(a,3,true,Set())
+           |  3. Student(a,a,0,true,false): Enroll → State(a,3,true,Set(a))
+           |  4. Student(b,a,0,true,false): Enroll → State(a,3,true,Set(a, b))
+           |  5. Student(c,a,0,true,false): Enroll → State(a,3,true,Set(a, b, c))
+           |  6. Student(d,a,0,true,false): Enroll → State(a,3,true,Set(a, b, c, d))""".stripMargin
+      )
+    )
+  }
+
   test("exploring to the end with a limit smaller than the number of steps is complete") {
     given Sample[Period]     = Sample(Period(10, 11, 12, 13))
     given Sample[BigDecimal] = Sample(0)
@@ -560,6 +589,63 @@ object Basket extends Aggregate[String, Unit] {
     case Items.Add         => update(_ => true)
     case Coupons.Add(code) => ensure(code == "WELCOME10", ())
   }
+}
+
+object Crate extends Aggregate[String, Unit] {
+  final case class State(items: Map[String, Int], labels: Set[UUID]) {
+    def add(item: String, label: UUID, quantity: Int): State = State(items.updated(item, quantity), labels + label)
+  }
+
+  enum Command[+E, +A] {
+    case Add(item: String, label: UUID, quantity: Int) extends Command[Unit, Unit]
+  }
+
+  def initial: State = State(Map.empty, Set.empty)
+
+  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
+    case Command.Add(item, label, quantity) =>
+      ensure(!state.items.contains(item) && !state.labels(label) && quantity >= 1 && quantity <= 50, ())
+      update(_.add(item, label, quantity))
+  }
+
+  override val invariants = List(
+    onState("a crate holds at most 100 items")(_.items.values.sum <= 100)
+  )
+}
+
+final case class Student(id: String, email: String, unpaidInvoices: Int, isMember: Boolean, isSuspended: Boolean)
+
+object Course extends Aggregate[String, Student] {
+  final case class State(title: String, capacity: Int, isOpen: Boolean, students: Set[String]) {
+    def create(title: String, capacity: Int): State = copy(title = title, capacity = capacity)
+    def open: State                                 = copy(isOpen = true)
+    def enroll(student: String): State              = copy(students = students + student)
+  }
+
+  enum Command[+E, +A] {
+    case Create(title: String, teacher: String, room: String, language: String, capacity: Int, price: Int) extends Command[Unit, Unit]
+    case Publish                                                                                           extends Command[Unit, Unit]
+    case Enroll                                                                                            extends Command[Unit, Unit]
+  }
+
+  def initial: State = State("", 0, false, Set.empty)
+
+  // It deliberately accepts any number of students.
+  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
+    case Command.Create(title, _, _, _, capacity, price) =>
+      ensure(state.capacity == 0 && capacity >= 3 && capacity <= 50 && price >= 1 && price <= 1000, ())
+      update(_.create(title, capacity))
+    case Command.Publish                                 =>
+      ensure(state.capacity > 0, ())
+      update(_.open)
+    case Command.Enroll                                  =>
+      ensure(state.isOpen && context.isMember && !context.isSuspended && context.unpaidInvoices == 0, ())
+      update(_.enroll(context.id))
+  }
+
+  override val invariants = List(
+    onState("a course never has more students than its capacity")(state => state.students.size <= state.capacity)
+  )
 }
 
 final case class Price(cents: BigInt) {

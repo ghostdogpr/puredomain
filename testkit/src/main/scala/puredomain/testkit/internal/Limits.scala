@@ -15,32 +15,39 @@ object Limits {
   private val rounds    = 2
   private val maxStates = 100
   private val maxTries  = 8000
+  private val maxTexts  = 101
+  private val maxSends  = 800000
 
   // A limit is the lower of two neighbouring values with different outcomes.
   def of(aggregate: Decider)(
     id: aggregate.Id,
     templates: List[Template[aggregate.AnyCommand]],
-    contexts: List[aggregate.Context],
+    contexts: List[Template[aggregate.Context]],
+    contextTemplates: List[Template[aggregate.Context]],
     fail: Explorer.Problem => Nothing
   ): Limits = {
-    type Command = aggregate.AnyCommand
-    type State   = aggregate.State
-    type Send    = (command: Command, call: Call[aggregate.Context, aggregate.Id])
-    type Visit   = (state: State, trace: List[(Send, State)])
-    type Search  = (template: Template[Command], number: Number, limits: List[BigInt])
-    val calls          = contexts.map(new Call(_, id, Instant.EPOCH))
+    type Command  = aggregate.AnyCommand
+    type State    = aggregate.State
+    type Send     = (command: Command, call: Call[aggregate.Context, aggregate.Id])
+    type Visit    = (state: State, trace: List[(Send, State)])
+    type Search   = (template: Template[Command], number: Number, limits: List[BigInt])
+    type Sequence = Int => Option[(Command, aggregate.Context)]
+    val calls          = contexts.map(context => new Call(context.value, id, Instant.EPOCH))
     val initial: Visit = (aggregate.initial, Nil)
     var problem        = Option.empty[Explorer.Problem]
+    var sends          = 0
 
     def show(send: Send): String = Explorer.show(send.call.context, send.command)
 
     def problemOf(from: Visit, what: String, cause: Option[Throwable], last: String): Explorer.Problem =
       Explorer.Problem(what, cause, from.trace.reverse.map((send, after) => s"${show(send)} → $after") :+ last)
 
+    def isShorter(from: Visit): Boolean = problem.forall(_.commands.size > from.trace.size + 1)
+
     def report(from: Visit, what: String, cause: Option[Throwable], last: => String): Unit = cause match {
       // Each of the larger numbers would fill the memory again.
       case Some(_: OutOfMemoryError) => fail(problemOf(from, what, cause, last))
-      case _                         => problem = problem.orElse(Some(problemOf(from, what, cause, last)))
+      case _                         => if (isShorter(from)) problem = Some(problemOf(from, what, cause, last))
     }
 
     // Returns nothing if the command is rejected, and no state if it breaks a rule or throws.
@@ -57,7 +64,7 @@ object Limits {
           }
       }
 
-    def reach(commands: List[Command]): List[Visit] = {
+    def reach(commands: List[Template[Command]]): List[Visit] = {
       val states  = mutable.LinkedHashMap(initial.state -> initial)
       val pending = mutable.Queue(initial)
       while (pending.nonEmpty && states.size < maxStates) {
@@ -65,9 +72,9 @@ object Limits {
         for {
           command <- commands
           call    <- calls
-          after   <- run(from, (command, call)).flatten
+          after   <- run(from, (command.value, call)).flatten
         } if (states.size < maxStates && !states.contains(after)) {
-          val visit: Visit = (after, ((command, call), after) :: from.trace)
+          val visit: Visit = (after, ((command.value, call), after) :: from.trace)
           states(after) = visit
           pending.enqueue(visit)
         }
@@ -75,17 +82,17 @@ object Limits {
       states.values.toList
     }
 
-    def build(search: Search, n: BigInt): Option[Command] =
+    def build(search: Search, n: BigInt): Option[Template[Command]] =
       Decider.attempt(search.template.replace(search.number.place, n)) match {
         case Success(command) => command
         case Failure(error)   => fail(problemOf(initial, s"fails with $error", Some(error), s"${search.template.value} with $n"))
       }
 
-    def find(search: Search, simple: List[(BigInt, Option[Command])])(
+    def find(search: Search, simple: List[(BigInt, Option[Template[Command]])])(
       from: Visit,
       call: Call[aggregate.Context, aggregate.Id]
     ): List[BigInt] = {
-      def outcome(command: Option[Command]): Option[Boolean] = command.flatMap(command => run(from, (command, call))).map(_.nonEmpty)
+      def outcome(command: Option[Template[Command]]): Option[Boolean] = command.flatMap(c => run(from, (c.value, call))).map(_.nonEmpty)
 
       @tailrec def bisect(low: BigInt, high: BigInt, atLow: Option[Boolean]): BigInt =
         if (high - low == 1) low
@@ -101,10 +108,13 @@ object Limits {
 
     def around(limits: List[BigInt]): List[BigInt] = limits.flatMap(limit => List(limit, limit + 1))
 
+    def commandsOf(searches: List[Search]): List[Template[Command]] =
+      templates ++ searches.flatMap(s => around(s.limits).flatMap(build(s, _)))
+
     @tailrec def go(round: Int, searches: List[Search], done: Set[(State, Call[aggregate.Context, aggregate.Id])]): List[Search] =
       if (round == 0 || searches.isEmpty) searches
       else {
-        val visits = reach(templates.map(_.value) ++ searches.flatMap(s => around(s.limits).flatMap(build(s, _))))
+        val visits = reach(commandsOf(searches))
         val tries  =
           visits.flatMap(visit => calls.map((visit, _))).filterNot((visit, call) => done((visit.state, call))).take(maxTries / searches.size)
         val next   = searches.map { search =>
@@ -115,11 +125,45 @@ object Limits {
         go(round - 1, next, done ++ tries.map((visit, call) => (visit.state, call)))
       }
 
-    val searches = for {
+    def variations(texts: List[Place]): List[List[Place]] = (Nil :: texts.map(List(_)) ::: List(texts)).distinct
+
+    def textsAt(texts: List[Place], n: BigInt): Place => Option[BigInt] = place => Option.when(texts.contains(place))(n)
+
+    // The states of the search may already have the first texts.
+    @tailrec def repeat(sequence: Sequence, from: Visit, n: Int): Unit =
+      if (n < maxTexts && sends < maxSends && isShorter(from)) {
+        sends += 1
+        val next = for {
+          (command, context) <- sequence(n)
+          send                = (command, new Call(context, id, Instant.EPOCH))
+          after              <- run(from, send).flatten
+          if after != from.state
+        } yield (after, (send, after) :: from.trace)
+        if (next.nonEmpty || n < Template.sampleTexts) repeat(sequence, next.getOrElse(from), n + 1)
+      }
+
+    val numbers   = for {
       template <- templates
       number   <- template.numbers
     } yield (template, number, Nil)
-    val values   = go(rounds, searches, Set.empty).groupMap(_.number.place)(s => around(s.limits) ++ List(s.number.min, s.number.max))
+    val searches  = go(rounds, numbers, Set.empty)
+    val values    = searches.groupMap(_.number.place)(s => around(s.limits) ++ List(s.number.min, s.number.max))
+    val commands  = commandsOf(searches)
+    // The first new text is enough to tell two sequences apart.
+    val sequences = (for {
+      command   <- commands
+      context   <- contexts ++ contextTemplates
+      inCommand <- variations(command.texts)
+      inContext <- variations(context.texts)
+      if inCommand.nonEmpty || inContext.nonEmpty
+      sequence   = (n: Int) => command.make(textsAt(inCommand, n)).flatMap(c => context.make(textsAt(inContext, n)).map((c, _)))
+      send      <- sequence(Template.sampleTexts)
+    } yield (sequence, send)).distinctBy(_._2).map(_._1)
+    if (sequences.nonEmpty)
+      for {
+        visit    <- reach(commands)
+        sequence <- sequences
+      } repeat(sequence, visit, 0)
     new Limits(values.map((place, values) => (place, values.flatten.distinct.sortBy(_.abs))), problem)
   }
 }

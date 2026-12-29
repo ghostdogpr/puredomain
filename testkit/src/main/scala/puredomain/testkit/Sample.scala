@@ -18,17 +18,17 @@ import puredomain.testkit.internal.{Combinations, Coverage, Derivation, Number, 
   */
 final class Sample[A] private (
   val first: A,
-  private[testkit] val choose: (Coverage, Place => List[BigInt]) -> List[A],
+  private[testkit] val choose: (Coverage, Place => List[BigInt]) -> List[Template[A]],
   private[testkit] val templates: List[Template[A]]
 ) {
 
   /**
-    * The samples before `check` and `explore` add extra values for numbers in commands.
+    * The samples before `check` and `explore` add extra numbers, texts and UUIDs.
     */
-  def values: List[A] = choose(Coverage.All, _ => Nil)
+  def values: List[A] = choose(Coverage.All, _ => Nil).map(_.value)
 
   private def in(part: Int): Sample[A] =
-    new Sample(first, (coverage, others) => choose(coverage, place => others(part :: place)), templates.map(_.in(part)))
+    new Sample(first, (coverage, others) => choose(coverage, place => others(part :: place)).map(_.in(part)), templates.map(_.in(part)))
 }
 
 object Sample {
@@ -38,8 +38,8 @@ object Sample {
     * Keeps the first occurrence of each distinct sample.
     */
   def apply[A](first: A, more: A*): Sample[A] = {
-    val values = first :: more.toList.distinct.filterNot(_ == first)
-    new Sample(first, (_, _) => values, values.flatMap(value => Template(Nil)(_ => Some(value))))
+    val values = constants(first :: more.toList.distinct.filterNot(_ == first))
+    new Sample(first, (_, _) => values, values)
   }
 
   /**
@@ -50,21 +50,30 @@ object Sample {
   given Sample[Int]      = number(Int.MinValue, Int.MaxValue)(_.toInt)
   given Sample[Long]     = number(Long.MinValue, Long.MaxValue)(_.toLong)
   given Sample[BigInt]   = number(BigInt(Long.MinValue) - 1, BigInt(Long.MaxValue) + 1)(identity)
-  given Sample[String]   = Sample("a", "b")
+  given Sample[String]   = text(letters)
   given Sample[Boolean]  = Sample(false, true)
   given Sample[Duration] = Sample(0.seconds, 1.minute)
   given Sample[Instant]  = Sample(Instant.EPOCH, Instant.EPOCH.plusSeconds(60), Instant.EPOCH.minusSeconds(60))
 
   given Sample[BigDecimal] = number(BigInt(Long.MinValue) - 1, BigInt(Long.MaxValue) + 1, BigDecimal("0.5"))(BigDecimal(_))
   given Sample[LocalDate]  = Sample(LocalDate.EPOCH, LocalDate.EPOCH.plusDays(1), LocalDate.EPOCH.minusDays(1))
-  given Sample[UUID]       = Sample(new UUID(0, 1), new UUID(0, 2))
+  given Sample[UUID]       = text(n => new UUID(0, n.toLong + 1))
 
   private def number[A](min: BigInt, max: BigInt, more: A*)(from: BigInt -> A): Sample[A] =
     new Sample(
       from(0),
-      (_, others) => (List[BigInt](0, 1, 2, -1).map(from) ++ more ++ others(Nil).map(from)).distinct,
+      (_, others) => constants((List[BigInt](0, 1, 2, -1).map(from) ++ more ++ others(Nil).map(from)).distinct),
       Template(List(Number(Nil, 1, min, max)))(_(Nil).map(from)).toList
     )
+
+  private def constants[A](values: List[A]): List[Template[A]] = values.flatMap(value => Template(Nil)(_ => Some(value)))
+
+  private def text[A](from: BigInt -> A): Sample[A] = {
+    val texts = List.range(0, Template.sampleTexts).flatMap(n => Template(Nil, List(Nil))(values => Some(from(values(Nil).getOrElse(n)))))
+    new Sample(from(0), (_, _) => texts, texts)
+  }
+
+  private def letters(n: BigInt): String = if (n < 0) "" else s"${letters(n / 26 - 1)}${('a' + (n % 26).toInt).toChar}"
 
   @publicInBinary private[testkit] def sum[A](first: Sample[? <: A], more: List[Sample[? <: A]]): Sample[A] = {
     val cases = (first :: more).zipWithIndex.map(_.in(_))
@@ -77,14 +86,14 @@ object Sample {
     def accept(values: List[Any]): Option[A]                   = Try(build(values)).toOption
     val templates                                              = Combinations.of(fields.map(_.templates), Coverage.Each)(Template.product(_)(accept))
     def all(coverage: Coverage, others: Place => List[BigInt]) =
-      Combinations.of(fields.map(_.choose(coverage, others)), coverage)(accept)
+      Combinations.of(fields.map(_.choose(coverage, others)), coverage)(Template.product(_)(accept))
 
-    val first = all(Coverage.All, _ => Nil).headOption.orElse(templates.headOption.map(_.value)).getOrElse(build(samples.map(_.first)))
+    val first = all(Coverage.All, _ => Nil).headOption.orElse(templates.headOption.map(_.withoutNumbers))
     new Sample(
-      first,
+      first.fold(build(samples.map(_.first)))(_.value),
       (coverage, others) =>
         all(coverage, others) match {
-          case Nil    => List(first)
+          case Nil    => first.toList
           case values => values
         },
       templates
@@ -92,5 +101,5 @@ object Sample {
   }
 
   @publicInBinary private[testkit] def emptyOr[A, B](sample: Sample[A], empty: B)(wrap: A -> B): Sample[B] =
-    sum(Sample(empty), List(new Sample(wrap(sample.first), sample.choose(_, _).map(wrap), sample.templates.map(_.map(wrap)))))
+    sum(Sample(empty), List(new Sample(wrap(sample.first), sample.choose(_, _).map(_.map(wrap)), sample.templates.map(_.map(wrap)))))
 }

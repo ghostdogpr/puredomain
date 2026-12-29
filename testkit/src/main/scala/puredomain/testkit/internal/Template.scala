@@ -1,21 +1,31 @@
 package puredomain.testkit.internal
 
-final class Template[+A] private (val value: A, val numbers: List[Number], val make: (Place => Option[BigInt]) -> Option[A]) {
-  private val starts = numbers.map(n => (n.place, n.start)).toMap
-
-  def map[B](f: A -> B): Template[B]                  = new Template(f(value), numbers, make(_).map(f))
-  def in(part: Int): Template[A]                      =
-    new Template(value, numbers.map(n => n.copy(place = part :: n.place)), values => make(place => values(part :: place)))
-  def replace(place: Place, value: BigInt): Option[A] = make(starts.updated(place, value).get)
+final class Template[+A] private (
+  val value: A,
+  val numbers: List[Number],
+  val texts: List[Place],
+  val make: (Place => Option[BigInt]) -> Option[A]
+) {
+  def map[B](f: A -> B): Template[B]                         = new Template(f(value), numbers, texts, make(_).map(f))
+  def in(part: Int): Template[A]                             =
+    new Template(value, numbers.map(n => n.copy(place = part :: n.place)), texts.map(part :: _), values => make(place => values(part :: place)))
+  def withoutNumbers: Template[A]                            = new Template(value, Nil, texts, make)
+  def replace(number: Place, n: BigInt): Option[Template[A]] =
+    Template(Nil, texts)(values => make(place => if (place == number) Some(n) else values(place)))
 }
 
 object Template {
+  val sampleTexts             = 2
   private val maxCombinations = 256
 
-  def apply[A](numbers: List[Number])(make: (Place => Option[BigInt]) -> Option[A]): Option[Template[A]] =
+  def apply[A](numbers: List[Number], texts: List[Place] = Nil)(make: (Place => Option[BigInt]) -> Option[A]): Option[Template[A]] =
     starts(numbers)
       .map(numbers.zip(_).map((n, start) => n.copy(start = start)))
-      .flatMap(numbers => make(numbers.map(n => (n.place, n.start)).toMap.get).map(new Template(_, numbers, make)))
+      .flatMap { numbers =>
+        val starts                                                  = numbers.map(n => (n.place, n.start)).toMap
+        def makeOrStart(values: Place => Option[BigInt]): Option[A] = make(place => values(place).orElse(starts.get(place)))
+        makeOrStart(_ => None).map(new Template(_, numbers, texts, makeOrStart(_)))
+      }
       .nextOption()
 
   // Constructors often refuse numbers that are too small or in the wrong order.
@@ -30,7 +40,7 @@ object Template {
     }
 
   def product[A](parts: List[Template[Any]])(build: List[Any] -> Option[A]): Option[Template[A]] =
-    Template(parts.flatMap(_.numbers)) { values =>
+    Template(parts.flatMap(_.numbers), parts.flatMap(_.texts)) { values =>
       val args = parts.flatMap(_.make(values))
       Option.when(args.size == parts.size)(args).flatMap(build)
     }
