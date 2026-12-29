@@ -6,15 +6,15 @@ Each instance has its own id. A command changes only the instance it addresses. 
 
 ## Which kind of aggregate do you need?
 
-Start with `Aggregate` if your process has no distinct stages. Use a `StateMachine` when the current stage determines which commands are allowed or when each stage has its own data.
+Start with `Aggregate` if your process has no distinct stages. Use a `StateMachine` when the allowed commands or the data you need depend on the stage.
 
-State machine commands return `Unit` on success. To display the current state, send the command and then [query the state](#queries), as the shop does with `Delivery.status(order)`. Use `Aggregate` if the command itself must return a value, such as the receipt from `CheckOut`.
+State machine commands return `Unit` on success. You can then [query the current state](#queries), as the shop does with `Delivery.status(order)`. Use `Aggregate` if the command itself must return a value, such as the receipt from `CheckOut`.
 
 | Type | How the state changes | Example from the shop |
 | --- | --- | --- |
 | `Aggregate` | A command updates the state directly. | `Order` adds an item to a basket. |
 | [`EventSourced`](./event-sourcing.md) | Each change goes through an event. You can replay the full history. | `Inventory` records every sale so the shop can count past sales by product. |
-| [`StateMachine`](./state-machines.md) | Each named state defines the commands it accepts and the transitions they can make. | `Delivery` allows cancellation until the parcel ships. |
+| [`StateMachine`](./state-machines.md) | A transition returns the next state. | `Delivery` allows cancellation until the parcel ships. |
 
 All three can answer queries, emit events and schedule commands. Only `EventSourced` keeps the event history. The rest of this page uses `Order` to show how to write an `Aggregate`.
 
@@ -198,6 +198,4 @@ Store details such as email addresses in a separate profile and refer to the cus
 
 ## Checking invariants
 
-Declare the rules that must always hold as [invariants](./invariants.md) on the aggregate. For example, `Order` declares that a paid order never changes.
-
-Write one test that [calls `check()` on the model](./invariants.md#searching-for-a-violation). `Shop.check()` tries sequences of sample commands on each aggregate. If a sequence breaks a rule, the test fails and shows the steps that led to it.
+Declare the rules that must always hold as [invariants](./invariants.md) on the aggregate. Write one test that calls `check()` on the model.
