@@ -77,6 +77,11 @@ object Formats {
   // A rejection is stored with the name of its type, among those that the command declares.
   final class Outcomes @publicInBinary private[runtime] (reply: Json[?], rejections: List[Rejection]) {
 
+    // An explicit storage name can make two transaction rejections indistinguishable after compilation.
+    if (rejections.sizeIs > 1) rejections.groupBy(_.name).foreach { (name, same) =>
+      if (same.sizeIs > 1) throw new IllegalArgumentException(s"Several rejections would be stored as $name.")
+    }
+
     private[runtime] def encode(outcome: Either[Any, Any]): (rejection: Option[String], value: String) = outcome match {
       case Right(value)    => (None, any(reply).encode(value))
       case Left(rejection) =>

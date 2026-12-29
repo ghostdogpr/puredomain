@@ -87,6 +87,7 @@ class PostgresNamesSpec extends PostgresStoreSpec {
   override protected def tableName: String = "Tbl\"Row.s"
 }
 
+class PostgresStorageNamesSpec extends StorageNamesSpec with Postgres
 class PostgresConcurrencySpec  extends ConcurrencySpec with Postgres
 class PostgresTransactionsSpec extends TransactionsSpec with Postgres
 class PostgresBackgroundSpec   extends BackgroundSpec with Postgres

@@ -199,6 +199,7 @@ class RuntimesSpec extends CompileSuite {
       val same = aggregate().replace("Model(Counter)", "Model(Counter)(Other.Counter)") +
         s"object Other { object Counter extends $member; val on = from(snippet.Counter) { case _ => () } } }" +
         application("def memory = Runtime(Counters, Store.inMemory())")
+      assertApplicationErrors(same.replace("; val on =", """; override val storageName = "OtherCounter"; val on ="""))
       assertApplicationErrors(
         same,
         Error(

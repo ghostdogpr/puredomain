@@ -21,7 +21,7 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
 ) {
   import Engine.*
 
-  private val problems = Members.problems(model, capabilities)
+  private val problems = Members.problems(model, capabilities) ++ Keys.problems(model.handlers ++ model.subscribers)
   if (problems.nonEmpty) throw new IllegalArgumentException(problems.mkString("\n"))
 
   private val background = new Background

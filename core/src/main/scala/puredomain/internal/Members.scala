@@ -67,15 +67,18 @@ private[puredomain] object Members {
 
   // With the object that declares it, as the user writes it, since many objects can have an `Error`.
   def nameOfRejection(using q: Quotes)(rejection: q.reflect.TypeRepr): String = {
+    val (owner, name) = rejectionParts(rejection)
+    owner.fold(name)(one => s"${one.name.stripSuffix("$")}.$name")
+  }
+
+  def rejectionParts(using q: Quotes)(rejection: q.reflect.TypeRepr): (Option[q.reflect.Symbol], String) = {
     import q.reflect.*
-    def nameIn(t: TypeRepr, name: String): String = {
-      val owner = (if (t.termSymbol.exists) t.termSymbol else t.typeSymbol).owner
-      if (owner.flags.is(Flags.Module) && !owner.isPackageDef) s"${owner.name.stripSuffix("$")}.$name" else name
+    val (part, name) = rejection match {
+      case AppliedType(_, List(state, _)) if rejection <:< TypeRepr.of[NotAllowed[?, ?]] => (state, "NotAllowed")
+      case _                                                                             => (rejection, rejection.show(using Printer.TypeReprShortCode))
     }
-    rejection match {
-      case AppliedType(_, List(state, _)) if rejection <:< TypeRepr.of[NotAllowed[?, ?]] => nameIn(state, "NotAllowed")
-      case _                                                                             => nameIn(rejection, rejection.show(using Printer.TypeReprShortCode))
-    }
+    val owner        = (if (part.termSymbol.exists) part.termSymbol else part.typeSymbol).owner
+    (Option.when(owner.flags.is(Flags.Module) && !owner.isPackageDef)(owner), name)
   }
 
   def elements(using q: Quotes)(t: q.reflect.TypeRepr): List[q.reflect.TypeRepr] = t.dealias match {

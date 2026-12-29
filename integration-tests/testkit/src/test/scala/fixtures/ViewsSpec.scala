@@ -5,6 +5,17 @@ import puredomain.testkit.*
 
 class ViewsSpec extends munit.FunSuite {
 
+  test("storage names must be nonempty and unique across the model") {
+    assertNoDiff(
+      intercept[IllegalArgumentException](TestRuntime(Model(Points)(TotalsByMember))).getMessage,
+      "Storage name Points is shared by Points, TotalsByMember. Give each a distinct storageName."
+    )
+    assertNoDiff(
+      intercept[IllegalArgumentException](TestRuntime(Model(Points)(Unnamed))).getMessage,
+      "Unnamed has a blank storageName."
+    )
+  }
+
   test("a key that no event changed has the view's initial value") {
     assertEquals(TestRuntime(Loyalty).read(Earnings("ann")), 0)
   }
@@ -95,4 +106,16 @@ object Zero extends View[String, Int] {
   override val version = 0
   def initial          = 0
   val on               = Earnings.on
+}
+
+object TotalsByMember extends View[String, Int] {
+  override val storageName = "Points"
+  def initial              = 0
+  val on                   = Earnings.on
+}
+
+object Unnamed extends View[String, Int] {
+  override val storageName = " "
+  def initial              = 0
+  val on                   = Earnings.on
 }

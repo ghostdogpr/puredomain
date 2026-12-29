@@ -34,6 +34,7 @@ class InMemoryStoreSpec extends StoreSpec with InMemory {
   }
 }
 
+class InMemoryStorageNamesSpec extends StorageNamesSpec with InMemory
 class InMemoryConcurrencySpec  extends ConcurrencySpec with InMemory
 class InMemoryTransactionsSpec extends TransactionsSpec with InMemory
 class InMemoryBackgroundSpec   extends BackgroundSpec with InMemory
