@@ -51,7 +51,10 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
 
   private val tasks: Map[String, Task] = instances.flatMap(_.tasks).map(task => task.group -> task).toMap
   private val works                    = tasks ++ rebuilds.flatMap(_.passes)
-  private val leases                   = new Leases(works, store, background, clock, lease, isTest)
+  private val limits                   = model.policies.map(policy => (tasksOf(policy).map(_.group).toSet, policy.parallelism))
+  private val leases                   = new Leases(works, limits, store, background, clock, lease, isTest)
+
+  private def tasksOf(part: Decider | Subscriber): Iterable[Task] = tasks.values.filter(_.part eq part)
 
   def send[E, A](request: Request[?, E, A], context: request.aggregate.Context, id: String | None.type): Either[E, A] = {
     def commandId(owner: => String): Option[CommandId] = id match {
@@ -83,7 +86,7 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
     valuesOf(listing.view).read(page, listing.group, listing.line)
   }
 
-  def lag(part: Decider | Subscriber): FiniteDuration = store.lag(tasks.values.filter(_.part eq part).flatMap(_.lagGroups).toSet)
+  def lag(part: Decider | Subscriber): FiniteDuration = store.lag(tasksOf(part).flatMap(_.lagGroups).toSet)
 
   export letters.{all as deadLetters, drop}
 
@@ -110,19 +113,20 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
     if (old.size == MostOutcomes) removeOutcomes()
   }
 
-  def runNext(): Unit = leases.take(limit = 1).foreach(_.run())
+  def runNext(): Unit = leases.due(limit = 1).foreach(_.run())
 
   private def step(prepare: () -> Unit): FiniteDuration =
     Decider
       .attempt {
-        val due = leases.take()
+        val due   = leases.due()
+        val delay = if (due.isEmpty) Poll else Duration.Zero
         due.foreach { task =>
           background.startTask { () =>
             prepare()
             task.run()
           }
         }
-        if (due.isEmpty) Poll else Duration.Zero
+        delay
       }
       .fold(
         error => {

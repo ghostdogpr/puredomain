@@ -286,8 +286,10 @@ class PoliciesSpec extends munit.FunSuite {
     assertEquals(intercept[IllegalArgumentException](TestRuntime(Cinema, FakeMail())).getMessage, "BoxOffice needs a Payments. Give the runtime one.")
   }
 
-  test("a runtime fails when the retries of a policy are invalid, as a runtime would refuse them, with its other problems") {
-    val invalid = "Hasty's retries are invalid: attempts is 0, and must be at least 1, max is shorter than first."
+  test("a runtime fails when the retries and the parallelism of a policy are invalid, as a runtime would refuse them, with its other problems") {
+    val invalid =
+      "Hasty's retries are invalid: attempts is 0, and must be at least 1, max is shorter than first.\n" +
+        "Hasty's parallelism is 0, and must be at least 1."
     assertEquals(intercept[IllegalArgumentException](TestRuntime(Hastily)).getMessage, invalid)
     assertEquals(
       intercept[IllegalArgumentException](TestRuntime(Model(Points)(Hasty))).getMessage,

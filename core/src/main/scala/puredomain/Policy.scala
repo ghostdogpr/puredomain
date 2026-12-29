@@ -29,6 +29,11 @@ trait Policy[N >: Capability[Nothing] & Singleton <: (Capability[?] | Handler) &
   val retries: Retries = Retries.default
 
   /**
+    * Limits how many events the policy can handle at once in each runtime.
+    */
+  val parallelism: Int = 16
+
+  /**
     * Handles events after the last attempt fails or is interrupted. Earlier effects remain. This handler can run more
     * than once. Unhandled events become dead letters.
     */

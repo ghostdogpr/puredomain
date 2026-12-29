@@ -147,7 +147,15 @@ If the service might be offline overnight, use `Retries.default.copy(attempts = 
 
 With a persistent store such as [Postgres](./postgres.md), the runtime resumes unfinished work after a crash. You don't need a separate queue or a retry loop around the capability call.
 
-Later events from the same instance wait for the retry. The policy can still handle events from other instances. A slow service can occupy all the policy's workers, so put unrelated work that must continue during an outage in a separate policy.
+Later events from the same instance wait for the retry. The policy can still handle events from other instances.
+
+By default, a policy handles up to 16 events at once per server. Raise `parallelism` if calls to a slow service hold up other events, or lower it if the service limits concurrent calls.
+
+```scala ignore
+override val parallelism = 100
+```
+
+Calls to a slow service can block the whole policy, so put unrelated work that must continue during an outage in a separate policy.
 
 ### Keeping keys stable
 
