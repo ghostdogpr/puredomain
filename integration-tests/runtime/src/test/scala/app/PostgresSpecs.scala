@@ -1,10 +1,13 @@
 package app
 
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit.SECONDS
 
 import scala.concurrent.duration.*
+import scala.jdk.CollectionConverters.*
 
 import com.augustnagro.magnum.{sql, SqlLiteral, Transactor}
+import com.zaxxer.hikari.metrics.IMetricsTracker
 import fixtures.{Account, AccountId, Bank, Points}
 
 import puredomain.postgres.PostgresStore
@@ -80,6 +83,28 @@ class PostgresStoreSpec extends StoreSpec with Postgres {
     assertEquals(isDone.get(10, SECONDS), true)
     assertEquals(store.get(keys.toSet), keys.map(_ -> Row(2L, "3")).toMap)
     assertEquals(store.take(Set("1"), 1.minute, limit = 1), Vector(keys.head -> Row(3L, "3")))
+  }
+
+  test("a connection is closed on a thread without interrupts, even if the caller is interrupted meanwhile") {
+    val pool   = newPool()
+    val caller = Thread.currentThread()
+    val closes = new ConcurrentLinkedQueue[Boolean]
+    // The pool calls it during each close.
+    pool.setMetricsTrackerFactory { (_, _) =>
+      new IMetricsTracker {
+        override def recordConnectionUsageMillis(millis: Long): Unit = {
+          caller.interrupt()
+          closes.add(Thread.currentThread().isInterrupted): Unit
+        }
+      }
+    }
+    try {
+      val store = newStore(pool)
+      assert(Thread.interrupted())
+      assert(store.write(put = Map(Key("1", "1") -> "2")))
+      assert(Thread.interrupted())
+      assertEquals(closes.asScala.toList, List(false, false))
+    } finally Thread.interrupted(): Unit
   }
 }
 

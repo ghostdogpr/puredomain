@@ -11,7 +11,7 @@ import scala.util.control.NonFatal
 
 import com.augustnagro.magnum.{sql, DbCodec, DbCon, DbTx, Frag, SqlLiteral, Transactor}
 
-import puredomain.postgres.internal.{AppTables, RowTable}
+import puredomain.postgres.internal.{AppTables, PooledDataSource, RowTable}
 import puredomain.runtime.{CodecFailure, Json, Store, StoreFailure}
 import puredomain.runtime.Store.*
 
@@ -167,7 +167,7 @@ object PostgresStore {
     * first. Existing JSON values move to the mapped table on their next update.
     */
   def apply(dataSource: DataSource, rows: String = "puredomain_rows", tables: List[Table[?, ?]] = Nil): PostgresStore = {
-    val transactor = Transactor(dataSource)
+    val transactor = Transactor(new PooledDataSource(dataSource))
     val own        = RowTable(rows)
     def create()   = transactor.transact(own.create())
     // A concurrent creator may win the race. A second attempt finds its table.
