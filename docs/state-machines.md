@@ -163,7 +163,11 @@ The graph of Delivery has problems:
     (Delivery.scala:21)
 ```
 
-These checks cover the structure of the machine. To test the rules inside the transitions, [declare invariants and run `check`](./invariants.md).
+## Checking invariants
+
+A `Packed` delivery must always have at least one parcel. Declare rules like this as [invariants](./invariants.md) on the state machine.
+
+In one test, [call `check()` on the model](./invariants.md#searching-for-a-violation). `Shop.check()` checks the invariants and reports any states and transitions the sample commands never reached.
 
 ## Diagrams
 

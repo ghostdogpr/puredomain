@@ -6,7 +6,9 @@ Each instance has its own id. A command changes only the instance it addresses. 
 
 ## Which kind of aggregate do you need?
 
-Start with `Aggregate` when the current state is enough to make the next decision. PureDomain also offers two specialised ways to define an aggregate.
+Start with `Aggregate` if your process has no distinct stages. Use a `StateMachine` when the current stage determines which commands are allowed or when each stage has its own data.
+
+State machine commands return `Unit` on success. To display the current state, send the command and then [query the state](#queries), as the shop does with `Delivery.status(order)`. Use `Aggregate` if the command itself must return a value, such as the receipt from `CheckOut`.
 
 | Type | How the state changes | Example from the shop |
 | --- | --- | --- |
@@ -153,8 +155,6 @@ Choose the helper's return type according to what it needs to do.
 
 For a long command, move the case body into a method with a concrete reply type, like `checkOut(): Decide[CheckoutError, Receipt]`. If you return the wrong value, the compiler can tell you it expected a `Receipt` instead of the generic `A` in `handle`.
 
-To test a rule across commands, such as "a paid order never changes", [declare an invariant](./invariants.md).
-
 ## Queries
 
 A query reads one instance and either returns a value or rejects the request. Define it as a method on the aggregate with the return type `Query[E, A]`. Use `Query[Nothing, A]` if the query can always answer.
@@ -195,3 +195,9 @@ emit(Event.Placed(context, state.quantities, state.total))
 ::: tip Keep personal data out of events
 Store details such as email addresses in a separate profile and refer to the customer by id in events. You can then [delete the profile](./runtime.md#deleting-an-instance) and keep the amounts in the payment history.
 :::
+
+## Checking invariants
+
+Declare the rules that must always hold as [invariants](./invariants.md) on the aggregate. For example, `Order` declares that a paid order never changes.
+
+Write one test that [calls `check()` on the model](./invariants.md#searching-for-a-violation). `Shop.check()` tries sequences of sample commands on each aggregate. If a sequence breaks a rule, the test fails and shows the steps that led to it.
