@@ -1,4 +1,4 @@
-# The shop
+# Shop checkout
 
 Ann and Bob each put the last box of tea in their basket. Both get a receipt when they check out. How can you tell who bought the tea?
 
@@ -143,8 +143,4 @@ You can run the shop's [tests](./testing.md) without Postgres or either server.
 sbt shopDomain/test
 ```
 
-The suite also runs `Shop.check()` to look for [invariant violations](./invariants.md#searching-for-a-violation). It finds the shop's restock limit on its own and tries deliveries of both 10,000 and 10,001 boxes. Expect [warnings about the state limit](./invariants.md#reading-the-result) for `Inventory` and `Order`. Both passed the checks in the states the testkit reached.
-
-## Try another example
-
-[Blackbird Air](https://github.com/ghostdogpr/puredomain/tree/main/examples/airport) is the departures board of an airline, with a web page. You can book a seat, wait on standby and board while the flights leave on their own, and the real weather delays or cancels some of them. It runs without a database.
+The suite also runs [`Shop.check()`](./invariants.md#searching-for-a-violation). Expect [warnings about the state limit](./invariants.md#reading-the-result) for `Inventory` and `Order`.

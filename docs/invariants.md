@@ -67,7 +67,9 @@ Inventory Sku(a): reached 75040 states with the supplied samples within 20 comma
   Warning: the limit of 100000 states stopped it early, so it may have missed a broken rule. A higher maxStates or fewer samples go further.
 ```
 
-**The test passes despite the warning.** The invariants held for the states the search visited. A longer sequence or different values could still break a rule.
+::: info Why did the test pass?
+The invariants held for every state the search visited. A longer sequence or different values could still break a rule. To fail the test when the search stops early, [require a complete search](#requiring-a-complete-search).
+:::
 
 By default, the searches share a limit of about 100,000 states **per aggregate**. If two searches reach the same state, it counts twice towards the limit but only once in the summary. That's why you can see a warning at 75,040 states.
 

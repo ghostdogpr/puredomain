@@ -44,20 +44,28 @@ From the project root, run `sbt domain/test` to test the rules. Once the applica
 
 ## Where to declare the model
 
-Define aggregates, state machines, views and policies at the top level or inside an object. Give each a distinct name, even across packages. The runtime [uses those names in the store](./deploying-changes.md#names-and-keys).
+Define aggregates, state machines, transactions, views and policies at the top level or inside an object. Give each a distinct name, even across packages. By default, the runtime uses the Scala name to find stored data. To rename an object, [keep its original storage name](./deploying-changes.md#names-and-keys).
 
-Let Scala infer the type of [the `Shop` model](./events-and-views.md#reading-a-view). It records exactly which objects belong to it so the compiler can check calls to the runtime. The shop declares `type Shop = Shop.type` alongside the `val` so the application can write `Runtime[Shop]` in method signatures.
+List aggregates and [transactions](./transactions.md) first. If you have views or policies, put them in a second argument list.
+
+```scala
+val Shop = Model(Inventory, Order, Delivery)(Sales, Orders, Fulfillment)
+type Shop = Shop.type
+```
+
+Let Scala infer the [model's type](./why-puredomain.md#how-the-parts-fit-together) so the compiler can check which objects the runtime can use. The type alias lets you write `Runtime[Shop]` in method signatures.
 
 ## Choosing the application dependencies
 
-`puredomain-runtime` includes an in-memory store. To use [Postgres](./runtime.md#using-postgres), add `puredomain-postgres` and a JDBC driver to `app`. For a connection pool with HikariCP, replace the `libraryDependencies` setting in `app` with this one.
+`puredomain-runtime` includes an in-memory store. For [Postgres](./postgres.md), `puredomain-postgres` brings in the runtime. Add the PostgreSQL JDBC driver separately.
+
+For a HikariCP connection pool, replace the `libraryDependencies` setting in `app` with the following. Set `postgresqlVersion` and `hikariVersion` to the versions your application uses. The [shop's build](https://github.com/ghostdogpr/puredomain/blob/main/build.sbt) defines both near the top of the file.
 
 ```scala ignore
 libraryDependencies ++= Seq(
-  "com.github.ghostdogpr" %% "puredomain-runtime" % puredomainVersion,
   "com.github.ghostdogpr" %% "puredomain-postgres" % puredomainVersion,
-  "org.postgresql" % "postgresql" % "42.7.15",
-  "com.zaxxer" % "HikariCP" % "7.1.0"
+  "org.postgresql" % "postgresql" % postgresqlVersion,
+  "com.zaxxer" % "HikariCP" % hikariVersion
 )
 ```
 

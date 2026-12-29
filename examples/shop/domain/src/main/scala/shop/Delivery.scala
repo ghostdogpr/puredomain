@@ -49,24 +49,27 @@ object Delivery extends StateMachine[OrderId, User] {
   import State.*
 
   val machine = states(Waiting) {
-    case Waiting                                 => {
+    case Waiting => {
       case Prepare(payment, customer) =>
         mustBeWarehouse
         Ready(payment, customer)
     }
-    case Ready(payment, customer)                => {
+
+    case Ready(payment, customer) => {
       case Pack(parcels)  =>
         mustBeWarehouse
         ensure(parcels > 0, NoParcels)
         Packed(payment, customer, parcels)
       case Cancel(reason) => cancel(payment, reason)
     }
-    case Packed(payment, customer, parcels)      => {
+
+    case Packed(payment, customer, parcels) => {
       case Ship(tracking) =>
         mustBeWarehouse
         Shipped(payment, customer, parcels, tracking)
       case Cancel(reason) => cancel(payment, reason)
     }
+
     case Shipped(payment, customer, _, tracking) => {
       case Receive    =>
         mustBe(customer)
@@ -76,7 +79,8 @@ object Delivery extends StateMachine[OrderId, User] {
         emit(Event.Lost(payment))
         Lost(tracking)
     }
-    case Received(payment, by, at)               => {
+
+    case Received(payment, by, at) => {
       case Return =>
         mustBe(by)
         ensure(now < at + 14.days, TooLate)
@@ -85,10 +89,16 @@ object Delivery extends StateMachine[OrderId, User] {
     }
   }
 
-  private def mustBeWarehouse: Rule[Error]            = ensure(context == Warehouse, WarehouseOnly)
-  private def mustBe(customer: Customer): Rule[Error] = ensure(context == customer, NotYourDelivery)
+  private def mustBeWarehouse: Rule[Error] =
+    ensure(context == Warehouse, WarehouseOnly)
 
-  private def cancel(payment: String, reason: String): Decide[Error, Cancelled] = {
+  private def mustBe(customer: Customer): Rule[Error] =
+    ensure(context == customer, NotYourDelivery)
+
+  private def cancel(
+    payment: String,
+    reason: String
+  ): Decide[Error, Cancelled] = {
     mustBeWarehouse
     emit(Event.Cancelled(payment))
     Cancelled(reason)
@@ -115,5 +125,5 @@ object Delivery extends StateMachine[OrderId, User] {
     onCommand("a delivery that is cancelled, lost or returned is refunded once") { case Cancel(_) | ReportLost | Return => events.size == 1 }
   )
 
-  def status(order: Id): Query[Nothing, State] = query(order)(state)
+  def status(order: OrderId): Query[Nothing, State] = query(order)(state)
 }

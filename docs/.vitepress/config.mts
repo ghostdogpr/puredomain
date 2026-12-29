@@ -24,7 +24,7 @@ export default defineConfig({
   themeConfig: {
     nav: [
       { text: 'Home', link: '/' },
-      { text: 'Documentation', link: '/getting-started' },
+      { text: 'Documentation', link: '/why-puredomain' },
       { text: 'FAQ', link: '/faq' },
       { text: 'About', link: '/about' },
       { text: 'Scaladoc', link: 'https://javadoc.io/doc/com.github.ghostdogpr/puredomain-core_3/' },
@@ -34,42 +34,50 @@ export default defineConfig({
 
     sidebar: [
       {
-        text: 'Start',
+        text: 'Documentation',
         items: [
+          { text: 'Core concepts', link: '/why-puredomain' },
           { text: 'Getting started', link: '/getting-started' },
-          { text: 'Why PureDomain?', link: '/why-puredomain' },
-          { text: 'Modelling your business', link: '/modelling' }
+          { text: 'Project setup', link: '/project-setup' }
         ]
       },
       {
-        text: 'Writing the rules',
+        text: 'Domain model',
         items: [
-          { text: 'Aggregates', link: '/aggregates' },
-          { text: 'State machines', link: '/state-machines' },
-          { text: 'Events and views', link: '/events-and-views' },
+          {
+            text: 'Aggregates',
+            link: '/aggregates',
+            items: [
+              { text: 'Event sourcing', link: '/event-sourcing' },
+              { text: 'State machines', link: '/state-machines' }
+            ]
+          },
+          { text: 'Views', link: '/events-and-views' },
           { text: 'Policies', link: '/policies' },
-          { text: 'Time and deadlines', link: '/time-and-deadlines' }
+          { text: 'Time and deadlines', link: '/time-and-deadlines' },
+          { text: 'Transactions', link: '/transactions' }
         ]
       },
       {
-        text: 'Checking them',
+        text: 'Testing',
         items: [
-          { text: 'Testing', link: '/testing' },
+          { text: 'Test runtime', link: '/testing' },
           { text: 'Invariants', link: '/invariants' }
         ]
       },
       {
-        text: 'Running them',
+        text: 'Application',
         items: [
-          { text: 'Project setup', link: '/project-setup' },
           { text: 'Runtime', link: '/runtime' },
+          { text: 'Postgres', link: '/postgres' },
           { text: 'Deploying changes', link: '/deploying-changes' }
         ]
       },
       {
         text: 'Examples',
         items: [
-          { text: 'The shop', link: '/shop' },
+          { text: 'Shop checkout', link: '/shop' },
+          { text: 'Lesson bookings', link: '/modelling' },
           { text: 'Blackbird Air', link: 'https://github.com/ghostdogpr/puredomain/tree/main/examples/airport' }
         ]
       },

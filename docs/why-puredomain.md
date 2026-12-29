@@ -1,20 +1,27 @@
-# Why PureDomain?
+# Core concepts
 
-PureDomain keeps the rules for each business decision in one place. You can read them in a few lines of Scala, change them without touching the storage code and ask PureDomain to find mistakes your tests missed.
+PureDomain is a Scala 3 library for writing, testing and running business rules. You describe the decisions your application makes. The **runtime** stores the results and coordinates concurrent requests.
 
-The library combines two familiar ideas. **Domain-driven design** groups related data and rules into aggregates. **Functional programming** separates pure business decisions from side effects. With PureDomain you write those decisions in Scala, have the compiler check their purity and leave persistence and concurrency to the runtime.
+Consider an [online shop](./shop.md) with one box of tea left. Ann and Bob both put it in their baskets and check out. Both get receipts. Only one can buy the tea.
 
-## Local reasoning
+## Who decides?
 
-An aggregate owns its state. To understand when a particular change is allowed, you can read the rules in that aggregate, even if several parts of the application can request the change.
+A **command** asks for a change. An [aggregate](./aggregates.md) owns the state needed to accept or reject it. Each instance has an id and handles its own commands as if they arrived one at a time.
 
-In the [example shop](https://github.com/ghostdogpr/puredomain/tree/main/examples/shop/domain/src/main/scala/shop) that comes with PureDomain, an order can be cancelled if an item is out of stock or if the customer hasn't paid after 30 minutes. Both paths use the same `Cancel` command, so you can change the cancellation rules in one place.
+The shop needs two separate decisions.
 
-Even if a payment and a cancellation arrive at the same time on different servers, PureDomain guarantees the same result as if the order had handled them one after the other. You can reason about one command at a time without writing any locking code.
+| Question | Who decides? | Command |
+| --- | --- | --- |
+| Can Ann place this order? | `Order` for Ann's order id | `CheckOut` |
+| Is there enough tea? | `Inventory` for the product code `tea` | `Reserve` |
 
-## Readable code
+Ann and Bob have different orders, so both can check out. Their reservations go to the same inventory instance. If Ann reserves the last box first, `Inventory` rejects Bob's request.
 
-A handful of operations let you check a condition, change the state, announce what happened and schedule a command. Here's the shop's entire checkout rule.
+The shop can [run on several servers](./runtime.md#concurrent-commands) that share a [Postgres store](./postgres.md). Even if different servers handle the two reservations at the same time, only one can succeed.
+
+## What does a command do?
+
+Here's the checkout rule in [Order.scala](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/domain/src/main/scala/shop/Order.scala).
 
 ```scala
 private def checkOut(): Decide[CheckoutError, Receipt] = {
@@ -27,29 +34,44 @@ private def checkOut(): Decide[CheckoutError, Receipt] = {
 }
 ```
 
-You can see who can check out, what the customer gets back and even how long they have to pay. If the shop decides to give customers an hour, you know where to make the change.
+The application supplies the customer as the request's **context**. The order checks that this customer can edit it and that the basket contains items. If either check fails, the caller gets a reason and nothing changes.
 
-If you've done event storming, you'll recognise the aggregates, commands, events and policies from your board in the code.
+On success, `update` marks the order as placed. An **event** records what happened. Here, `Placed` includes the customer, the quantities and the total. The order also [schedules a cancellation](./time-and-deadlines.md) in case it remains unpaid.
 
-## Diagrams from the code
+The runtime saves the changes and pending work together. The receipt confirms that the shop accepted the order. Payment can still be pending.
 
-PureDomain can [draw a diagram from your code](./policies.md#drawing-a-model) that shows how the parts of your business work together. Here's the shop.
+## What happens after checkout?
 
-<img src="./images/shop.svg" width="562" style="margin: 1.5rem auto" alt="Inventory sends its events to the Sales view, and Order to the Orders view. Order and Delivery send theirs to the Fulfillment policy, which sends commands to Inventory, Order and Delivery, and calls the Payments capability." />
+Two parts of the shop react to `Placed` in the background.
 
-When an order is placed, the `Fulfillment` policy asks `Inventory` to reserve the items. If they're available, it charges the customer and tells `Order` that the customer has paid. You can follow the arrows to see which parts depend on each other.
+- A [view](./events-and-views.md) keeps data ready for a particular lookup. `Orders` adds the order to the customer's list.
+- A [policy](./policies.md) takes action. `Fulfillment` asks inventory to reserve the items. If it succeeds, it calls the bank through `Payments`, a **capability** the application implements.
 
-A [state machine](./state-machines.md) has its own diagram, which shows how a delivery goes from the warehouse to the customer.
+For Ann, the policy records payment. For Bob, it cancels the order because the tea is out of stock. A [query](./aggregates.md#queries) reads the current status of one order without changing it. The customer's list can take a moment to catch up.
 
-## Compile-time safety
+## How the parts fit together
 
-You can read `checkOut` without wondering whether a method it calls charges the customer's card. With [one import](./getting-started.md#no-side-effects), the compiler checks that your rules are pure. A database call, a request to a payment provider or even a `println` in your rules won't compile.
+A **model** lists the parts that run together. The shop lists its aggregates first, then the views and policies that receive their events. `Delivery` tracks an order through a [state machine](./state-machines.md), and `Sales` counts the items sold.
 
-The types also tell you what each operation can do. A query can read an order but can't change it. A command's type lists every possible reason for rejection. If you add a new reason to reject checkout, the compiler makes you account for it in `CheckoutError`.
+```scala
+val Shop = Model(Inventory, Order, Delivery)(Sales, Orders, Fulfillment)
+```
 
-## Finding bugs
+`Shop.mermaid` generates this diagram as [Mermaid](https://mermaid.js.org) text. Follow the arrows out of `Order` to see who receives its events, then out of `Fulfillment` to see what it can call.
 
-You can state a rule once and ask PureDomain to find a way to break it. The shop has a rule that applies to every command, including any we add in the future.
+<img src="./images/shop.svg" width="562" style="margin: 1.5rem auto" alt="Inventory sends events to Sales. Order sends events to Orders and Fulfillment. Delivery also sends events to Fulfillment, which can send commands to all three aggregates and call Payments." />
+
+You can start with a single aggregate, such as `Model(Order)`. Scala's safe mode helps keep database calls and other side effects out of the rules.
+
+## How does the application use the model?
+
+PureDomain runs inside your application. You choose a store and the [runtime](./runtime.md) loads and saves the data for you. You can test the same model [in memory](./testing.md).
+
+You decide how clients interact with the model. The shop's [HTTP endpoint](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/app/direct/src/main/scala/shop/app/ShopRoutes.scala) turns a checkout request into a `CheckOut` command and sends the receipt back as JSON. A command-line tool could send the same command and print the receipt.
+
+## How do you check a rule?
+
+A test can follow Ann and Bob through checkout. An [invariant](./invariants.md) describes what must hold across *every* sequence of commands. For example, once an order is paid, even a scheduled cancellation must leave it unchanged.
 
 ```scala
 onCommand("a paid order never changes") {
@@ -57,48 +79,6 @@ onCommand("a paid order never changes") {
 }
 ```
 
-Suppose someone changes `Cancel` to accept any order that has been checked out. A test that cancels an unpaid order still passes. What about an order that's already been paid for?
+In a test, `Shop.check()` tries sample command sequences on each aggregate. If it finds a violation, it shows the steps that led to it.
 
-[`check`](./invariants.md#searching-for-a-violation) tries sequences of commands. Here's what it finds with that change and a few samples from the shop, omitting the state after each step.
-
-```
-Order OrderId(42) breaks "a paid order never changes" after 4 commands:
-  1. Customer(ann): AddItem(Sku(tea),1,Money(450))
-  2. Customer(ann): CheckOut
-  3. Customer(ann): Pay(pay-42)
-  4. Customer(ann): Cancel(changed my mind)
-```
-
-A passing check covers the states the samples reached before the search stopped. A failure gives you the exact steps to reproduce the bug.
-
-You can test rules that depend on time, too. In a test, `shop.advance(30.minutes)` moves the clock forward and runs the work that's due. You can check what happens a minute before the deadline and again when it arrives, without waiting.
-
-## Guardrails for AI agents
-
-PureDomain makes an agent's changes easier to review by limiting what each part of the code can do. An aggregate decides whether to accept a command, a policy reacts to events and a view keeps data for display. In the shop, only `Order` can change an order's status. If an agent tries to update the order from a query, the compiler rejects the change.
-
-Take the 30-minute deadline. If the shop already has a `Cancel` command, an agent can add the deadline by scheduling that command at checkout.
-
-```scala
-schedule(30.minutes)(Command.Cancel("unpaid"))
-```
-
-That's one line of business logic to review. If the agent also changes `Cancel` and breaks the rule about paid orders, you can give it the failing sequence above to fix.
-
-## Less infrastructure
-
-PureDomain runs inside your application. It handles concurrent updates, scheduling and retries. You don't have to set up a message broker or a workflow engine. PureDomain comes with a Postgres store and you can write a store for another database.
-
-When a customer checks out, PureDomain saves the order, the deadline and the work triggered by checkout in a single write. If the server crashes just after returning the receipt, another server sharing the store can pick up the work.
-
-If the payment provider times out and the call throws, the runtime retries the policy. Each attempt supplies the same key. You can pass it to a provider that supports idempotency keys to avoid charging twice. If the provider has no way to recognise a repeated charge, you can [make a single attempt and flag the payment for review](./policies.md#when-a-policy-gives-up).
-
-## When to use PureDomain
-
-PureDomain is a good fit for applications where business rules matter. Orders, payments, bookings, subscriptions, inventory and approvals are all good examples.
-
-The more rules you have, and the more often they change, the more valuable it becomes to have them in one place, expressed clearly and checked automatically. This is especially useful when several developers or AI agents work on the same codebase.
-
-You can start with a single [aggregate](./aggregates.md). As your application grows, PureDomain can also take care of concurrency, deadlines, persistence and coordination with external services.
-
-[Get started](./getting-started.md) with a bank account or see how to [model a booking system](./modelling.md).
+[Build a bank account](./getting-started.md) to try one aggregate and check that its balance never goes negative. To see the whole shop in action, [run Ann and Bob's checkout](./shop.md).

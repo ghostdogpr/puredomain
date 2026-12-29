@@ -72,7 +72,7 @@ object Inventory extends EventSourced[Sku, Unit] {
     onCommand("an item that is sold doesn't come back to the stock") { case Command.Sell(_) => after.stock == before.stock }
   )
 
-  def stock(sku: Id): Query[Nothing, Int] = query(sku) {
+  def stock(sku: Sku): Query[Nothing, Int] = query(sku) {
     state.stock
   }
 

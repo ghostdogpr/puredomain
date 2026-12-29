@@ -1,10 +1,10 @@
 # Policies
 
-A **policy** reacts to [events](./events-and-views.md) by sending commands to aggregates or calling external services. Use one when a change in one part of the business calls for action elsewhere.
+A **policy** reacts to [events](./aggregates.md#emitting-events) by sending commands or calling external services. Use a policy to run **side effects**, such as charging a card or sending a confirmation email, after the runtime saves a decision.
 
-In the [example shop](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/domain/src/main/scala/shop/Fulfillment.scala), `Order` decides whether a customer can check out. Once it accepts `CheckOut`, it emits `Placed` and returns a receipt. The `Fulfillment` policy reserves stock and charges the customer.
+In the [shop](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/domain/src/main/scala/shop/Fulfillment.scala), checkout emits `Placed`. The runtime saves the order and the policy's work together. It then runs `Fulfillment` in the background, so checkout can return before the bank answers.
 
-The runtime saves the order and the work for the policy together, then runs the policy in the background. The customer can receive a receipt before the bank has approved the payment.
+`Fulfillment` sends commands to reserve stock. If every reservation succeeds, it calls `Payments.charge`. Your application supplies the code that talks to the bank and [prevents duplicate charges on retries](#retries).
 
 ## Capabilities
 
@@ -32,7 +32,7 @@ Return outcomes the policy can act on as values. A declined card is a `Payment.D
 
 ## Handling events
 
-In the header of the policy, name the capabilities it calls and the aggregates or [transactions](./runtime.md#sending-a-transaction) it sends commands to. `Fulfillment` calls `Payments`, and sends commands to `Inventory`, `Order` and `Delivery`. The compiler refuses a call or command to anything else.
+List the capabilities, aggregates and [transactions](./transactions.md) the policy can call in its header. The compiler rejects calls to anything else.
 
 As in a [view](./events-and-views.md#defining-a-view), `from` supplies the instance id and the event. `orElse` lets the same policy react to several aggregates. Here are the delivery cases in `Fulfillment`.
 
@@ -57,13 +57,11 @@ object Fulfillment extends Policy(Payments, Inventory, Order, Delivery) {
 
 Each [delivery event](./state-machines.md#states-and-commands) carries the payment id, so the policy can issue the refund directly.
 
-Only the first matching case runs. If no case matches, the policy ignores the event.
-
-Keep calls and commands in the case body. If you charge a card in an `if` guard, the charge can go through even when the guard returns `false`.
+Only the first matching case runs. A policy ignores unmatched events. Keep calls and commands in the case body. Charging a card in an `if` guard could charge the customer even if the guard returns `false`.
 
 ## Sending commands
 
-Inside a policy, `send` waits for the aggregate or transaction to decide the command. It returns `Right(reply)` on success or `Left(reason)` on rejection. Each command takes effect independently, so a later failure leaves earlier changes in place.
+Inside a policy, `send` waits for the aggregate or transaction to decide the command. It returns `Right(reply)` on success or `Left(reason)` on rejection. Each command takes effect independently, so a later failure leaves earlier changes in place. To change several instances in one operation, use a [transaction](./transactions.md).
 
 The first case in `from(Order)` tries to reserve every item. `items.find` stops at the first rejection. If all the reservations succeed, the shop charges the customer.
 
@@ -92,7 +90,9 @@ case (order, Order.Event.Placed(customer, items, total)) =>
 
 The shop can [cancel an unpaid order](./time-and-deadlines.md#when-the-deadline-arrives) while the bank processes the payment. If the bank approves the charge but the order rejects `Pay`, the policy refunds the customer. The shop's implementation of `Payments`, `BankPayments`, gives the refund [its own key](#keeping-keys-stable).
 
-A rejection doesn't trigger a retry. Check the result of `send` if the policy needs to respond. When a case ends with `send`, as it does for a declined card, the policy ignores the result.
+A rejection doesn't trigger a retry. Check the result of `send` if the policy needs to respond. When a case ends with `send`, the policy ignores its result.
+
+Use `Handling[A]` for helpers that send commands or call capabilities. For example, a helper returning the result of `Payments.charge` uses `Handling[Payment]`.
 
 ## Handling the outcome
 
@@ -117,19 +117,11 @@ Suppose the shop reserves the tea but runs out of mugs. The `Placed` case sends 
 
 ## Running a policy
 
-Register `Fulfillment` in the [second argument list of `Model`](./events-and-views.md#reading-a-view), alongside `Sales`. The first list must include every aggregate the policy listens to and every aggregate or transaction it sends commands to.
+Register `Fulfillment` alongside the views in the [second argument list of `Model`](./why-puredomain.md#how-the-parts-fit-together). Include every aggregate and transaction the policy uses in the first list.
 
-A new policy receives events from commands handled by runtimes that include it. Adding a policy to the model doesn't replay past events, even for an event-sourced aggregate.
+Pass the payment implementation to `Runtime(Shop, store, BankPayments(bank))`. The runtime uses the first implementation it finds for each capability. Missing implementations or aggregates prevent startup. In tests, [supply a fake bank](./testing.md#setting-up-a-test).
 
-Supply the implementation when you create the runtime, as in `Runtime(Shop, store, BankPayments(bank))`. The runtime uses the first implementation it finds for each capability. It fails to start if an implementation is missing, or if the model doesn't list an aggregate that the policy uses.
-
-In tests, [replace the bank with a fake](./testing.md#setting-up-a-test) to simulate an outage and check what happens on the next attempt.
-
-## Drawing a model
-
-`Shop.mermaid` returns a [Mermaid](https://mermaid.js.org) diagram of the whole model as text. It shows what each view and policy listens to, and what the header of each policy or transaction names. The [shop README](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/README.md#shop-diagram) shows how GitHub renders it.
-
-<img src="./images/shop.svg" width="562" style="margin: 1.5rem auto" alt="Inventory sends its events to the Sales view, and Order to the Orders view. Order and Delivery send theirs to the Fulfillment policy, which sends commands to Inventory, Order and Delivery, and calls the Payments capability." />
+A new policy only receives events from runtimes that include it. It never replays past events automatically, even for an event-sourced aggregate. See [how to roll out a policy](./deploying-changes.md#background-work-during-a-rollout).
 
 ## Retries
 
@@ -141,13 +133,19 @@ By default, if an exception escapes `on`, the runtime retries the event **from t
 | Charge the card | The implementation runs again with the same key. It must return the original payment id. |
 | Record payment | The policy can now send `Pay` with that id. |
 
-The [shop's payment implementation](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/app/direct/src/main/scala/shop/app/Bank.scala) passes `call.key` to the bank as an idempotency key. That lets the bank recognise a repeated request and return the original payment id. PureDomain supplies the key. The provider or your implementation must prevent duplicate charges.
+The [shop's payment implementation](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/app/direct/src/main/scala/shop/app/Bank.scala) passes `call.key` to the bank as an idempotency key. The provider or your implementation must recognise the key to prevent duplicate charges.
 
-The default schedule allows up to ten attempts, including the first. It waits one second before retrying, then doubles the delay each time. The nine waits add up to about eight and a half minutes. To change this, set `retries` on the policy. For example, `override val retries = Retries(attempts = 5, first = 1.second, max = 4.seconds)` gives five attempts with waits of one, two, four and four seconds.
+### Retry schedule
 
-While the policy retries, later events from the same instance wait. The policy can still handle events from other instances.
+The default is ten attempts over about nine minutes, including the first call. The delay starts at one second and doubles after each failure. To allow five attempts with waits of one, two, four and four seconds, set this on the policy.
 
-For each policy, a server handles about 16 events of an aggregate at once. A slow service can therefore delay the other events of the policy that calls it, but not the other policies. If some work must go on when a service is down, put it in another policy.
+```scala ignore
+override val retries = Retries(attempts = 5, first = 1.second, max = 4.seconds)
+```
+
+If the service might be offline overnight, use `Retries.default.copy(attempts = Int.MaxValue)`. This keeps the default delays and allows over two billion attempts per event. With a persistent store such as [Postgres](./postgres.md), the runtime resumes unfinished work after a crash. You don't need a separate queue or a retry loop around the capability call.
+
+Later events from the same instance wait for the retry. The policy can still handle events from other instances. A slow service can occupy all the policy's workers, so put unrelated work that must continue during an outage in a separate policy.
 
 ### Keeping keys stable
 
@@ -163,17 +161,19 @@ If the policy calls the same method twice and the implementation would use the s
 Keep suffixes stable across deployments, both in policies and in capability implementations. If the key changes, the bank may treat a retry as a new charge.
 :::
 
-If you extract a helper that sends commands or calls a capability, use `Handling[A]` as its return type. For example, a helper that returns the result of `Payments.charge` uses `Handling[Payment]`.
-
 ## When a policy gives up
 
-If the last attempt fails or is interrupted, the runtime passes the original event to `onFailure`. Anything `on` already did still stands. A rejected command returns a `Left` for `on` to handle and doesn't trigger `onFailure` by itself.
+If the last attempt fails or is interrupted, the runtime passes the original event to `onFailure`. Earlier commands and external calls still stand. A rejected command alone doesn't trigger `onFailure`.
 
-If a server loses contact with the store while handling an event, another server can take over within about 10 seconds. Before then, the first server interrupts the attempt so it can't send another command or start another call to a capability. Unless it was the last attempt, the runtime tries again without counting the interruption as a failure. Each capability call keeps its original key.
+If a server loses contact with the store, it interrupts the attempt. Another server can take over within about ten seconds. Unless this was the final attempt, the interruption doesn't count as a failure. Capability calls retain their keys.
 
-Suppose the shop uses a separate service for returns that doesn't support idempotency keys. If it issues a refund but the reply never arrives, trying again could refund the customer twice. With `Retries.none`, the runtime runs `on` at most once per event, even after a crash.
+### Services without idempotency keys
 
-That setting applies to the whole policy. To use it just for returned parcels, move the `Returned` case out of `Fulfillment` and into a separate policy. Register the new policy alongside `Fulfillment`. If the shop is already live, [pause returns during the rollout](./deploying-changes.md#background-work-during-a-rollout) to avoid issuing a refund twice or missing it altogether.
+If a refund service can't recognise a repeated request, a lost reply can lead to a second refund. Set `retries` to `Retries.none` to run `on` at most once per event, even after a crash. Disable retries in the client too. Use `onFailure` to flag uncertain refunds for review.
+
+This setting applies to the whole policy. To limit it to returns, move the `Returned` case out of `Fulfillment` and register a separate policy. In a live shop, [pause returns during the rollout](./deploying-changes.md#background-work-during-a-rollout).
+
+::: details Example of a refund policy with manual review
 
 ```scala ignore
 trait Returns {
@@ -203,9 +203,10 @@ object ReturnRefunds extends Policy(Returns, Reviews) {
 }
 ```
 
-Disable automatic retries in the refund client too. A crash could happen before the call reaches the service or after it pays out. Staff can check the service's records before deciding whether to issue the refund.
+A crash could happen before the call reaches the service or after it pays out. Staff can check the service's records before issuing a refund. `Reviews.flag` should use its key to avoid opening two reviews.
+:::
 
-`onFailure` has a separate key and uses `Retries.default`, even when `on` uses `Retries.none`. The implementation of `Reviews.flag` should use its key to avoid opening two reviews for the same refund.
+`onFailure` has a separate key and uses `Retries.default`, even when `on` uses `Retries.none`.
 
 ## Dead letters
 

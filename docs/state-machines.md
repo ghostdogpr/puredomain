@@ -77,12 +77,13 @@ import Error.*
 import State.*
 
 val machine = states(Waiting) {
-  case Waiting                                 => {
+  case Waiting => {
     case Prepare(payment, customer) =>
       mustBeWarehouse
       Ready(payment, customer)
   }
-  case Ready(payment, customer)                => {
+
+  case Ready(payment, customer) => {
     case Pack(parcels)  =>
       mustBeWarehouse
       ensure(parcels > 0, NoParcels)
@@ -94,11 +95,13 @@ val machine = states(Waiting) {
 }
 ```
 
-`states(Waiting)` sets the initial state. When the order is paid, the shop sends `Prepare` with the payment id and the customer. The delivery becomes `Ready`. A successful `Pack` carries both forward and adds the parcel count. `mustBeWarehouse` is a rule that [checks who sends the command](#time-and-context), and `cancel` is a [helper](#shared-cases) that `Packed` uses too.
+`states(Waiting)` sets the initial state. When the order is paid, the shop sends `Prepare` with the payment id and the customer. The delivery becomes `Ready`. A successful `Pack` carries both forward and adds the parcel count. The `Packed` state uses the same [`cancel` helper](#shared-cases) as `Ready`.
+
+Transitions can read [`id`, `context` and `now`](./aggregates.md#handling-a-command). For example, `mustBeWarehouse` checks that `context` is `Warehouse`, and `Return` uses `now` to [check the return window](./time-and-deadlines.md#reading-the-clock).
 
 Return `state` to accept a command and stay in the current state. PureDomain sets the state from the value you return, so there's no `set` or `update` inside a transition.
 
-A transition can [emit events](./events-and-views.md) and [schedule commands](./time-and-deadlines.md#scheduling-a-command). Keep values that later commands need. Both `Ready` and `Packed` carry the payment id so `Cancel` can include it in the event. A policy uses that id to refund the customer.
+A transition can [emit events](./aggregates.md#emitting-events) and [schedule commands](./time-and-deadlines.md#scheduling-a-command). Keep values that later commands need. Both `Ready` and `Packed` carry the payment id so `Cancel` can include it in the event. A policy uses that id to refund the customer.
 
 ## Rejecting a command
 
@@ -126,7 +129,10 @@ An outer pattern can name several states. For example, `case Ready(_, _) | Packe
 When the states don't hold the same values, move the shared transition into a helper. In the shop, `Ready` and `Packed` both call `cancel` with their payment id.
 
 ```scala
-private def cancel(payment: String, reason: String): Decide[Error, Cancelled] = {
+private def cancel(
+  payment: String,
+  reason: String
+): Decide[Error, Cancelled] = {
   mustBeWarehouse
   emit(Event.Cancelled(payment))
   Cancelled(reason)
@@ -142,33 +148,8 @@ A state that no outer case names is **final**. In `Delivery`, `Cancelled`, `Lost
 [Queries](./aggregates.md#queries) still work in a final state. The shop exposes the current state through a query that can always answer.
 
 ```scala
-def status(order: Id): Query[Nothing, State] = query(order)(state)
+def status(order: OrderId): Query[Nothing, State] = query(order)(state)
 ```
-
-## Time and context
-
-Transitions can read `id`, `context` and `now`. Only the customer who placed the order can receive the delivery, and only the warehouse can report it lost. The shop records the time when it accepts `Receive`.
-
-```scala
-case Shipped(payment, customer, _, tracking) => {
-  case Receive    =>
-    mustBe(customer)
-    Received(payment, customer, now)
-  case ReportLost =>
-    mustBeWarehouse
-    emit(Event.Lost(payment))
-    Lost(tracking)
-}
-```
-
-Two [rules](./aggregates.md#reusable-rules) compare the context with who can send the command.
-
-```scala
-private def mustBeWarehouse: Rule[Error]            = ensure(context == Warehouse, WarehouseOnly)
-private def mustBe(customer: Customer): Rule[Error] = ensure(context == customer, NotYourDelivery)
-```
-
-The `Return` command uses the time of receipt to [check the return window](./time-and-deadlines.md#reading-the-clock).
 
 ## Compile-time checks
 
@@ -186,6 +167,6 @@ These checks cover the structure of the machine. To test the rules inside the tr
 
 ## Diagrams
 
-To generate the diagram at the top of this page, call `Delivery.mermaid`. It returns Mermaid text. The [shop README](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/README.md#delivery-diagram) shows how GitHub renders it. A model has [a diagram too](./policies.md#drawing-a-model).
+To generate the diagram at the top of this page, call `Delivery.mermaid`. It returns Mermaid text. The [shop README](https://github.com/ghostdogpr/puredomain/blob/main/examples/shop/README.md#delivery-diagram) shows how GitHub renders it. A model has [a diagram too](./why-puredomain.md#how-the-parts-fit-together).
 
 The diagram shows the commands that can change the state, with their guards. It doesn't guarantee that a guard will ever match or that a command will pass every check.

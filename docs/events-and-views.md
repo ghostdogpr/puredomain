@@ -1,40 +1,8 @@
-# Events and views
+# Views
 
-An **event** records something that happened when an aggregate accepted a command. A **view** uses events to maintain a value for each key.
+A **view** maintains a value for each key by processing [events](./aggregates.md#emitting-events). Use one to combine information from several instances or keep track of past events.
 
-Use a [query](./aggregates.md#queries) when one instance already has the answer in its current state. Use a view when the answer depends on past events or combines information from several instances.
-
-In the [example shop](https://github.com/ghostdogpr/puredomain/tree/main/examples/shop/domain/src/main/scala/shop), the query `Inventory.stock(tea)` tells you how much tea is available. The shop reserves tea at checkout and removes the reservation when the customer pays. `Inventory` keeps no running total of sales. The `Sales` view does.
-
-## What belongs in an event?
-
-When handling an event, a view receives the instance id and the event. It can also read the [event id](#keeping-a-log) and the time the event was emitted. It can't read the aggregate's state or the command's context, so include any other facts it needs in the event.
-
-For example, the shop sends `Sell(order)` to the inventory instance for tea. The command needs only the order id because `Inventory` knows how many boxes it reserved. The `Sold` event also carries the quantity so `Sales` can count them.
-
-```scala
-enum Event {
-  case Restocked(quantity: Int)
-  case Reserved(order: OrderId, quantity: Int)
-  case Released(order: OrderId, quantity: Int)
-  case Sold(order: OrderId, quantity: Int)
-}
-```
-
-The `Sell` case in `handle` looks up the quantity before [`evolve`](./aggregates.md#choosing-between-aggregate-and-eventsourced) removes the reservation.
-
-```scala
-case Command.Sell(order)              =>
-  state.reservations.get(order).foreach { quantity =>
-    emit(Event.Sold(order, quantity))
-  }
-```
-
-The product code (`Sku`) is the instance id, so `Sold` doesn't have to repeat it.
-
-Keep personal data out of events. For example, store a customer's email address in a separate profile aggregate and refer to the customer by id in payment events. You can then [delete the profile](./runtime.md#deleting-an-instance) and still keep the amounts in the payment history.
-
-A command can emit any number of events. Here `Sell` succeeds without emitting anything if there's no reservation. If a command is rejected, PureDomain discards all the events it emitted.
+In the [shop](https://github.com/ghostdogpr/puredomain/tree/main/examples/shop/domain/src/main/scala/shop), the [query](./aggregates.md#queries) `Inventory.stock(tea)` tells you how much tea is available. How many boxes has the shop sold? `Inventory` removes each reservation after the sale, so the `Sales` view counts boxes as they sell.
 
 ## Defining a view
 
@@ -64,7 +32,9 @@ object Sales extends View[Sku, Sales.Item] {
 }
 ```
 
-Each case in `from(Inventory)` matches a pair, `(sku, event)`. `update(sku)` applies a function to the current value for that key. The view ignores the order id because it totals quantities across all orders.
+Each case in `from(Inventory)` matches a pair, `(sku, event)`. `update(sku)(_.sell(quantity))` calls `sell` on the current counts for that product and stores the result. The view ignores the order id because it totals quantities across all orders.
+
+The view can read the [event id](#keeping-a-log) and [time](#choosing-keys-and-sources), but it has no access to the inventory's state or the caller's context. That's why `Sold` carries the quantity even though the `Sell` command only needs the order id.
 
 When the shop sells three boxes of tea, the view moves them from one count to the other.
 
@@ -78,15 +48,19 @@ When the shop sells three boxes of tea, the view moves them from one count to th
 
 ## Reading a view
 
-Register the view in the second argument list of `Model`, alongside any policies. The first list must include every aggregate the view reads. Here `Sales` reads `Inventory`, and `Orders` reads `Order`. `Fulfillment` is the policy that sends `Sell` when an order is paid.
+Register the view in the [model](./project-setup.md#where-to-declare-the-model). Include every source aggregate in the first argument list and the view in the second.
 
-```scala
-val Shop = Model(Inventory, Order, Delivery)(Sales, Orders, Fulfillment)
-```
+Call `shop.read(Sales(tea))` with `tea` set to `Sku("tea")`. The call takes no context. It returns `Sales.Item(reserved = 0, sold = 3)` once the view processes the sale. For an unknown key it returns `initial`.
 
-Call `shop.read(Sales(tea))` on the runtime with `tea` set to `Sku("tea")`. `read` takes no context and returns the value directly. For tea, that's `Sales.Item(reserved = 0, sold = 3)` once the view processes the sale. For a key with no stored value, it's `initial`.
+The runtime updates views in the background. Choose what to read based on how current the answer needs to be.
 
-The runtime updates views in the background, so use them for lists and totals that can be a moment behind. Right after a command, show the reply that `send` returns or ask a [query](./aggregates.md#queries), which sees every command that has already returned. After checkout, for example, show the customer the receipt or the result of `Order.status`. Keep decisions that need current information in the aggregate. `Inventory` checks the stock in the same command that reserves it.
+| What you need | What to read |
+| --- | --- |
+| Confirmation that checkout succeeded | The receipt returned by `send`. |
+| The current status of one order | A [query](./aggregates.md#queries) such as `Order.status`. |
+| A list or total that can lag behind | A view such as `Orders` or `Sales`. |
+
+For a decision that depends on stock, check it in the command that reserves it. Even a query can go stale between requests.
 
 PureDomain saves the new counts and the view's progress together. If the runtime crashes and retries an update, the same sale still counts only once.
 
@@ -120,9 +94,11 @@ PureDomain preserves the order of events from one instance. Events from differen
 
 ## Listing the keys of a view
 
-You can list the keys of any view with their values, as in `shop.read(Sales.newest(50))`. Both `newest` and `oldest` sort keys by the time of the first event that changed each one. For keys that [`fill`](#adding-or-changing-a-view) adds from an instance's state, they use the time the instance was first saved. To sort by name or quantity sold, [keep the view in your own Postgres table](./runtime.md#using-your-own-tables) and use SQL.
+Call `shop.read(Sales.newest(50))` to get up to 50 products and their counts. `newest` and `oldest` sort products by the first event that changed their counts. Later sales leave the order unchanged. For other sort orders, [use SQL with a Postgres table](./postgres.md#using-your-own-tables).
 
-To list one customer's orders, use a pair as the key and put the customer first. The instance id gives the view only the order id, so every event must carry the customer, even `Cancelled`.
+To list one customer's orders, use a pair as the key and put the customer first. Each order event carries the customer because the instance id gives the view only the order id.
+
+When you add the view, the shop may already have orders. Each `Order` keeps only its current state, so there's no event history to replay. Use [`fill`](#adding-or-changing-a-view) to populate the view once from existing orders. Here, `fromState(Order)` selects orders that customers have already checked out. The `on` handler processes subsequent events.
 
 ```scala
 object Orders extends View[(Customer, OrderId), Order.Status] {
@@ -144,7 +120,7 @@ object Orders extends View[(Customer, OrderId), Order.Status] {
 }
 ```
 
-`of(ann)` selects only Ann's orders. With `val page = shop.read(Orders.of(ann).newest(10))`, `page.values` holds up to ten `(OrderId, Order.Status)` pairs, newest first. An order added by `Placed` sorts by checkout time. One added by `fill` sorts by when Ann first added an item. Paying an order doesn't move it.
+`of(ann)` selects only Ann's orders. With `val page = shop.read(Orders.of(ann).newest(10))`, `page.values` holds up to ten `(OrderId, Order.Status)` pairs, newest first. An order added by `Placed` sorts by checkout time. For keys added by `fill`, PureDomain uses the time it first saved the instance. For Ann's order, that's when she added the first item.
 
 If `page.next` is `None`, you're on the last page. Otherwise, read the next one with `shop.read(Orders.of(ann).newest(10, after = page.next))`. Pages are live, so you may see changes made between reads.
 
@@ -167,18 +143,28 @@ object Restocks extends View[(Sku, EventId), Int] {
 
 ## Adding or changing a view
 
-Each source determines how far back a new view can look.
+How you populate a view depends on what each source stores.
 
-- An [`EventSourced` aggregate](./aggregates.md#choosing-between-aggregate-and-eventsourced) keeps its history. When you add `Sales`, PureDomain fills it from the history of `Inventory`, so earlier sales count too.
-- An `Aggregate` or a `StateMachine` keeps only its current state. The [`Orders` view](#listing-the-keys-of-a-view) uses `fill` to list the current status of orders already checked out. It skips open orders.
+| Source | How existing data reaches the view |
+| --- | --- |
+| [`EventSourced`](./event-sourcing.md) | PureDomain replays the history. A new `Sales` view counts earlier sales. |
+| `Aggregate` or `StateMachine` | Define `fill` to read current states. The [`Orders` view](#listing-the-keys-of-a-view) lists orders already checked out and skips open orders. |
 
-For each existing order, `fromState(Order)` receives the order id and state once. Later events go through `on`. A new order uses only `on`. The state tells you whether Ann paid, but it doesn't identify the payment event or say when it happened. The compiler rejects `eventId` and `time` inside `fromState`.
+`fromState` receives the instance id and current state. For example, an order's state shows whether Ann paid, but has no payment timestamp. The compiler rejects `eventId` and `time` inside `fromState`.
 
-If a source without a history already has instances, a new view must define a `fill` for it or the runtime won't start. To use only future events, write `override val fill = fromState(Order) { case _ => () }`. If `on` reads several such sources, combine their `fromState` blocks with `orElse` in `fill`.
+### When to define `fill`
 
-If you change what a view stores or computes, raise its `version` to rebuild it. For the first change, add `override val version = 2`. Every source without a history then needs a `fill`, even if it has no instances yet.
+For a new view, every source without a history that already has instances needs a `fill`. Otherwise the runtime won't start. Combine several `fromState` blocks with `orElse`. To count only future events, explicitly skip existing orders.
 
-Each runtime updates only the version it runs. If you restore an earlier definition, give it a new, higher version.
+```scala ignore
+override val fill = fromState(Order) { case _ => () }
+```
+
+### Rebuilding a view
+
+When you change what a view stores or computes, raise its `version`. For the first change, add `override val version = 2`. Every source without a history now needs a `fill`, even if it has no instances yet.
+
+Each runtime updates only its own version. If you restore an earlier definition, give it a new, higher version.
 
 ### While the view is being built
 

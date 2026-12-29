@@ -10,20 +10,20 @@ hero:
     alt: PureDomain
   actions:
     - theme: brand
-      text: Getting started
-      link: /getting-started
+      text: Core concepts
+      link: /why-puredomain
     - theme: alt
       text: GitHub
       link: https://github.com/ghostdogpr/puredomain
 
 features:
   - title: Readable by humans
-    details: You write concise, expressive Scala that reads like the business rules themselves, with no infrastructure code in the way.
-    link: /why-puredomain#readable-code
+    details: You write concise, expressive code that reads like your business rules. PureDomain handles storage and concurrency.
+    link: /why-puredomain#what-does-a-command-do
   - title: Constrained for agents
     details: A small set of operations and strict compiler checks leave agents fewer ways to implement a feature incorrectly.
-    link: /why-puredomain#guardrails-for-ai-agents
+    link: /aggregates#commands-and-replies
   - title: Checked by PureDomain
-    details: You describe what must always be true. PureDomain tries sequences of commands and shows you how to reproduce any violation it finds.
-    link: /why-puredomain#finding-bugs
+    details: You describe what must always be true. PureDomain tries command sequences and shows you which ones break a rule.
+    link: /getting-started#find-a-bug-the-example-missed
 ---
