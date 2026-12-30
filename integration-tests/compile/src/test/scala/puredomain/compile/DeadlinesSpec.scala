@@ -21,9 +21,9 @@ class DeadlinesSpec extends CompileSuite {
 
   test("a query or a rule can't schedule a command") {
     val answer = aggregate(members = query(s"$again; 1"))
-    assertErrors(answer, Error(lineOf(answer, "schedule("), message + writerHint))
+    assertErrors(answer, Error(lineOf(answer, "schedule("), message))
     val rule   = aggregate(members = s"private def remind: Rule[Nothing] = $again")
-    assertErrors(rule, Error(lineOf(rule, "schedule("), message + writerHint))
+    assertErrors(rule, Error(lineOf(rule, "schedule("), message))
   }
 
   test("a guard can't schedule a command") {

@@ -374,7 +374,7 @@ class StateMachinesSpec extends CompileSuite {
     assertErrors(idle, graphError(idle, "case Done" -> "Done can't be reached from the initial state."))
     assertFails(
       sharing("Done.type", "purelogic.State.set[State](Idle); Done"),
-      "No given instance of type purelogic.StateWriter[snippet.Player.State]"
+      "This code needs a StateWriter[snippet.Player.State]."
     )
     val guard                                                                                                                     = sharing("Done.type").replace("case Idle =>", "case Idle if stop == Done =>")
     assertErrors(guard, Error(lineOf(guard, "case Idle if"), guardError))

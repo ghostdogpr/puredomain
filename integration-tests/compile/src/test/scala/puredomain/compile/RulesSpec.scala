@@ -16,9 +16,9 @@ class RulesSpec extends CompileSuite {
     )
     assertFails(
       aggregate("amount", members = s"$rules\n  private def both: Rule[Closed] = { mustBeOpen; mustHaveRoom }"),
-      "No given instance of type purelogic.Abort[snippet.Counter.Full]"
+      "This code needs an Abort[snippet.Counter.Full]."
     )
-    assertFails(aggregate("mustHaveRoom; amount", members = rules), "No given instance of type purelogic.Abort[snippet.Counter.Full]")
+    assertFails(aggregate("mustHaveRoom; amount", members = rules), "This code needs an Abort[snippet.Counter.Full].")
   }
 
   test("a rule that rejects with one case of an error enum names the case's type, since the case is of the enum's type") {
@@ -27,13 +27,13 @@ class RulesSpec extends CompileSuite {
       members = s"private def jams: Rule[Jammed.type] = $ensure(state != Done && id.nonEmpty, Jammed)"
     )
     assertCompiles(jams("ensure[Jammed.type]"))
-    assertFails(jams("ensure"), "No given instance of type purelogic.Abort[snippet.Player.Error]")
+    assertFails(jams("ensure"), "This code needs an Abort[snippet.Player.Error].")
   }
 
   test("a rule can't update the state") {
     assertFails(
       aggregate("amount", members = "private def bump: Rule[Nothing] = update(_.add(1))"),
-      "No given instance of type purelogic.State[S] was found for parameter s of method update"
+      "This code needs a State[S]."
     )
   }
 }

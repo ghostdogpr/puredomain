@@ -28,13 +28,7 @@ class EventsSpec extends CompileSuite {
     val code     = eventSourcedAggregate("update(_.add(amount)); state.value")
     assertErrors(code, Error(lineOf(code, "update("), "Not found: update"))
     val sourcing = eventSourcedAggregate("summon[purelogic.EventSourcing[Event, State, Nothing]]; state.value")
-    assertErrors(
-      sourcing,
-      Error(
-        lineOf(sourcing, "summon["),
-        "No given instance of type purelogic.EventSourcing[snippet.Counter.Event, snippet.Counter.State, Nothing] was found for parameter x of method summon in object Predef"
-      )
-    )
+    assertFails(sourcing, "This code needs an EventSourcing[snippet.Counter.Event, snippet.Counter.State, Nothing].")
   }
 
   test("time is only read inside the cases of a view's from") {
@@ -105,7 +99,7 @@ class EventsSpec extends CompileSuite {
     val message   = "emit can only be called inside a command, a transition or a method returning Decide."
     val members   = "enum Event { case Started }\n  private def start: Rule[Nothing] = emit(Event.Started)"
     val aggregate = Snippets.aggregate(members = members)
-    assertErrors(aggregate, Error(lineOf(aggregate, "def start"), message + writerHint))
+    assertErrors(aggregate, Error(lineOf(aggregate, "def start"), message))
     val evolution = eventSourcedAggregate("state.value").replace("=> state.add(amount) }", "=> emit(event); state.add(amount) }")
     assertErrors(evolution, Error(lineOf(evolution, "emit(event)"), message))
   }

@@ -7,7 +7,7 @@ class QueriesSpec extends CompileSuite {
   test("a query can't update the state") {
     assertFails(
       aggregate(members = query("update(_.add(1)); 1")),
-      "No given instance of type purelogic.State[S] was found for parameter s of method update"
+      "This code needs a State[S]."
     )
   }
 

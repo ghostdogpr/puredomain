@@ -7,7 +7,7 @@ class CommandTypesSpec extends CompileSuite {
   test("a command can't be refused with a rejection it doesn't declare") {
     assertFails(
       aggregate("fail(TooLarge(100))", members = "case class TooLarge(max: Int)"),
-      "No given instance of type purelogic.Abort[snippet.Counter.TooLarge]"
+      "This code needs an Abort[snippet.Counter.TooLarge]."
     )
   }
 
