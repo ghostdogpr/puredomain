@@ -35,6 +35,8 @@ The indexes for this example are `tbl_row_group_ready_idx` and `tbl_row_group_du
 
 The store preserves case. Set the schema on the JDBC connection. Passing `rows = "shop.tbl_row"` creates a table named `shop.tbl_row` in the current schema, including the dot.
 
+Servers of the same application are meant to share the table. PureDomain finds data by the names of the aggregates, views and policies, which don't say which application they belong to. If two applications use the same schema and the same table name, and both have an `Order` aggregate, each one reads and changes the orders of the other. Give each application its own schema or its own `rows` name.
+
 ::: warning Renaming an existing store
 Changing this argument doesn't move any data. If the store can't find a table with the new name, it creates an empty one. To keep your data, stop every server, rename the table in Postgres, then restart all servers with the new name.
 :::

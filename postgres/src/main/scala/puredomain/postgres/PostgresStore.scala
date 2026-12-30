@@ -130,19 +130,20 @@ final class PostgresStore private (transactor: Transactor, rows: SqlLiteral, tab
     }
   }
 
-  // Shuffling prevents starvation. Scanning one group at a time uses the index. ARRAY runs the locking subquery once
-  // so it cannot lock extra rows on a second evaluation.
+  // Shuffling prevents starvation. Scanning one group at a time uses the index. MATERIALIZED runs the locking subquery
+  // once so it cannot lock extra rows on a second evaluation. A ctid is only unique within one partition.
   def take(groups: Set[String], lease: FiniteDuration, limit: Int): Vector[(Key, Row)] = attempt {
     single.connect {
-      sql"""UPDATE $rows SET held = $Now + ${lease.toMillis}, version = version + 1
-            WHERE ctid = ANY (ARRAY(
-              SELECT place FROM json_array_elements_text(${Texts.encode(Random.shuffle(groups.toList))}::json) AS groups (candidate)
+      sql"""WITH first AS MATERIALIZED (
+              SELECT found.* FROM json_array_elements_text(${Texts.encode(Random.shuffle(groups.toList))}::json) AS groups (candidate)
               CROSS JOIN LATERAL (
-                SELECT ctid AS place FROM $rows
+                SELECT tableoid AS part, ctid AS place FROM $rows
                 WHERE "group" = candidate AND ready <= $Now ORDER BY ready LIMIT $limit FOR UPDATE SKIP LOCKED
-              ) AS first
+              ) AS found
               LIMIT $limit
-            ))
+            )
+            UPDATE $rows AS r SET held = $Now + ${lease.toMillis}, version = r.version + 1
+            FROM first WHERE r.tableoid = first.part AND r.ctid = first.place
             RETURNING "group", id, version, text""".query[(Key, Row)].run()
     }
   }

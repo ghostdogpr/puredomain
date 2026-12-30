@@ -167,3 +167,17 @@ class PostgresOutcomesSpec extends OutcomesSpec with Postgres {
 class PostgresSerializableSpec extends StoreSpec with Postgres {
   override protected def isolation: Option[String] = Some("TRANSACTION_SERIALIZABLE")
 }
+
+// The rows of the group `one` have their own partition, so the first row of each partition has the same ctid.
+class PostgresPartitionsSpec extends StoreSpec with Postgres {
+  override def open(): () => PostgresStore = {
+    val pool = newPool()
+    PostgresStore(pool, rows = "model"): Unit
+    Transactor(pool).transact {
+      sql"""CREATE TABLE puredomain_rows (LIKE model INCLUDING ALL) PARTITION BY LIST ("group")""".update.run(): Unit
+      sql"""CREATE TABLE ones PARTITION OF puredomain_rows FOR VALUES IN ('["one"]')""".update.run(): Unit
+      sql"CREATE TABLE others PARTITION OF puredomain_rows DEFAULT".update.run(): Unit
+    }
+    () => newStore(pool)
+  }
+}
