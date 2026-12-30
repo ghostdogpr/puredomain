@@ -3,7 +3,7 @@ package puredomain
 import scala.annotation.implicitNotFound
 import scala.language.experimental.safe
 
-import purelogic.{Abort, EventSourcing, Reader, StateReader, Writer}
+import purelogic.{Abort, EventSourcing, Reader, Writer}
 
 import puredomain.internal.{Call, Deadline}
 
@@ -16,12 +16,13 @@ import puredomain.internal.{Call, Deadline}
 trait EventSourced[I, C] extends Commands[I, C] {
 
   // Opaque, so that a command can't change the state without `evolve` by using PureLogic's operations.
+  @implicitNotFound(Decider.outsideDecision)
   protected opaque type Emission <: caps.ExclusiveCapability = EventSourcing[Event, State, Nothing]
 
   /**
     * A command handler can read state, emit events and schedule commands. It returns an `A` or rejects with an `E`.
     */
-  type Decide[+E, +A] = (Emission, StateReader[State], Abort[E], Reader[Call[Context, Id]], Writer[Deadline[AnyCommand]]) ?-> A
+  type Decide[+E, +A] = (Emission, StateRead, Abort[E], Reader[Call[Context, Id]], Writer[Deadline[AnyCommand]]) ?-> A
 
   /**
     * Computes the next state from the previous state and one event.
@@ -37,7 +38,7 @@ trait EventSourced[I, C] extends Commands[I, C] {
   /**
     * Records `event` and updates the state with `evolve`.
     */
-  final protected def emit(event: Event)(using @implicitNotFound(Decider.outsideDecision) sourcing: Emission): Unit =
+  final protected def emit(event: Event)(using sourcing: Emission): Unit =
     // Named, since `unlisted` would be found first.
     sourcing.writeEvent(event)(using evolution, Abort.given_Abort_E)
 

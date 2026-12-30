@@ -32,9 +32,31 @@ class RulesSpec extends CompileSuite {
   }
 
   test("a rule can't update the state") {
-    assertFails(
-      aggregate("amount", members = "private def bump: Rule[Nothing] = update(_.add(1))"),
-      "This code needs a State[S]."
-    )
+    for (change <- List("update(_.add(1))", "set(State(1))")) {
+      val code = aggregate("amount", members = s"private def bump: Rule[Nothing] = $change")
+      assertErrors(code, Error(lineOf(code, "def bump"), updateError))
+    }
+  }
+
+  test("a rule is only called inside a decision") {
+    val outside   = aggregate("amount", members = s"$rules\n  def check: Unit = mustBeOpen")
+    assertErrors(outside, Error(lineOf(outside, "def check"), readError))
+    val invariant = aggregate("amount", members = s"$rules\n  override def invariants = List(onState(\"open\") { case _ => mustBeOpen; true })")
+    assertErrors(invariant, Error(lineOf(invariant, "onState"), readError))
+  }
+
+  test("a rule or a query can't call a method returning Decide") {
+    val bump  = "private def bump: Decide[Nothing, Unit] = update(_.add(1))"
+    val added =
+      "enum Event { case Added }\n  def evolve(state: State, event: Event) = state.add(1)\n  private def bump: Decide[Nothing, Unit] = emit(Event.Added)"
+    val calls = List("private def check: Rule[Nothing] = bump", "def check(at: Id): Query[Nothing, Unit] = query(at)(bump)")
+    for (call <- calls) {
+      val updating = aggregate("amount", members = s"$bump\n  $call")
+      assertErrors(updating, Error(lineOf(updating, "def check"), updateError))
+      val emitting = aggregate("amount", members = s"$added\n  $call", parent = "EventSourced")
+      assertErrors(emitting, Error(lineOf(emitting, "def check"), emitError))
+      val stopping = machine(members = s"private def bump: Decide[Nothing, Unit] = schedule(1.day)(Stop)\n  $call")
+      assertErrors(stopping, Error(lineOf(stopping, "def check"), emitError))
+    }
   }
 }

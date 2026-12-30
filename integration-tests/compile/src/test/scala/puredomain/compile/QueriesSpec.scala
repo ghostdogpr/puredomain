@@ -5,10 +5,8 @@ import Snippets.{aggregate, lineOf, query, Error}
 class QueriesSpec extends CompileSuite {
 
   test("a query can't update the state") {
-    assertFails(
-      aggregate(members = query("update(_.add(1)); 1")),
-      "This code needs a State[S]."
-    )
+    val code = aggregate(members = query("update(_.add(1)); 1"))
+    assertErrors(code, Error(lineOf(code, "update("), updateError))
   }
 
   test("a query can't reply with a value of the wrong type, which its method names") {

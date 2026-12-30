@@ -21,10 +21,13 @@ trait Decider extends Handler {
     */
   type Event
 
+  @implicitNotFound(Decider.outsideRead)
+  protected type StateRead = StateReader[State]
+
   /**
     * A read-only computation that returns an `A` or rejects with an `E`.
     */
-  type Read[E, A] = (StateReader[State], Abort[E], Reader[Call[Context, Id]]) ?=> A
+  type Read[E, A] = (StateRead, Abort[E], Reader[Call[Context, Id]]) ?=> A
 
   /**
     * A read-only check shared by commands, queries and transitions. It succeeds with `()` or rejects with an `E`.
@@ -188,7 +191,7 @@ trait Decider extends Handler {
   /**
     * The current state of the instance.
     */
-  final protected def state(using @implicitNotFound(Decider.outsideRead) reader: StateReader[State]): State = reader.get
+  final protected def state(using reader: StateRead): State = reader.get
 
   /**
     * The context that the command or query was sent with.
@@ -224,6 +227,8 @@ object Decider {
     "id, context and now can only be read inside a command, a query, a transition, a rule (a method returning Rule, Read or Decide), onCommand or onEvent."
 
   final private[puredomain] val outsideStep = "before, after and events can only be read inside onCommand or onEvent."
+
+  final private[puredomain] val outsideUpdate = "The state can only be changed inside a command or a method returning Decide."
 
   final private[puredomain] val outsideDecision = "emit can only be called inside a command, a transition or a method returning Decide."
 

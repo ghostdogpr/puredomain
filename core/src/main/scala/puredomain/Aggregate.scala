@@ -16,23 +16,37 @@ import puredomain.internal.{Call, Deadline, Macros}
   */
 trait Aggregate[I, C] extends Commands[I, C] with StateKeeper {
 
+  @implicitNotFound(Decider.outsideUpdate)
+  protected type StateUpdate = purelogic.State[State]
+
   /**
     * A command handler can read and update state, emit events and schedule commands. It returns an `A` or rejects
     * with an `E`.
     */
-  type Decide[+E, +A] = (purelogic.State[State], Abort[E], Reader[Call[Context, Id]], Writer[Event], Writer[Deadline[AnyCommand]]) ?-> A
+  type Decide[+E, +A] = (StateUpdate, Abort[E], Reader[Call[Context, Id]], Emission, Writer[Deadline[AnyCommand]]) ?-> A
 
   final private[puredomain] def stored[E, A](body: Decide[E, A]): Stored[E, A] = body
 
-  export purelogic.State.{set, update}
+  /**
+    * Replaces the state.
+    */
+  final protected def set(value: State)(using state: StateUpdate): Unit = state.set(value)
+
+  /**
+    * Changes the state, as in `update(_.withdraw(amount))`.
+    */
+  final protected def update(change: State => State)(using state: StateUpdate): Unit = state.update(change)
 }
 
 private[puredomain] trait StateKeeper extends Decider {
 
+  @implicitNotFound(Decider.outsideDecision)
+  protected type Emission = Writer[Event]
+
   /**
     * Emits an event if the command or transition succeeds.
     */
-  final protected def emit(event: Event)(using @implicitNotFound(Decider.outsideDecision) events: Writer[Event]): Unit = events.write(event)
+  final protected def emit(event: Event)(using events: Emission): Unit = events.write(event)
 }
 
 private[puredomain] trait Commands[I, C] extends Decider {

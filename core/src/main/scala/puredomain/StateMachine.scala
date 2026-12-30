@@ -3,7 +3,7 @@ package puredomain
 import scala.annotation.{implicitNotFound, publicInBinary, unused}
 import scala.language.experimental.safe
 
-import purelogic.{Abort, Reader, StateReader, Writer}
+import purelogic.{Abort, Reader, Writer}
 
 import puredomain.internal.{Call, Deadline, Machine, Macros, Transitions}
 
@@ -33,7 +33,7 @@ trait StateMachine[I, C] extends StateKeeper {
     * A transition helper can read state, emit events and schedule commands. If it returns the next state, use the
     * specific state case as `A` so the compiler can determine the possible transitions.
     */
-  type Decide[+E, +A] = (StateReader[State], Abort[E], Reader[Call[Context, Id]], Writer[Event], Writer[Deadline[Command]]) ?-> A
+  type Decide[+E, +A] = (Emission, StateRead, Abort[E], Reader[Call[Context, Id]], Writer[Deadline[Command]]) ?-> A
 
   /**
     * Declares the transitions, as in `val machine = states(Waiting) { ... }`.

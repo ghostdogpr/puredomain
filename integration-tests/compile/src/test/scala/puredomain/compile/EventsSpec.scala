@@ -96,12 +96,11 @@ class EventsSpec extends CompileSuite {
   }
 
   test("emit is only called inside a command or a transition") {
-    val message   = "emit can only be called inside a command, a transition or a method returning Decide."
     val members   = "enum Event { case Started }\n  private def start: Rule[Nothing] = emit(Event.Started)"
     val aggregate = Snippets.aggregate(members = members)
-    assertErrors(aggregate, Error(lineOf(aggregate, "def start"), message))
+    assertErrors(aggregate, Error(lineOf(aggregate, "def start"), emitError))
     val evolution = eventSourcedAggregate("state.value").replace("=> state.add(amount) }", "=> emit(event); state.add(amount) }")
-    assertErrors(evolution, Error(lineOf(evolution, "emit(event)"), message))
+    assertErrors(evolution, Error(lineOf(evolution, "emit(event)"), emitError))
   }
 
   test("a guard or a pattern can't emit an event") {

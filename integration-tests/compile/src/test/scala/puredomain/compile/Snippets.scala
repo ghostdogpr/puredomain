@@ -270,6 +270,13 @@ abstract class CompileSuite extends munit.FunSuite {
   protected val guardError =
     "A guard can't reject the command, emit an event, schedule a command or run a transition, since it only decides whether the case applies: do it in the transition."
 
+  protected val updateError = "The state can only be changed inside a command or a method returning Decide."
+
+  protected val emitError = "emit can only be called inside a command, a transition or a method returning Decide."
+
+  protected val readError =
+    "state can only be read inside a command, a query, a transition or a rule (a method returning Rule, Read or Decide)."
+
   protected def unlisted(rejection: String, declaration: String): String =
     s"This rejects with $rejection, so add it to $declaration, or to the type of the method that calls this."
 
