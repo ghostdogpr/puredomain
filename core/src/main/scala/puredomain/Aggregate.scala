@@ -5,7 +5,7 @@ import scala.language.experimental.safe
 
 import purelogic.{Abort, Reader, Writer}
 
-import puredomain.internal.{Call, Deadline}
+import puredomain.internal.{Call, Deadline, Macros}
 
 /**
   * An aggregate stores the current state of each instance. Commands can update that state, emit events and schedule
@@ -87,4 +87,9 @@ private[puredomain] trait Commands[I, C] extends Decider {
   }
 
   final private[puredomain] def request(id: Id, command: AnyCommand): Request[this.type, Any, Any] = apply(id, command)
+
+  /**
+    * Reports a compile error for rejections missing from the command or the method.
+    */
+  protected inline given unlisted: [E] => Abort[E] = ${ Macros.unlisted[E]("the rejections of the command") }
 }

@@ -38,7 +38,8 @@ trait EventSourced[I, C] extends Commands[I, C] {
     * Records `event` and updates the state with `evolve`.
     */
   final protected def emit(event: Event)(using @implicitNotFound(Decider.outsideDecision) sourcing: Emission): Unit =
-    sourcing.writeEvent(event)(using evolution)
+    // Named, since `unlisted` would be found first.
+    sourcing.writeEvent(event)(using evolution, Abort.given_Abort_E)
 
   private val evolution: EventSourcing.Transition[Event, State, Nothing] = new EventSourcing.Transition[Event, State, Nothing] {
     def run(event: Event): (purelogic.State[State], Abort[Nothing]) ?-> Unit = purelogic.State.update(evolve(_, event))

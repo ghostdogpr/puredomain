@@ -29,8 +29,7 @@ class TransactionsSpec extends CompileSuite {
   }
 
   test("a rejection that the Error of a transaction doesn't list is refused, wherever it comes from") {
-    def message(rejection: String) =
-      s"This rejects with $rejection, so add it to the Error of this transaction, or to the type of the method that calls this."
+    def message(rejection: String) = unlisted(rejection, "the Error of this transaction")
     assertRefused("ensure(amount > 0, Closed())", message("Closed"))
     assertRefused("fail(Door.Stuck)", message("Door.Stuck"))
     assertRefused("Account(from).handle(Close)", message("Closed"))

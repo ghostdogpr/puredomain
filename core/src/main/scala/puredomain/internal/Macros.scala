@@ -57,11 +57,11 @@ object Macros {
     }
   }
 
-  def unlisted[E: Type](using Quotes): Expr[Nothing] = {
+  def unlisted[E: Type](declaration: String)(using Quotes): Expr[Nothing] = {
     import quotes.reflect.*
     val rejections = Members.union(TypeRepr.of[E]).map(Members.nameOfRejection)
     report.errorAndAbort(
-      s"This rejects with ${rejections.mkString(" | ")}, so add it to the Error of this transaction, or to the type of the method that calls this."
+      s"This rejects with ${rejections.mkString(" | ")}, so add it to $declaration, or to the type of the method that calls this."
     )
   }
 

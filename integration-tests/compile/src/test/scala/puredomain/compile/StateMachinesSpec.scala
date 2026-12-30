@@ -452,6 +452,14 @@ class StateMachinesSpec extends CompileSuite {
     )
   }
 
+  test("a transition can't reject with an error that the state machine doesn't declare") {
+    val code = machine(
+      transitions = "case Idle => { case Start => fail(Broken()); Playing(0) }\n    case Playing(at) => { case Stop => Done }",
+      members = "case class Broken()"
+    )
+    assertErrors(code, Error(lineOf(code, "fail(Broken())"), unlisted("Player.Broken", "the Error of this state machine")))
+  }
+
   test("a state machine that declares no Error is only rejected with NotAllowed") {
     assertCompiles(
       playerWithoutError + exactly("Player(\"a\", Player.Command.Pause)", "puredomain.Request[Player.type, Player.NotAllowed, Unit]")

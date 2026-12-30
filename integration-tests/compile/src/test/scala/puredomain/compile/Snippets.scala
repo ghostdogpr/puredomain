@@ -270,6 +270,9 @@ abstract class CompileSuite extends munit.FunSuite {
   protected val guardError =
     "A guard can't reject the command, emit an event, schedule a command or run a transition, since it only decides whether the case applies: do it in the transition."
 
+  protected def unlisted(rejection: String, declaration: String): String =
+    s"This rejects with $rejection, so add it to $declaration, or to the type of the method that calls this."
+
   def assertCompiles(code: String)(using munit.Location): Unit = assertEquals(Snippets.compile(code), Nil)
 
   def assertErrors(code: String, expected: Snippets.Error*)(using munit.Location): Unit =

@@ -66,7 +66,7 @@ trait Transaction[G >: Aggregate[Nothing, Nothing] & Singleton <: Decider & Sing
   /**
     * Reports a compile error for rejections missing from `Error`.
     */
-  inline given unlisted: [E] => Abort[E] = ${ Macros.unlisted[E] }
+  inline given unlisted: [E] => Abort[E] = ${ Macros.unlisted[E]("the Error of this transaction") }
 
   export purelogic.Abort.{ensure, ensureNot, fail}
   export purelogic.syntax.orFail

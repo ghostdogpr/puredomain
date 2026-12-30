@@ -1,6 +1,6 @@
 package puredomain.compile
 
-import Snippets.{aggregate, machine}
+import Snippets.{aggregate, lineOf, machine, Error}
 
 class RulesSpec extends CompileSuite {
 
@@ -14,11 +14,11 @@ class RulesSpec extends CompileSuite {
       aggregate("both; amount", members = s"$rules\n  private def both: Rule[Closed | Full] = { mustBeOpen; mustHaveRoom }")
         .replace("Command[Closed, Int]", "Command[Closed | Full, Int]")
     )
-    assertFails(
-      aggregate("amount", members = s"$rules\n  private def both: Rule[Closed] = { mustBeOpen; mustHaveRoom }"),
-      "This code needs an Abort[snippet.Counter.Full]."
-    )
-    assertFails(aggregate("mustHaveRoom; amount", members = rules), "This code needs an Abort[snippet.Counter.Full].")
+    val full    = unlisted("Counter.Full", "the rejections of the command")
+    val rule    = aggregate("amount", members = s"$rules\n  private def both: Rule[Closed] = { mustBeOpen; mustHaveRoom }")
+    assertErrors(rule, Error(lineOf(rule, "def both"), full))
+    val command = aggregate("mustHaveRoom; amount", members = rules)
+    assertErrors(command, Error(lineOf(command, "mustHaveRoom; amount"), full))
   }
 
   test("a rule that rejects with one case of an error enum names the case's type, since the case is of the enum's type") {
@@ -27,7 +27,8 @@ class RulesSpec extends CompileSuite {
       members = s"private def jams: Rule[Jammed.type] = $ensure(state != Done && id.nonEmpty, Jammed)"
     )
     assertCompiles(jams("ensure[Jammed.type]"))
-    assertFails(jams("ensure"), "This code needs an Abort[snippet.Player.Error].")
+    val unnamed              = jams("ensure")
+    assertErrors(unnamed, Error(lineOf(unnamed, "def jams"), unlisted("Player.Error", "the Error of this state machine")))
   }
 
   test("a rule can't update the state") {

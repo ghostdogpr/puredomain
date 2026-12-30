@@ -5,10 +5,11 @@ import Snippets.{aggregate, exactly, lineOf, Error}
 class CommandTypesSpec extends CompileSuite {
 
   test("a command can't be refused with a rejection it doesn't declare") {
-    assertFails(
-      aggregate("fail(TooLarge(100))", members = "case class TooLarge(max: Int)"),
-      "This code needs an Abort[snippet.Counter.TooLarge]."
-    )
+    for (parent <- List("Aggregate", "EventSourced")) {
+      val evolve = if (parent == "EventSourced") "\n  def evolve(state: State, event: Event) = state" else ""
+      val code   = aggregate("fail(TooLarge(100))", members = s"case class TooLarge(max: Int)$evolve", parent = parent)
+      assertErrors(code, Error(lineOf(code, "fail("), unlisted("Counter.TooLarge", "the rejections of the command")))
+    }
   }
 
   test("a command can't reply with a value of the wrong type, which a method with a concrete reply type names") {

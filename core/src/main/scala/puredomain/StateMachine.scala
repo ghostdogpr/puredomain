@@ -109,6 +109,11 @@ trait StateMachine[I, C] extends StateKeeper {
   final protected inline def states(inline initial: State)(
     inline cases: Transitions[State, Command, Error, Event, Context, Id]
   ): Machine[State, Command, Error, Event, Context, Id] = ${ Macros.states[State, Command, Error, Event, Context, Id]('initial, 'cases) }
+
+  /**
+    * Reports a compile error for rejections missing from `Error`.
+    */
+  protected inline given unlisted: [E] => Abort[E] = ${ Macros.unlisted[E]("the Error of this state machine") }
 }
 
 object StateMachine {
