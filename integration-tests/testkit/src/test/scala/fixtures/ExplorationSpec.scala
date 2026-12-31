@@ -86,6 +86,11 @@ class ExplorationSpec extends munit.FunSuite {
     assertEquals(Stock.explore().failure.flatMap(_.linesIterator.toList.lastOption), Some("  1. Restock(-2) → State(-2)"))
   }
 
+  test("an aggregate whose id is an opaque type is explored with the given samples of the id") {
+    given Sample[LockerId.Type] = Sample(LockerId("L1"))
+    assertEquals(Locker.explore().summary, "Locker L1: reached 2 states with the supplied samples. No new states after 1 command.")
+  }
+
   test("exploring finds a number that overflows") {
     assertEquals(
       Wheel.explore().failure,
@@ -427,6 +432,25 @@ object Wheel extends Aggregate[String, Unit] {
   override val invariants = List(
     onCommand("the wheel never goes back")(_ => after.degrees >= before.degrees)
   )
+}
+
+object LockerId {
+  opaque type Type = String
+  def apply(value: String): Type = value
+}
+
+object Locker extends Aggregate[LockerId.Type, Unit] {
+  type State = Boolean
+
+  enum Command[+E, +A] {
+    case Close extends Command[Nothing, Unit]
+  }
+
+  def initial: State = false
+
+  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
+    case Command.Close => update(_ => true)
+  }
 }
 
 object Shipment extends Aggregate[String, Unit] {
