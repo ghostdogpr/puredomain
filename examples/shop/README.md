@@ -196,4 +196,4 @@ Press Ctrl+C to stop the server. It closes its runtime and its connections, and 
 $ docker compose down --volumes
 ```
 
-To see what happens when two customers want the last item, try [the checkout walkthrough](../../docs/shop-checkout.md).
+To see what happens when two customers want the last item, try [the checkout walkthrough](https://ghostdogpr.github.io/puredomain/shop-checkout.html).
