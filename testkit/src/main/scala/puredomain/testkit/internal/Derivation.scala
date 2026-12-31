@@ -40,7 +40,8 @@ object Derivation {
               .map(factory => each[e](s => '{ Sample.emptyOr[e, T]($s, $factory.fromSpecific(Nil))(e => $factory.fromSpecific(List(e))) }))
         }
       Implicits.search(TypeRepr.of[Sample[T]]) match {
-        case found: ImplicitSearchSuccess  => found.tree.asExprOf[Sample[T]]
+        // Without the type, Scala 3.10 rejects a given for an opaque type.
+        case found: ImplicitSearchSuccess  => '{ ${ found.tree.asExprOf[Sample[T]] }: Sample[T] }
         case ambiguous: AmbiguousImplicits => report.errorAndAbort(ambiguous.explanation)
         case _                             =>
           t match {
