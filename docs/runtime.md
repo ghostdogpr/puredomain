@@ -43,7 +43,7 @@ val result: Either[Order.CheckoutError, Order.Receipt] =
 
 Inside `Abort`, `send` returns the reply directly. A rejection ends the block with `Left(reason)`. If every call succeeds, the block returns `Right` with its last value. Scala checks that the error type covers every possible rejection.
 
-A successful checkout gives Ann a receipt once the runtime saves the order and the work it triggered. The [payment policy](./policies.md) may still be waiting for the bank.
+A successful checkout gives Ann a receipt once the runtime saves the order and the work it triggered. The [payment policy](./policies.md) may still be waiting for the bank. To answer with the policy's result, repeat a query with a short pause between reads until the status is final or the request times out.
 
 Each command commits independently, even inside a single `Abort` block. To change several instances together, [send a transaction](./transactions.md).
 

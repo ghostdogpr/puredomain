@@ -30,6 +30,8 @@ object Payments extends Capability[Payments]
 
 Return outcomes the policy can act on as values. A declined card is a `Payment.Declined` with a reason. If the bank doesn't answer, the implementation should time out and throw so the runtime can try again. The `CallKey` is the same each time the runtime [tries the event again](#retries).
 
+If the implementation throws for a request the bank will always refuse, the policy makes ten attempts over about nine minutes by default. Later events from the same order wait in that policy until it [gives up](#when-a-policy-gives-up).
+
 ## Handling events
 
 List the capabilities, aggregates and [transactions](./transactions.md) the policy can call in its header. The compiler rejects calls to anything else.
