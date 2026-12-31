@@ -22,7 +22,7 @@ private def checkOut(): Decide[CheckoutError, Receipt] = {
 
 PureDomain supports Scala 3.9.x LTS and later and requires JDK 21 or later.
 
-### Consult the [Documentation](docs/getting-started.md) to learn how to use PureDomain.
+### Consult the [Documentation](https://ghostdogpr.github.io/puredomain/) to learn how to use PureDomain.
 
 ### See it in action: [Blackbird Air](examples/airport/README.md), the departures board of an airline
 
