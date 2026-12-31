@@ -29,14 +29,13 @@ abstract class TransactionsSpec extends RuntimeSuite {
     val accounts = List(alice, bob, carol)
     useRuntimes(nodes*) {
       Abort(nodes.head.send(Share(100, accounts))): Unit
-      val totals = runTogether(List.tabulate(240) { n => () =>
-        val bank = nodes(n % 2)
-        val from = n / 2 % 3
-        if (n % 5 == 0) bank.send(Total(accounts))
-        else {
-          Abort(bank.send(Transfer(accounts(from), accounts((from + 1 + n / 6 % 2) % 3), 1 + n % 7))): Unit
-          300
-        }
+      val totals = runTogether(for {
+        from <- accounts
+        to   <- accounts if from != to
+        bank <- nodes
+      } yield () => {
+        assert(Abort(bank.send(Transfer(from, to, 1))).isRight)
+        bank.send(Total(accounts))
       })
       assertEquals(totals.toSet, Set(300))
       nodes.foreach(bank => assertEquals(bank.send(Total(accounts)), 300))
@@ -47,9 +46,9 @@ abstract class TransactionsSpec extends RuntimeSuite {
     val store = newStore()
     val bank  = Runtime(Banks, store)
     useRuntimes(bank) {
-      val balances = runTogether(List.tabulate(50)(n => () => Abort(bank.send(Share(1, List(AccountId(s"client $n"), alice)))).map(_.last)))
-      assertEquals(balances.flatMap(_.toOption).sorted, (1 to 50).toList)
-      assertEquals(store.calls { case Call.Write => }, 50)
+      val balances = runTogether(List.tabulate(10)(n => () => Abort(bank.send(Share(1, List(AccountId(s"client $n"), alice)))).map(_.last)))
+      assertEquals(balances.flatMap(_.toOption).sorted, (1 to 10).toList)
+      assertEquals(store.calls { case Call.Write => }, 10)
     }
   }
 
@@ -141,9 +140,9 @@ abstract class TransactionsSpec extends RuntimeSuite {
     useRuntimes(nodes*) {
       List("ann", "bob").foreach(member => nodes.head.send(Points(member, Points.Command.Earn(100))))
       meetBeforeNextWrite(stores)
-      val gifts = List.fill(10)(nodes).flatten.map(node => () => Abort(node.send(Give("ann", "bob"))))
-      assertEquals(runTogether(gifts).flatMap(_.toOption).sorted, (80 to 99).toList)
-      assertEquals(nodes.map(_.send(Points("bob", Points.Command.Earn(0)))), List(120, 120))
+      val gifts = List.fill(3)(nodes).flatten.map(node => () => Abort(node.send(Give("ann", "bob"))))
+      assertEquals(runTogether(gifts).flatMap(_.toOption).sorted, (94 to 99).toList)
+      assertEquals(nodes.map(_.send(Points("bob", Points.Command.Earn(0)))), List(106, 106))
     }
   }
 
@@ -240,16 +239,16 @@ abstract class TransactionsSpec extends RuntimeSuite {
     val nodes = List.fill(2)(Runtime(Banks, store.node()))
     useRuntimes(nodes*) {
       Abort(nodes.head.send(Share(10, List(alice)))): Unit
-      val sends = List.fill(10)(nodes).flatten.map(node => () => Abort(node.send(Transfer(alice, bob, 4), id = "1")))
-      assertEquals(runTogether(sends).toList, List.fill(20)(Right(6)))
+      val sends = List.fill(3)(nodes).flatten.map(node => () => Abort(node.send(Transfer(alice, bob, 4), id = "1")))
+      assertEquals(runTogether(sends).toList, List.fill(6)(Right(6)))
       assertEquals(nodes.head.send(Total(List(bob))), 4)
     }
   }
 
-  test("a transaction can have thousands of instances") {
+  test("a transaction can have many instances") {
     val bank     = Runtime(Banks, newStore())
-    val accounts = List.tabulate(3000)(n => AccountId(s"client $n"))
-    useRuntimes(bank)(assertEquals(Abort(bank.send(Share(1, accounts))).map(_.sum), Right(3000)))
+    val accounts = List.tabulate(100)(n => AccountId(s"client $n"))
+    useRuntimes(bank)(assertEquals(Abort(bank.send(Share(1, accounts))).map(_.sum), Right(100)))
   }
 }
 

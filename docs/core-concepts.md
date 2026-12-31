@@ -17,7 +17,7 @@ The shop needs two separate decisions.
 
 Ann and Bob have different orders, so both can check out. Their reservations go to the same inventory instance. If Ann reserves the last box first, `Inventory` rejects Bob's request.
 
-The shop can [run on several servers](./runtime.md#concurrent-commands) that share a [Postgres store](./postgres.md). Even if different servers handle the two reservations at the same time, only one can succeed.
+The shop can [run on several servers](./runtime.md#concurrent-commands) that share a [store](./stores.md). Even if different servers handle the two reservations at the same time, only one can succeed.
 
 ## What does a command do?
 

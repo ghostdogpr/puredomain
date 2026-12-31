@@ -8,9 +8,9 @@ Use Scala 3.9 or later. The runtime and testkit need JDK 21 or later. You can al
 
 No. The [direct runtime](./runtime.md#sending-a-command) works with plain Scala on virtual threads. You can also use [Ox](./runtime.md#ox) or run the same model with [ZIO](./runtime.md#zio).
 
-## Can I use my existing Postgres tables?
+## Can I use my existing database tables?
 
-Yes. An aggregate or state machine can [start from existing rows](./postgres.md#starting-from-existing-rows). PureDomain must then be the only writer. A view needs an empty table. Writes you make separately to other tables commit independently of the command.
+Yes. An aggregate or state machine can [start from existing rows](./stores.md#starting-from-existing-rows). PureDomain must then be the only writer. A view needs an empty table. Writes you make separately to other tables commit independently of the command.
 
 ## Do I need event sourcing to use a view?
 

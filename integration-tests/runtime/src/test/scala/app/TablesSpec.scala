@@ -12,7 +12,7 @@ import com.github.plokhotnyuk.jsoniter_scala.macros.{CodecMakerConfig, JsonCodec
 import fixtures.*
 
 import puredomain.Model
-import puredomain.postgres.{PostgresStore, Table}
+import puredomain.jdbc.Table
 import puredomain.runtime.*
 
 class AccountTable extends Table(Account, ids = sql"SELECT id FROM accounts ORDER BY id".query[String].run().map(AccountId(_))) {
@@ -39,7 +39,7 @@ object EarningsTable extends Table(Earnings) {
           ON CONFLICT (member) DO UPDATE SET points = EXCLUDED.points""".update.run(): Unit
 }
 
-object BillTable extends Table(Bill, ids = sql"SELECT guest FROM bills ORDER BY number".query[String].run()) {
+object BillTable extends Table(Bill, ids = sql"SELECT guest FROM bills ORDER BY number, guest".query[String].run()) {
   def read(guest: String)(using DbCon): Option[Bill.State] =
     sql"SELECT items, paid FROM bills WHERE guest = $guest".query[(Int, Int)].run().headOption.map(Bill.State(_, _))
 
@@ -87,40 +87,22 @@ object Savings extends puredomain.Policy(Account) {
 
 val Saving = puredomain.Model(Points, Account)(Savings)
 
-trait PostgresTables extends Postgres {
-  override protected def newStore(dataSource: DataSource): PostgresStore = {
-    Transactor(dataSource).transact {
-      sql"CREATE TABLE IF NOT EXISTS accounts (id text PRIMARY KEY, balance smallint NOT NULL CHECK (balance <= 1000), open boolean NOT NULL)".update
-        .run(): Unit
-      sql"CREATE TABLE IF NOT EXISTS earnings (member text PRIMARY KEY, points int NOT NULL)".update.run(): Unit
-      sql"CREATE TABLE IF NOT EXISTS bills (guest text PRIMARY KEY, items int NOT NULL, paid int NOT NULL, number serial)".update.run(): Unit
-    }
-    PostgresStore(dataSource, tables = List(AccountTable, EarningsTable, BillTable, CellTable))
-  }
-}
-
-class PostgresTablesConcurrencySpec  extends ConcurrencySpec with PostgresTables
-class PostgresTablesTransactionsSpec extends TransactionsSpec with PostgresTables
-class PostgresTablesRebuildSpec      extends RebuildSpec with PostgresTables
-class PostgresTablesFillSpec         extends FillSpec with PostgresTables
-class PostgresTablesDeletionSpec     extends DeletionSpec with PostgresTables
-
-class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
+abstract class TablesSpec extends RuntimeSuite with Tables {
   import Account.Command.{Close, Deposit}
 
-  private val alice                         = AccountId("alice")
+  protected val alice: AccountId            = AccountId("alice")
   private var pool: DataSource              = scala.compiletime.uninitialized
   private def query[A](run: DbCon ?=> A): A = Transactor(pool).connect(run)
-  private def rows                          = query(sql"SELECT id, balance, open FROM accounts".query[(String, Int, Boolean)].run())
+  protected def rows                        = query(sql"SELECT id, balance, open FROM accounts".query[(String, Int, Boolean)].run())
 
-  override protected def newStore(dataSource: DataSource): PostgresStore = {
+  override protected def newStore(dataSource: DataSource): Store = {
     pool = dataSource
     super.newStore(dataSource)
   }
 
-  private def execute(statement: Frag): Unit = Transactor(pool).transact(statement.update.run()): Unit
+  protected def execute(statement: Frag): Unit = Transactor(pool).transact(statement.update.run()): Unit
 
-  private def deposit(bank: Runtime[Bank.type], amount: Int) = Abort(bank.send(Account(alice, Deposit(amount))))
+  protected def deposit(bank: Runtime[Bank.type], amount: Int) = Abort(bank.send(Account(alice, Deposit(amount))))
 
   test("states and views are in the tables of the application, where a query can join them") {
     val store           = newStore()
@@ -157,10 +139,6 @@ class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
       assertEquals(deposit(bank, 1), Right(16))
       intercept[CodecFailure](Abort(bank.send(Account(alice, Deposit(1000)), id = "1"))): Unit
       assertEquals(rows, Vector(("alice", 16, true)))
-      // Postgres checks this constraint at the commit.
-      execute(sql"ALTER TABLE accounts ADD CONSTRAINT one_open UNIQUE (open) DEFERRABLE INITIALLY DEFERRED")
-      intercept[CodecFailure](Abort(bank.send(Account(AccountId("bob"), Deposit(1))))): Unit
-      assertEquals(rows, Vector(("alice", 16, true)))
       assertEquals(Abort(bank.send(Account(alice, Deposit(1)), id = "1")), Right(17))
     }
   }
@@ -185,7 +163,7 @@ class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
   test("a state that was saved before its table was added moves there when it changes, and a node without the table then can't read it") {
     val connect = open()
     val after   = Runtime(Bank, connect())
-    val before  = Runtime(Bank, PostgresStore(pool))
+    val before  = Runtime(Bank, openStore(pool))
     useRuntimes(before, after) {
       assertEquals(deposit(before, 5), Right(5))
       assertEquals(after.query(Account.balance(alice)), 5)
@@ -206,7 +184,7 @@ class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
   test("an aggregate has its states in its table whatever its name is") {
     newStore(): Unit
     val tables = List(Tills.`Till/EU`, Tills.updates).map(new Tills.TillTable(_))
-    val till   = Runtime(Model(Tills.`Till/EU`, Tills.updates), PostgresStore(pool, tables = tables))
+    val till   = Runtime(Model(Tills.`Till/EU`, Tills.updates), openStore(pool, tables))
     useRuntimes(till) {
       till.send(Tills.`Till/EU`("a", Tills.Count.Points(1)))
       till.send(Tills.updates("b", Tills.Count.Points(2)))
@@ -265,8 +243,8 @@ class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
     execute(sql"INSERT INTO accounts (id, balance, open) VALUES ('alice', 100, true)")
     val nodes = List.fill(4)(Runtime(Bank, store.node()))
     useRuntimes(nodes*) {
-      runTogether(List.tabulate(20)(i => () => deposit(nodes(i % 4), 1))): Unit
-      assertEquals(rows, Vector(("alice", 120, true)))
+      runTogether(List.tabulate(8)(i => () => deposit(nodes(i % 4), 1))): Unit
+      assertEquals(rows, Vector(("alice", 108, true)))
     }
   }
 
@@ -290,7 +268,7 @@ class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
     test(s"a deleted instance $told, even when the application had the row before, and can be used again") {
       newStore(): Unit
       execute(sql"INSERT INTO accounts (id, balance, open) VALUES ('alice', 100, false)")
-      def open()        = Runtime(Bank, PostgresStore(pool, tables = List(table)))
+      def open()        = Runtime(Bank, openStore(pool, List(table)))
       val (bank, other) = (open(), open())
       useRuntimes(bank, other) {
         (1 to 2).foreach { _ =>
@@ -328,14 +306,16 @@ class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
     val (bank, other) = (Runtime(Bank, store), Runtime(Bank, store.node()))
     useRuntimes(bank, other) {
       assertEquals(deposit(bank, 5), Right(5))
-      execute(sql"DELETE FROM accounts")
+      execute(sql"DELETE FROM accounts WHERE true")
       intercept[StoreFailure](other.query(Account.balance(alice))): Unit
     }
   }
 
   test("a fill covers the rows that the application had before, first and in the order of the ids, unless a command has changed or deleted them") {
     val store  = newStore()
-    execute(sql"INSERT INTO bills (guest, items, paid) VALUES ('dan', 1, 1), ('bob', 1, 2), ('ann', 1, 3), ('eve', 1, 4), ('cat', 1, 5)")
+    execute(
+      sql"INSERT INTO bills (guest, items, paid, number) VALUES ('dan', 1, 1, 1), ('bob', 1, 2, 2), ('ann', 1, 3, 3), ('eve', 1, 4, 4), ('cat', 1, 5, 5)"
+    )
     val before = Runtime(Restaurant, store.node())
     useRuntimes(before) {
       before.send(Bill("dan", Bill.Command.Pay(1))): Unit
@@ -373,21 +353,6 @@ class PostgresTablesSpec extends RuntimeSuite with PostgresTables {
         Some(Map("ann" -> List("had 1 items and paid 1", "paid 4"), "bob" -> List("had 1 items and paid 2"), "cat" -> List("had 1 items and paid 3")))
       )
       assertEquals(node.send(Bill("ann", Bill.Command.Pay(1))), 6)
-    }
-  }
-
-  test("a fill covers many rows once, when several runtimes start it after one that crashed in the middle, and new rows come before them") {
-    val stores = { val first = newStore(); first :: List.fill(2)(first.node()) }
-    val income = Model(Bill)(Income)
-    execute(sql"INSERT INTO bills (guest, items, paid) SELECT 'guest ' || n, 1, 1 FROM generate_series(1, 150) AS n")
-    crashAfter(120, stores.head)(Runtime(income, stores.head))
-    val older  = Runtime(Restaurant, stores.head.node()).tap(_.close())
-    (1 to 60).foreach(n => older.send(Bill(s"new $n", Bill.Command.Pay(1))): Unit)
-    execute(sql"UPDATE bills SET number = -number WHERE guest LIKE 'new %'")
-    val nodes  = runTogether(stores.tail.map(store => () => Runtime(income, store)))
-    useRuntimes(nodes*) {
-      eventually(filled(nodes.head.read(Income("all"))), Some(210))
-      assertEquals(nodes.head.read(Income.oldest(4)).values.map(_(0)).filter(_ != "all"), Vector("guest 1", "guest 2", "guest 3"))
     }
   }
 

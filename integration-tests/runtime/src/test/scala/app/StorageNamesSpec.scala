@@ -9,7 +9,7 @@ import fixtures.{Card, Points}
 import puredomain.*
 import puredomain.runtime.{Abort, Runtime}
 
-abstract class StorageNamesSpec extends RuntimeSuite {
+class StorageNamesSpec extends RuntimeSuite with InMemory {
   import StorageNamesSpec.*
 
   test("renamed aggregates and transactions reuse history and saved replies and rejections") {

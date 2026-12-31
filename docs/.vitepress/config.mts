@@ -69,7 +69,7 @@ export default defineConfig({
         text: 'Application',
         items: [
           { text: 'Runtime', link: '/runtime' },
-          { text: 'Postgres', link: '/postgres' },
+          { text: 'Stores', link: '/stores' },
           { text: 'Deploying changes', link: '/deploying-changes' }
         ]
       },

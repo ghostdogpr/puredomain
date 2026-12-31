@@ -1,4 +1,4 @@
-package puredomain.postgres
+package puredomain.jdbc
 
 import com.augustnagro.magnum.{DbCon, DbTx}
 
@@ -13,9 +13,9 @@ import puredomain.runtime.internal.Keys
   * Aggregates can start from existing rows. Each view version requires its own empty table.
   */
 abstract class Table[I, V] private (
-  private[postgres] val part: Table.Part[I, V],
-  private[postgres] val id: Json[I],
-  private[postgres] val value: Json[V]
+  private[jdbc] val part: Table.Part[I, V],
+  private[jdbc] val id: Json[I],
+  private[jdbc] val value: Json[V]
 ) {
 
   /**
@@ -45,7 +45,7 @@ abstract class Table[I, V] private (
 
 object Table {
   // View keys are already indexed by the store, so only aggregate tables supply ids.
-  final private[postgres] class Part[I, V](
+  final private[jdbc] class Part[I, V](
     val main: String,
     val instances: Option[String],
     val pages: Option[String],

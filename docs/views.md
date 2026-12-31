@@ -94,7 +94,7 @@ PureDomain preserves the order of events from one instance. Events from differen
 
 ## Listing the keys of a view
 
-Call `shop.read(Sales.newest(50))` to get up to 50 products and their counts. `newest` and `oldest` sort products by the first event that changed their counts. Later sales leave the order unchanged. For other sort orders, [use SQL with a Postgres table](./postgres.md#using-your-own-tables).
+Call `shop.read(Sales.newest(50))` to get up to 50 products and their counts. `newest` and `oldest` sort products by the first event that changed their counts. Later sales leave the order unchanged. For other sort orders, [use SQL with your own table](./stores.md#using-your-own-tables).
 
 To list one customer's orders, use a pair as the key and put the customer first. Each order event carries the customer because the instance id gives the view only the order id.
 

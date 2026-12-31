@@ -1,10 +1,19 @@
-# Postgres
+# Stores
 
-Use `PostgresStore` to keep data across restarts or share a store across servers. By default, the store keeps everything in one table. You can also [map an aggregate or view to your own table](#using-your-own-tables) for SQL queries.
+Use a database to keep data across restarts or share a store across servers. By default, the store keeps everything in one table. You can also [map an aggregate or view to your own table](#using-your-own-tables) for SQL queries.
+
+| Database | Module | Store class |
+| --- | --- | --- |
+| [Postgres](#postgres) | `puredomain-postgres` | `puredomain.postgres.PostgresStore` |
+| [Spanner](#spanner) | `puredomain-spanner` | `puredomain.spanner.SpannerStore` |
 
 ## Connect the runtime
 
-Add the [Postgres dependencies](./project-setup.md#choosing-the-application-dependencies) and pass a JDBC `DataSource` to `PostgresStore`. The application owns the pool. Open it before the runtime so it closes last.
+The examples use Postgres. All stores take the same parameters. For another database, choose its module and class from the table above.
+
+Add the [application dependencies](./project-setup.md#choosing-the-application-dependencies), configure a connection pool with your JDBC URL and pass it to the store as a `DataSource`. Without a pool, each call to the store opens a new connection.
+
+The application owns the pool. Open it before the runtime so it closes last.
 
 ```scala ignore
 import scala.util.Using
@@ -25,25 +34,23 @@ The [shop's settings](https://github.com/ghostdogpr/puredomain/blob/main/example
 
 ## Choosing the table name
 
-At startup, `PostgresStore` creates `puredomain_rows` if it is missing. Once the table exists, the application can use a role without permission to create tables. To choose a different name, pass `rows` when opening the store.
+At startup, the store creates `puredomain_rows` if it is missing. To choose a different name, pass `rows` when opening the store.
 
 ```scala ignore
 PostgresStore(pool, rows = "tbl_row")
 ```
 
-The indexes for this example are `tbl_row_group_ready_idx` and `tbl_row_group_due_idx`.
-
-The store preserves case. Set the schema on the JDBC connection. Passing `rows = "shop.tbl_row"` creates a table named `shop.tbl_row` in the current schema, including the dot.
-
-Servers of the same application are meant to share the table. PureDomain finds data by the names of the aggregates, views and policies, which don't say which application they belong to. If two applications use the same schema and the same table name, and both have an `Order` aggregate, each one reads and changes the orders of the other. Give each application its own schema or its own `rows` name.
+Servers of the same application are meant to share the table. PureDomain finds data by the names of the aggregates, views and policies, which don't say which application they belong to. If two applications share a table and both have an `Order` aggregate, each one reads and changes the orders of the other. Give each application its own `rows` name.
 
 ::: warning Renaming an existing store
-Changing this argument doesn't move any data. If the store can't find a table with the new name, it creates an empty one. To keep your data, stop every server, rename the table in Postgres, then restart all servers with the new name.
+Changing `rows` doesn't move any data. If the store can't find a table with the new name, it creates an empty one. To keep your data, stop every server, rename the table in the database, then restart all servers with the new name.
 :::
 
 ## Using your own tables
 
-`PostgresStore` keeps states and view values as JSON. If you want to list them in SQL or join them with other tables, you can keep an aggregate or a view in a table of your own instead. For example, the shop could keep its [`Sales` view](./views.md#defining-a-view) in this table.
+By default, the store keeps states and view values as JSON. If you want to list them in SQL or join them with other tables, you can keep an aggregate or a view in a table of your own instead.
+
+For example, the shop could keep its [`Sales` view](./views.md#defining-a-view) in this table. Create it before opening the store, using the column types and primary key syntax of your database.
 
 ```sql
 CREATE TABLE sales (
@@ -53,11 +60,12 @@ CREATE TABLE sales (
 )
 ```
 
-Extend `Table` to read and write a row with [Magnum](https://github.com/AugustNagro/magnum), which comes with `puredomain-postgres`. Then pass the table to the store.
+Extend `Table` to read and write a row with [Magnum](https://github.com/AugustNagro/magnum), which comes with the store. You can use this `SalesTable` unchanged across stores.
 
 ```scala ignore
 import com.augustnagro.magnum.{sql, DbCon, DbTx}
-import puredomain.postgres.{PostgresStore, Table}
+import puredomain.jdbc.Table
+import shop.*
 
 object SalesTable extends Table(Sales) {
   def read(sku: Sku)(using DbCon): Option[Sales.Item] =
@@ -74,7 +82,11 @@ object SalesTable extends Table(Sales) {
             reserved = EXCLUDED.reserved,
             sold = EXCLUDED.sold""".update.run()
 }
+```
 
+Pass the table to the store.
+
+```scala ignore
 PostgresStore(pool, tables = List(SalesTable))
 ```
 
@@ -84,16 +96,7 @@ The table holds the only copy of the counts. Your application creates it and is 
 
 If you give the runtime a `JsonValueCodec` for the id or the value instead of the derived one, give the same codec to the table.
 
-You can do the same for an `Aggregate` or a `StateMachine`. Its table also takes `ids`, a query for the ids of all the rows, which the runtime uses to [start from existing rows](#starting-from-existing-rows).
-
-```scala ignore
-object OrderTable extends Table(
-      Order,
-      ids = sql"SELECT id FROM orders ORDER BY id".query[String].run().map(OrderId(_))
-    ) {
-  // read and write, as above
-}
-```
+You can also give an `Aggregate` or a `StateMachine` a table and [start from existing rows](#starting-from-existing-rows).
 
 You can't keep an `EventSourced` aggregate in your own table. Instead, define a view with the data you want to query and give it a table. When you [raise the version of a view](./views.md#adding-or-changing-a-view), give the new version another table.
 
@@ -107,8 +110,37 @@ If PureDomain has already saved states or values as JSON, they stay as JSON unti
 
 An `Aggregate` or a `StateMachine` starts from the rows that are already in its table, so you can use PureDomain with an `orders` table that your application already fills. Queries see these orders, and commands are decided on them. An order without a row starts at `initial`. If PureDomain has already saved an order as JSON, it uses that state, and overwrites the row when the state next changes.
 
+Give the table an `ids` query that lists the ids of all its rows.
+
+```scala ignore
+object OrderTable extends Table(
+      Order,
+      ids = sql"SELECT id FROM orders ORDER BY id".query[String].run().map(OrderId(_))
+    ) {
+  // read and write, as above
+}
+```
+
 - Before you start the runtime, stop the code that wrote to the table. If this code changes an order between the moment PureDomain reads it and its first write, its change is lost.
 - Existing rows have no past events and no scheduled commands. For example, if an order in the [shop](./shop-checkout.md) was already placed, the payment policy doesn't run for it, and it isn't cancelled after 30 minutes.
 - To [fill a view](./views.md#adding-or-changing-a-view) from an aggregate's table, the runtime reads the rows of the `ids` that you give to its table. Rows PureDomain has never written come first in `oldest`, in the order of `ids`.
 - A new view that reads the aggregate needs a `fill` if its table has rows. Without one, the runtime doesn't start.
 - The view's own table must be empty. The view ignores existing rows and overwrites them as it saves its values.
+
+## Postgres
+
+For `rows = "tbl_row"`, the indexes are `tbl_row_group_ready_idx` and `tbl_row_group_due_idx`. Once the table exists, the application can use a role without permission to create tables.
+
+You can also separate applications by giving each its own schema. Set the schema on the JDBC connection. `PostgresStore` preserves case and treats the whole `rows` argument as the table name. Passing `rows = "shop.tbl_row"` creates a table named `shop.tbl_row` in the current schema, including the dot.
+
+## Spanner
+
+Use a GoogleSQL database with [Google's JDBC driver](https://docs.cloud.google.com/spanner/docs/use-oss-jdbc).
+
+For `rows = "tbl_row"`, the store creates the indexes `tbl_row_id`, `tbl_row_ready` and `tbl_row_due` if they're missing. Once all three are ready, opening the store runs no DDL.
+
+In the store's table, the JSON for an aggregate state, a view value or all the events of one command must fit in a single string. The limit of 2,621,440 characters includes PureDomain's metadata. If the string is too long, the write fails with `CodecFailure`.
+
+::: warning Using your own tables
+Leave the JDBC driver's `auto_batch_dml` setting off, as it is by default. With it on, the driver delays each write statement and assumes it changes one row. If the actual count differs, the whole write fails. For example, if `Table.write` deletes an order's old lines before inserting the new ones, the `DELETE` changes no rows for a new order.
+:::

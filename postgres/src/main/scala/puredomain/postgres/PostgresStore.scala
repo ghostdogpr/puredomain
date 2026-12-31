@@ -3,53 +3,38 @@ package puredomain.postgres
 import java.sql.SQLException
 import javax.sql.DataSource
 
-import scala.annotation.tailrec
-import scala.concurrent.duration.{DurationLong, FiniteDuration}
-import scala.util.{boundary, Failure, Random, Success, Try}
+import scala.concurrent.duration.{Duration, DurationLong, FiniteDuration}
+import scala.util.{boundary, Random}
 import scala.util.boundary.break
 import scala.util.control.NonFatal
 
-import com.augustnagro.magnum.{sql, DbCodec, DbCon, DbTx, Frag, SqlLiteral, Transactor}
+import com.augustnagro.magnum.{sql, DbCon, Frag, SqlLiteral, Transactor}
 
-import puredomain.postgres.internal.{AppTables, PooledDataSource, RowTable}
-import puredomain.runtime.{CodecFailure, Json, Store, StoreFailure}
+import puredomain.jdbc.Table
+import puredomain.jdbc.internal.{JdbcStore, PooledDataSource}
+import puredomain.jdbc.internal.JdbcStore.{causesOf, given}
+import puredomain.postgres.internal.RowTable
+import puredomain.runtime.{CodecFailure, Json}
 import puredomain.runtime.Store.*
 
 /**
   * A PostgreSQL `Store` that multiple nodes can share. The application closes the data source after its runtimes.
   */
-final class PostgresStore private (transactor: Transactor, rows: SqlLiteral, tables: List[Table[?, ?]]) extends Store {
-  import PostgresStore.{*, given}
-
-  // Pools can disable auto-commit. Enable it for single statements to save a round trip.
-  private val single = transactor.withConnectionConfig(_.setAutoCommit(true))
-
-  private val appTables = new AppTables(tables)(select)
-
-  def get(keys: Set[Key]): Map[Key, Row] = attempt {
-    if (keys.exists(key => appTables.isUsed(key.group))) readAtOnce(appTables.get(keys)) else single.connect(select(keys))
-  }
-
-  // The store's versions and the application rows must come from the same snapshot.
-  private def readAtOnce[A](run: DbTx ?=> A): A = transactor.transact {
-    sql"SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY".update.run(): Unit
-    run
-  }
+final class PostgresStore private (transactor: Transactor, rows: SqlLiteral, tables: List[Table[?, ?]])
+  extends JdbcStore(transactor, readOnly = sql"SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY", tables) {
+  import PostgresStore.*
 
   // LIMIT prevents Postgres from reusing a full scan plan chosen while the table was small.
-  private def select(using DbCon)(keys: Set[Key]): Map[Key, Row] =
+  protected def select(using DbCon)(keys: Set[Key]): Map[Key, Row] =
     sql"""SELECT found.* FROM json_to_recordset(${Keys.encode(keys.toList)}::json) AS wanted ("group" text, id text)
           CROSS JOIN LATERAL (
             SELECT "group", id, version, text FROM $rows AS r WHERE r."group" = wanted."group" AND r.id = wanted.id LIMIT 1
           ) AS found""".query[(Key, Row)].run().toMap
 
-  def list(group: String, after: Option[String], isReversed: Boolean, limit: Int): Vector[(String, Row)] = attempt {
-    val (order, comes) = if (isReversed) (SqlLiteral("DESC"), SqlLiteral("<")) else (SqlLiteral("ASC"), SqlLiteral(">"))
-    val rest           = after.fold(sql"")(after => sql"AND id $comes $after")
-    val page           =
-      sql"""SELECT id, version, text FROM $rows WHERE "group" = $group $rest ORDER BY id $order LIMIT $limit""".query[(String, Row)]
-    if (appTables.isUsed(group)) readAtOnce(appTables.list(group, isStart = after.isEmpty)(page.run())) else single.connect(page.run())
-  }
+  protected def page(group: String, isReversed: Boolean, rest: Frag)(using DbCon): Vector[(String, Row)] =
+    sql"""SELECT id, version, text FROM $rows WHERE "group" = $group $rest""".query[(String, Row)].run()
+
+  protected def retryDelay(error: Throwable): Option[FiniteDuration] = Option.when(hasState(error)(StopCodes))(Duration.Zero)
 
   def write(expect: Map[Key, Long], put: Map[Key, String], remove: Set[Key], schedule: Map[Key, Schedule]): Boolean = attempt {
     val texts              = appTables.refer(put)
@@ -199,26 +184,12 @@ object PostgresStore {
   private val Texts: Json[List[String]] = Json.derived
   private val Keys: Json[List[Key]]     = Json.derived
 
-  private given DbCodec[Key] = DbCodec[(String, String)].biMap(Key(_, _), key => (key.group, key.id))
-
-  private given DbCodec[Row] = DbCodec[(Long, String)].biMap(Row(_, _), row => (row.version, row.text))
-
   // Stricter isolation or application tables can cause serialization failures and deadlocks even with ordered locks.
   private val StopCodes = Set("40001", "40P01")
 
   // Data exceptions and constraint violations permanently reject the write.
   private val RefusalClasses = Set("22", "23")
 
-  @tailrec private def attempt[A](operation: => A): A =
-    Try(operation) match {
-      case Success(a)                                   => a
-      case Failure(error: CodecFailure)                 => throw error
-      case Failure(error) if hasState(error)(StopCodes) => attempt(operation)
-      case Failure(error)                               => throw StoreFailure(error)
-    }
-
-  private def hasState(error: Throwable)(matches: String => Boolean): Boolean = error match {
-    case cause: SQLException if Option(cause.getSQLState).exists(matches) => true
-    case _                                                                => Option(error.getCause).exists(hasState(_)(matches))
-  }
+  private def hasState(error: Throwable)(matches: String => Boolean): Boolean =
+    causesOf(error).collect { case cause: SQLException => cause.getSQLState }.exists(state => state != null && matches(state))
 }

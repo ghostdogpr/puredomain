@@ -4,6 +4,7 @@ import scala.collection.immutable.{TreeMap, TreeSeqMap}
 import scala.concurrent.duration.{DurationLong, FiniteDuration}
 
 import puredomain.runtime.Store.*
+import puredomain.runtime.internal.Times
 
 // `clock` gives the time in milliseconds.
 final private[puredomain] class InMemoryStore(clock: () -> Long) extends Store {
@@ -65,24 +66,6 @@ final private[puredomain] class InMemoryStore(clock: () -> Long) extends Store {
 }
 
 private[puredomain] object InMemoryStore {
-  final private case class Times(due: Long, held: Long) {
-    def ready: Long = due.max(held)
-  }
-
-  private object Times {
-    val Never: Times = Times(Long.MaxValue, Long.MinValue)
-
-    def after(current: Times, change: Schedule, now: Long): Times = change match {
-      case Schedule.Wake(delay)      => current.copy(due = current.due.min(now + delay.toMillis))
-      case Schedule.Set(Some(delay)) =>
-        val end = now + delay.toMillis
-        // Reset the hold to now so a repeatedly overdue row goes behind other ready rows.
-        Times(if (current.due == Never.due) end else current.due.max(end), held = now)
-      case Schedule.Set(None)        => Never
-      case Schedule.Hold(delay)      => current.copy(held = now + delay.toMillis)
-    }
-  }
-
   private given Ordering[Key] = Ordering.by(key => (key.group, key.id))
 
   // Insertion order makes tests deterministic when several rows become ready together.

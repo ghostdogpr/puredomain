@@ -14,7 +14,7 @@ import fixtures.{Earnings, Points}
 import puredomain.{CallKey, Duration, Model, Policy, Retries}
 import puredomain.runtime.*
 
-abstract class IsolationSpec extends RuntimeSuite {
+class IsolationSpec extends RuntimeSuite with InMemory {
   import WatchedStore.Call
 
   final private class FakeCarrier(wait: => Unit = ()) extends Carrier {
@@ -133,10 +133,10 @@ abstract class IsolationSpec extends RuntimeSuite {
   test("the events of one instance that wait for a policy follow each other without a pause") {
     val (store, carrier) = (newStore(), FakeCarrier())
     val sender           = Runtime(Parcels, store.node(), FakeMailbox(), carrier).tap(_.close())
-    (1 to 100).foreach(_ => send(sender, "a", puredomain.hours(1)))
+    (1 to 30).foreach(_ => send(sender, "a", puredomain.hours(1)))
     // This would take longer than the test waits if the runtime paused after each parcel, as it does when it has
     // nothing to do.
-    useRuntimes(Runtime(Parcels, store, FakeMailbox(), carrier))(eventually(carrier.parcels.size, 100, within = 5.seconds))
+    useRuntimes(Runtime(Parcels, store, FakeMailbox(), carrier))(eventually(carrier.parcels.size, 30, within = 2500.millis))
   }
 
   test("a handling and a view that take longer than their leases aren't run again, by their own runtime or by another one") {

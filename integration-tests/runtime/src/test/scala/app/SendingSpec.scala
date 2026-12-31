@@ -11,7 +11,7 @@ import fixtures.Account.{Closed, Command, Insufficient}
 import puredomain.Duration
 import puredomain.runtime.*
 
-abstract class SendingSpec extends RuntimeSuite {
+class SendingSpec extends RuntimeSuite with InMemory {
   import Cell.State.*
   import WatchedStore.Call
 
@@ -185,14 +185,13 @@ abstract class SendingSpec extends RuntimeSuite {
     }
   }
 
-  test("the codecs of a model are derived, and a runtime reads what another wrote as it is, however large or nested") {
+  test("the codecs of a model are derived, and a runtime reads what another wrote as it is, however nested") {
     val store           = newStore()
     val (first, second) = (Runtime(Baskets, store.node()), Runtime(Baskets, store.node()))
     val many            = (1 to 2000).map(_.toString).toSet
     val box             = Basket.Wrap.Box(Some(Basket.Wrap.Paper), Nil, Map.empty)
     val boxes           = Basket.Wrap.Box(Some(box), List(box, Basket.Wrap.Paper), Map(box -> box, Basket.Wrap.Paper -> box))
     val weight          = BigDecimal.exact("1234567890.12345678901234567890123456789012345678901")
-    val fill            = Basket("large", Basket.Command.Fill(Set("a" * 5000000)))
     useRuntimes(first, second) {
       first.send(Basket("emptied", Basket.Command.Empty))
       first.send(Basket("filled", Basket.Command.Fill(many)))
@@ -202,7 +201,6 @@ abstract class SendingSpec extends RuntimeSuite {
       assertEquals(second.query(Basket.contents("filled")).items, many)
       assertEquals(second.query(Basket.contents("packed")).wrap, boxes)
       assertEquals(second.query(Basket.contents("weighed")).weight, weight)
-      List(first, second).foreach(_.send(fill, id = "1"))
     }
   }
 

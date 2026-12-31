@@ -1,14 +1,14 @@
-package puredomain.postgres.internal
+package puredomain.jdbc.internal
 
 import com.augustnagro.magnum.{DbCon, DbTx}
 
-import puredomain.postgres.Table
+import puredomain.jdbc.Table
 import puredomain.runtime.Store.{Key, Row}
 import puredomain.runtime.internal.{Keys, Ranks}
 import puredomain.runtime.internal.Records.Content
 
 // Application tables hold the actual values. Version 0 identifies rows the store has never saved.
-final private[postgres] class AppTables(tables: List[Table[?, ?]])(select: DbCon ?-> Set[Key] -> Map[Key, Row]) {
+final private[puredomain] class AppTables(tables: List[Table[?, ?]])(select: DbCon ?-> Set[Key] -> Map[Key, Row]) {
   import AppTables.*
 
   private val all: List[Rows[?, ?]] = tables.map(new Rows(_))
@@ -63,7 +63,7 @@ final private[postgres] class AppTables(tables: List[Table[?, ?]])(select: DbCon
   }
 
   // A key only has a hash of an id that is too long.
-  private def idOf(key: Key, saved: Option[Row], rows: Rows[?, ?])(using DbCon): Option[String] =
+  private def idOf(key: Key, saved: => Option[Row], rows: Rows[?, ?])(using DbCon): Option[String] =
     if (!Keys.isHash(key)) Some(key.id)
     else saved.flatMap(row => Content.in(row.text)).map(_.id).orElse(rows.ids.find(id => Keys.of(rows.main, id) == key))
 }
