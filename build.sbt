@@ -34,18 +34,10 @@ Global / concurrentRestrictions += Tags.limit(org.scalafmt.sbt.ConcurrentRestric
 // sbt-ci-release uses these keys, but sbt 2's lintUnused check flags them as unused.
 Global / excludeLintKeys += scmInfo
 
-lazy val testJvm    = taskKey[Unit]("Run the JVM tests outside the stores job.")
-lazy val testStores = taskKey[Unit]("Run the tests that share the runtime fixtures.")
-
-lazy val storeProjects  = inProjects(runtimeTests, zioTests, oxTests)
-lazy val otherPlatforms = inProjects(core.js(scala3Version), core.native(scala3Version))
-
 lazy val root = project
   .in(file("."))
   .settings(
-    publish / skip := true,
-    testJvm        := Def.uncached((Test / test).toTask("").all(ScopeFilter(inAnyProject -- storeProjects -- otherPlatforms)).value: Unit),
-    testStores     := Def.uncached((Test / test).toTask("").all(ScopeFilter(storeProjects)).value: Unit)
+    publish / skip := true
   )
   .autoAggregate
 
