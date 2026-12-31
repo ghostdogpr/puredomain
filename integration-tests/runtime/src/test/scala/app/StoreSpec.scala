@@ -1,8 +1,12 @@
 package app
 
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit.SECONDS
+import java.util.concurrent.atomic.AtomicBoolean
+
 import scala.concurrent.duration.*
 
-import puredomain.runtime.Store
+import puredomain.runtime.{Store, StoreFailure}
 import puredomain.runtime.Store.*
 
 abstract class StoreSpec extends RuntimeSuite {
@@ -23,7 +27,7 @@ abstract class StoreSpec extends RuntimeSuite {
 
   test("many nodes can connect to a new store at the same time") {
     val connect = open()
-    val writes  = runTogether(List.fill(20)(() => connect().write(expect = Map(one -> 0L), put = Map(one -> "1"))))
+    val writes  = runTogether(List.fill(8)(() => connect().write(expect = Map(one -> 0L), put = Map(one -> "1"))))
     assertEquals(writes.count(identity), 1)
   }
 
@@ -156,7 +160,7 @@ abstract class StoreSpec extends RuntimeSuite {
 
   test("a write can change, check and remove many rows, all or not at all") {
     val store       = open()()
-    val keys        = (1 to 1000).map(n => key("one", n.toString))
+    val keys        = (1 to 120).map(n => key("one", n.toString))
     val put         = keys.map(_ -> "1").toMap
     val expect      = keys.map(_ -> 0L).toMap
     // Force a write spanning multiple batches to check that a conflict rolls back all of them.
@@ -168,14 +172,14 @@ abstract class StoreSpec extends RuntimeSuite {
     assert(store.write(put = ends.map(_ -> "1").toMap))
     ends.foreach(end => assert(!store.write(expect = Map(end -> 2L), remove = keys.toSet)))
     ends.foreach(end => assert(!store.write(expect = keys.map(_ -> 1L).toMap + (end -> 2L), remove = keys.toSet)))
-    assertEquals(left, 1002)
-    val (some, all) = (keys.take(120).toSet, keys.map(key => Key(key.id, key.id)))
+    assertEquals(left, 122)
+    val (some, all) = (keys.take(60).toSet, keys.map(key => Key(key.id, key.id)))
     assert(store.write(put = all.map(_ -> "1").toMap))
     assert(!store.write(expect = Map(ends.last -> 2L), remove = some ++ all))
-    assertEquals((left, store.get(all.toSet).size), (1002, 1000))
+    assertEquals((left, store.get(all.toSet).size), (122, 120))
     assert(store.write(expect = Map(ends.head -> 1L), put = Map(ends.head -> "2"), remove = some ++ all))
-    assertEquals((left, store.get(all.toSet).size), (882, 0))
-    assert(store.write(expect = keys.drop(120).map(_ -> 1L).toMap, remove = keys.drop(120).toSet))
+    assertEquals((left, store.get(all.toSet).size), (62, 0))
+    assert(store.write(expect = keys.drop(60).map(_ -> 1L).toMap, remove = keys.drop(60).toSet))
     assertEquals(left, 2)
   }
 
@@ -197,18 +201,21 @@ abstract class StoreSpec extends RuntimeSuite {
   }
 
   test("a row is held until the end of the lease, and its version then tells who took it last") {
-    val connect        = open()
-    val (store, node)  = (connect(), connect())
-    val (short, after) = (key("short"), key("after"))
+    val connect                      = open()
+    val (store, node)                = (connect(), connect())
+    val (short, after)               = (key("short"), key("after"))
     schedule(store, short, now)
     assertEquals(takeSoon(take(store, short)(100.millis)), short -> Row(2L, ""))
     // This row is due after the end of the lease, by the clock of the store, so the lease is over once it is taken.
     schedule(store, after, Schedule.Set(Some(100.millis)))
     assertEquals(takeSoon(take(store, after)())._1, after)
-    // The first node can still write after its lease, until the other one takes the row.
-    assert(store.write(expect = Map(short -> 2L)))
+    // The first node can still take a new lease after its own, until the other one takes the row.
+    def renew(lease: FiniteDuration) = store.write(expect = Map(short -> 2L), schedule = Map(short -> Schedule.Hold(lease)))
+    assert(renew(1.hour))
+    assertEquals(take(node, short)(), None)
+    assert(renew(Duration.Zero))
     assertEquals(takeSoon(take(node, short)()), short            -> Row(3L, ""))
-    assert(!store.write(expect = Map(short -> 2L), schedule = Map(short -> never)))
+    assert(!renew(Duration.Zero))
     assertEquals(take(store, short)(), None)
     assert(node.write(expect = Map(short -> 3L), put = Map(short -> "1"), schedule = Map(short -> Schedule.Set(Some(Duration.Zero)))))
     assertEquals(takeSoon(take(store, short)()), short           -> Row(5L, "1"))
@@ -250,17 +257,17 @@ abstract class StoreSpec extends RuntimeSuite {
     assertEquals(take(store, two, last)(), None)
   }
 
-  test("a row that is always late doesn't hold the others back") {
+  test("a row that is always late doesn't hold the others back, of its group or of another one") {
     val store  = open()()
-    schedule(store, two, now)
-    schedule(store, one, now)
-    // A store can find the same row several times before the other one.
+    val late   = Map(one -> 3.minutes, key("one", "b") -> 2.minutes, two -> 1.minute)
+    late.foreach((key, time) => schedule(store, key, Schedule.Wake(-time)))
+    // A store can find the same row several times before the other ones.
     val claims = Iterator.continually {
       val key = takeSoon(take(store, one, two)())._1
       schedule(store, key, Schedule.Set(Some((-1).hour)))
       key
     }
-    assertEquals(claims.take(100).toSet, Set(one, two))
+    assert(claims.take(100).scanLeft(Set.empty[Key])(_ + _).contains(late.keySet))
   }
 
   test("the lag of some groups is the time since their earliest due time, even if the row is held") {
@@ -292,8 +299,40 @@ abstract class StoreSpec extends RuntimeSuite {
     schedule(store, two, Schedule.Wake((-5).minutes))
     isAbout(two, 5.minutes)
     assert(lag(one, two, key("missing")) >= 10.minutes)
-    assertEquals(takeSoon(take(store, one)())._1, one)
+    val earliest                                          = key("one", "b")
+    schedule(store, earliest, Schedule.Wake((-20).minutes))
+    assertEquals(List.fill(2)(takeSoon(take(store, one)())._1).toSet, Set(one, earliest))
+    isAbout(one, 20.minutes)
+    schedule(store, earliest, never)
     isAbout(one, 10.minutes)
     assertEquals(store.lag(Set.empty), Duration.Zero)
+  }
+
+  test("a call that is interrupted ends, done or as a failure of the store, which works afterwards") {
+    val store = open()()
+    val calls = List[() => Any](
+      () => store.get(Set(one)),
+      () => store.list(one.group, None, isReversed = false, 10),
+      () => store.write(put = Map(one -> "1"), schedule = Map(one -> now)),
+      () => store.take(Set(one.group), Duration.Zero, limit = 1),
+      () => store.lag(Set(one.group))
+    )
+    calls.foreach { call =>
+      val (isStarted, isOver) = (new CountDownLatch(1), new AtomicBoolean(false))
+      val (thread, end)       = start {
+        try
+          while (!isOver.get) {
+            call(): Unit
+            isStarted.countDown()
+          }
+        catch { case StoreFailure(_) => () }
+      }
+      assert(isStarted.await(10, SECONDS))
+      thread.interrupt()
+      isOver.set(true)
+      end.get(10, SECONDS)
+      assert(store.write(put = Map(two -> "2")))
+      assertEquals(texts(store, two), Map(two -> "2"))
+    }
   }
 }

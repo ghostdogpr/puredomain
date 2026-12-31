@@ -1,29 +1,31 @@
 package app
 
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import javax.sql.DataSource
 
 import scala.annotation.tailrec
 import scala.concurrent.duration.{Deadline, DurationInt}
-import scala.jdk.CollectionConverters.*
 import scala.util.Using
 
-import com.augustnagro.magnum.{sql, DbCon}
-import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
+import com.augustnagro.magnum.{sql, DbCon, SqlLiteral, Transactor}
+import com.zaxxer.hikari.HikariDataSource
 import org.testcontainers.postgresql.PostgreSQLContainer
 
+import puredomain.jdbc.Table
 import puredomain.postgres.PostgresStore
+import puredomain.runtime.Store
 
-// Each store gets its own schema and each node its own connection pool.
-trait Postgres extends munit.FunSuite with Stores {
-  private val pools = new ConcurrentLinkedQueue[HikariDataSource]
-
+trait Postgres extends Database {
   protected def isolation: Option[String] = None
 
   protected def tableName: String = "puredomain_rows"
 
-  protected def newStore(dataSource: DataSource): PostgresStore = PostgresStore(dataSource, rows = tableName)
+  protected def openStore(dataSource: DataSource, tables: List[Table[?, ?]]): Store = PostgresStore(dataSource, tableName, tables)
+
+  protected def newDatabase(): () => HikariDataSource = {
+    val schema = Postgres.schema()
+    () => newPool(schema)
+  }
 
   @tailrec final protected def waiterOf(other: Int, end: Deadline = 10.seconds.fromNow)(using DbCon): Int =
     sql"SELECT pid FROM pg_locks WHERE NOT granted AND $other = ANY (pg_blocking_pids(pid))".query[Int].run().headOption match {
@@ -33,58 +35,43 @@ trait Postgres extends munit.FunSuite with Stores {
         waiterOf(other, end)
     }
 
-  def open(): () => PostgresStore = {
-    val schema = Postgres.schema()
-    () => newStore(newPool(schema))
-  }
-
-  protected def openAsWriter(): PostgresStore = {
+  protected def openAsWriter(): Store = {
     val schema = Postgres.schema()
     newStore(newPool(schema)): Unit
     newStore(newPool(schema, options = Some(s"-c role=${Postgres.writer(schema)}")))
   }
 
   // Two stores. The connections of the second one search its own schema, then that of the first one.
-  protected def openInFrontOfAnother(): (PostgresStore, PostgresStore) = {
+  protected def openInFrontOfAnother(): (Store, Store) = {
     val (first, second) = (Postgres.schema(), Postgres.schema())
     (newStore(newPool(first)), newStore(newPool(s"$second,$first")))
   }
 
   protected def newPool(schema: String = Postgres.schema(), options: Option[String] = None): HikariDataSource = {
-    val pool = Postgres.pool(schema, isolation, options)
-    pools.add(pool): Unit
+    val pool = poolOf(Postgres.container.getJdbcUrl)
+    pool.setUsername(Postgres.container.getUsername)
+    pool.setPassword(Postgres.container.getPassword)
+    pool.addDataSourceProperty("currentSchema", schema)
+    pool.addDataSourceProperty("socketTimeout", "10")
+    isolation.foreach(pool.setTransactionIsolation)
+    options.foreach(pool.addDataSourceProperty("options", _))
     pool
   }
 
   // A single connection exposes changes to synchronous_commit that leak into the next transaction.
-  protected def syncs(run: PostgresStore => Unit): List[String] =
-    Using.resource(Postgres.pool(Postgres.schema(), isolation, options = Some("-c synchronous_commit=on"))) { pool =>
-      pool.setMaximumPoolSize(1)
-      val store = PostgresStore(pool)
-      Using.resource(pool.getConnection()) { connection =>
-        connection.createStatement().execute(Postgres.syncTrigger): Unit
-        connection.commit()
-      }
-      run(store)
-      Using.resource(pool.getConnection()) { connection =>
-        val rows = connection.createStatement().executeQuery("SELECT sync FROM syncs ORDER BY n")
-        Iterator.continually(rows).takeWhile(_.next()).map(_.getString(1)).toList
-      }
-    }
+  protected def syncs(run: PostgresStore => Unit): List[String] = {
+    val pool  = newPool(options = Some("-c synchronous_commit=on"))
+    pool.setMaximumPoolSize(1)
+    val store = PostgresStore(pool)
+    Transactor(pool).transact(sql"${SqlLiteral(Postgres.syncTrigger)}".update.run()): Unit
+    run(store)
+    Transactor(pool).connect(sql"SELECT sync FROM syncs ORDER BY n".query[String].run()).toList
+  }
 
-  protected def relations(create: DataSource => Unit): Set[String] =
-    Using.resource(Postgres.pool(Postgres.schema(), isolation)) { pool =>
-      create(pool)
-      Using.resource(pool.getConnection()) { connection =>
-        val rows = connection.createStatement().executeQuery("SELECT relname FROM pg_class WHERE relnamespace::regnamespace::text = current_schema()")
-        Iterator.continually(rows).takeWhile(_.next()).map(_.getString(1)).toSet
-      }
-    }
-
-  override def afterEach(context: AfterEach): Unit = {
-    pools.asScala.foreach(_.close())
-    pools.clear()
-    super.afterEach(context)
+  protected def relations(create: DataSource => Unit): Set[String] = {
+    val pool = newPool()
+    create(pool)
+    Transactor(pool).connect(sql"SELECT relname FROM pg_class WHERE relnamespace::regnamespace::text = current_schema()".query[String].run()).toSet
   }
 }
 
@@ -125,20 +112,4 @@ object Postgres {
       |  $$ BEGIN INSERT INTO syncs (sync) VALUES (current_setting('synchronous_commit')); RETURN NULL; END $$;
       |CREATE CONSTRAINT TRIGGER record_sync AFTER INSERT OR UPDATE ON puredomain_rows
       |  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION record_sync()""".stripMargin
-
-  private def pool(schema: String, isolation: Option[String], options: Option[String] = None): HikariDataSource = {
-    val config = new HikariConfig
-    config.setJdbcUrl(container.getJdbcUrl)
-    config.setUsername(container.getUsername)
-    config.setPassword(container.getPassword)
-    config.addDataSourceProperty("currentSchema", schema)
-    // Some applications disable it, and a change that isn't in a transaction is then lost.
-    config.setAutoCommit(false)
-    config.setMaximumPoolSize(8)
-    config.addDataSourceProperty("socketTimeout", "10")
-    config.setMinimumIdle(0)
-    isolation.foreach(config.setTransactionIsolation)
-    options.foreach(config.addDataSourceProperty("options", _))
-    new HikariDataSource(config)
-  }
 }

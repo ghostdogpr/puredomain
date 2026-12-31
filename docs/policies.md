@@ -147,7 +147,7 @@ override val retries = Retries(attempts = 5, first = 1.second, max = 4.seconds)
 
 If the service might be offline overnight, use `Retries.default.copy(attempts = Int.MaxValue)`. This allows over two billion attempts per event. The delay grows to ten minutes, so a payment can wait that long after the service recovers unless you set a lower `max`.
 
-With a persistent store such as [Postgres](./postgres.md), the runtime resumes unfinished work after a crash. You don't need a separate queue or a retry loop around the capability call.
+With a [persistent store](./stores.md), the runtime resumes unfinished work after a crash. You don't need a separate queue or a retry loop around the capability call.
 
 Later events from the same instance wait for the retry. The policy can still handle events from other instances.
 

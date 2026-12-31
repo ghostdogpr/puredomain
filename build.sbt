@@ -12,6 +12,7 @@ val oxVersion             = "1.1.3"
 val postgresqlVersion     = "42.7.15"
 val purelogicVersion      = "0.4.2"
 val slf4jVersion          = "2.0.20"
+val spannerVersion        = "2.53.0"
 val sttpVersion           = "4.2.0"
 val tapirVersion          = "1.14.5"
 val testcontainersVersion = "2.0.5"
@@ -33,18 +34,10 @@ Global / concurrentRestrictions += Tags.limit(org.scalafmt.sbt.ConcurrentRestric
 // sbt-ci-release uses these keys, but sbt 2's lintUnused check flags them as unused.
 Global / excludeLintKeys += scmInfo
 
-lazy val testJvm    = taskKey[Unit]("Run the JVM tests outside the stores job.")
-lazy val testStores = taskKey[Unit]("Run the tests that share the runtime fixtures.")
-
-lazy val storeProjects  = inProjects(runtimeTests, zioTests, oxTests)
-lazy val otherPlatforms = inProjects(core.js(scala3Version), core.native(scala3Version))
-
 lazy val root = project
   .in(file("."))
   .settings(
-    publish / skip := true,
-    testJvm        := Def.uncached((Test / test).toTask("").all(ScopeFilter(inAnyProject -- storeProjects -- otherPlatforms)).value: Unit),
-    testStores     := Def.uncached((Test / test).toTask("").all(ScopeFilter(storeProjects)).value: Unit)
+    publish / skip := true
   )
   .autoAggregate
 
@@ -81,20 +74,28 @@ lazy val zio = library(project in file("zio"), "puredomain-zio")
   .dependsOn(runtime)
   .settings(libraryDependencies += "dev.zio" %% "zio" % zioVersion)
 
-lazy val postgres = library(project in file("postgres"), "puredomain-postgres")
+lazy val jdbc = library(project in file("jdbc"), "puredomain-jdbc")
   .dependsOn(runtime)
   .settings(libraryDependencies += "com.augustnagro" %% "magnum" % magnumVersion)
+
+lazy val postgres = library(project in file("postgres"), "puredomain-postgres")
+  .dependsOn(jdbc)
+  .settings(libraryDependencies += "org.postgresql" % "postgresql" % postgresqlVersion)
+
+lazy val spanner = library(project in file("spanner"), "puredomain-spanner")
+  .dependsOn(jdbc)
+  .settings(libraryDependencies += "com.google.cloud" % "google-cloud-spanner-jdbc" % spannerVersion)
 
 def library(module: Project, artifact: String): Project =
   module.settings(name := artifact, commonSettings, librarySettings, runtimeSettings)
 
 lazy val runtimeTests = project
   .in(file("integration-tests/runtime"))
-  .dependsOn(runtime, postgres, testkitTests)
+  .dependsOn(runtime, postgres, spanner, testkitTests)
   .settings(
     applicationSettings,
     libraryDependencies ++= Seq(
-      "org.postgresql"     % "postgresql"                % postgresqlVersion     % Test,
+      "org.testcontainers" % "testcontainers-gcloud"     % testcontainersVersion % Test,
       "org.testcontainers" % "testcontainers-postgresql" % testcontainersVersion % Test,
       "com.zaxxer"         % "HikariCP"                  % hikariVersion         % Test
     )
@@ -136,7 +137,6 @@ lazy val shopApp = project
       "com.softwaremill.sttp.client4" %% "core"                 % sttpVersion % Test,
       "com.softwaremill.sttp.tapir"   %% "tapir-jsoniter-scala" % tapirVersion,
       "com.zaxxer"                     % "HikariCP"             % hikariVersion,
-      "org.postgresql"                 % "postgresql"           % postgresqlVersion,
       // Tapir and HikariCP log through SLF4J, which prints nothing without a logger.
       "org.slf4j"                      % "slf4j-simple"         % slf4jVersion
     ),
@@ -174,7 +174,6 @@ lazy val airportApp = project
       "com.softwaremill.sttp.tapir"   %% "tapir-jsoniter-scala"    % tapirVersion,
       "com.softwaremill.sttp.tapir"   %% "tapir-netty-server-sync" % tapirVersion,
       "com.zaxxer"                     % "HikariCP"                % hikariVersion,
-      "org.postgresql"                 % "postgresql"              % postgresqlVersion,
       "org.slf4j"                      % "slf4j-simple"            % slf4jVersion
     ),
     run / fork  := true,

@@ -18,7 +18,7 @@ private def checkOut(): Decide[CheckoutError, Receipt] = {
 - The rules for a decision are in one place and read like the business describes them.
 - With Scala's safe mode, the compiler rejects side effects in your rules.
 - `check` tries sequences of commands and shows you how to reproduce any broken rule it finds.
-- The runtime works in direct style or with ZIO, and stores data in Postgres or in memory.
+- The runtime works in direct style or with ZIO and stores data in memory or in a [database](https://ghostdogpr.github.io/puredomain/stores).
 
 PureDomain supports Scala 3.9.x LTS and later and requires JDK 21 or later.
 

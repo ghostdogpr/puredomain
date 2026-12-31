@@ -28,9 +28,7 @@ jobs:
       matrix:
         include:
           - suite: jvm
-            command: testJvm
-          - suite: stores
-            command: testStores
+            command: ...@platform=jvm/test
           - suite: sjs1
             command: ...@platform=sjs1/test
           - suite: native0.5

@@ -8,8 +8,9 @@ import scala.util.chaining.*
 import fixtures.{Account, AccountId, Bank, Earnings, Loyalty, Points}
 
 import puredomain.runtime.{Abort, Runtime, Settings}
+import puredomain.runtime.Store.{Key, Schedule}
 
-abstract class OutcomesSpec extends RuntimeSuite {
+class OutcomesSpec extends RuntimeSuite with InMemory {
 
   // A runtime removes the old outcomes when it starts, so a test opens another one to remove them.
   test("a command sent again with its id is a new command once a runtime has removed its outcome") {
@@ -46,9 +47,9 @@ abstract class OutcomesSpec extends RuntimeSuite {
 
   test("a runtime removes many old outcomes one part after the other") {
     val store = newStore()
-    val bank  = Runtime(Bank, store, Settings(keepOutcomes = Duration.Zero)).tap(_.close())
-    runTogether((1 to 1100).map(n => () => Abort(bank.send(Account(AccountId(s"${n % 50}"), Account.Command.Deposit(1)), id = n.toString)))): Unit
-    assertEquals(store.outcomes, 1100)
+    // A part has 1000 of them.
+    store.write(schedule = (1 to 1001).map(n => Key("[\"command\"]", n.toString) -> Schedule.Wake(Duration.Zero)).toMap): Unit
+    assertEquals(store.outcomes, 1001)
     useRuntimes(Runtime(Bank, store.node()))(eventually(store.outcomes, 0))
   }
 

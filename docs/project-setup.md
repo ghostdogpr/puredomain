@@ -57,15 +57,12 @@ Let Scala infer the [model's type](./core-concepts.md#how-the-parts-fit-together
 
 ## Choosing the application dependencies
 
-`puredomain-runtime` includes an in-memory store. For [Postgres](./postgres.md), `puredomain-postgres` brings in the runtime. Add the PostgreSQL JDBC driver separately.
-
-For a HikariCP connection pool, replace the `libraryDependencies` setting in `app` with the following. Set `postgresqlVersion` and `hikariVersion` to the versions your application uses. The [shop's build](https://github.com/ghostdogpr/puredomain/blob/main/build.sbt) defines both near the top of the file.
+`puredomain-runtime` includes an in-memory store. Each [store module](./stores.md) brings in the runtime and the JDBC driver for its database. For example, to use Postgres with HikariCP, replace the `libraryDependencies` setting in `app` with the following.
 
 ```scala ignore
 libraryDependencies ++= Seq(
   "com.github.ghostdogpr" %% "puredomain-postgres" % puredomainVersion,
-  "org.postgresql" % "postgresql" % postgresqlVersion,
-  "com.zaxxer" % "HikariCP" % hikariVersion
+  "com.zaxxer" % "HikariCP" % "7.1.0"
 )
 ```
 

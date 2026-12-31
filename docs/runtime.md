@@ -21,7 +21,7 @@ def runShop(store: Store, payments: Payments)(
   Using.resource(Runtime(Shop, store, payments))(serve)
 ```
 
-Use `Store.inMemory()` to try the application locally. Each call creates a fresh store. To keep orders across restarts, [use Postgres](./postgres.md) or implement the [store interface](https://github.com/ghostdogpr/puredomain/blob/main/runtime/src/main/scala/puredomain/runtime/Store.scala) for another database.
+Use `Store.inMemory()` to try the application locally. Each call creates a fresh store. To keep orders across restarts, use one of the [supported stores](./stores.md). For another database, implement the [store interface](https://github.com/ghostdogpr/puredomain/blob/main/runtime/src/main/scala/puredomain/runtime/Store.scala).
 
 The runtime stores values as JSON. PureDomain derives the codecs with jsoniter-scala where you create the runtime. To choose how a type `A` is stored, bring a `given JsonValueCodec[A]` into scope there.
 
@@ -164,7 +164,7 @@ Policies run on the runtime's own threads. If a capability needs to fork work, o
 
 ## ZIO
 
-Opening a Postgres store checks its table synchronously. Use `ZIO.attemptBlocking(PostgresStore(pool))` when you create the store.
+Opening a store checks its tables synchronously. Use `ZIO.attemptBlocking` when you create it, for example `ZIO.attemptBlocking(PostgresStore(pool))`.
 
 `ZioRuntime` runs store calls on ZIO's blocking threads. Its layer closes the runtime when the scope ends. With `store` and `payments` in scope, you can send the same checkout request as a ZIO effect.
 

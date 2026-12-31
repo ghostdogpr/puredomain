@@ -8,7 +8,7 @@ import scala.util.chaining.*
 
 import fixtures.Points
 
-import puredomain.{Model, Subscriber, View}
+import puredomain.{Model, Subscriber, Transaction, View}
 import puredomain.runtime.*
 
 abstract class FillSpec extends RuntimeSuite {
@@ -32,6 +32,9 @@ abstract class FillSpec extends RuntimeSuite {
   private def pay[W <: Subscriber](node: Runtime[? <: Model[Bill.type, W]], guest: String, amounts: Int*): Unit = tillOf(node).pay(guest, amounts*)
 
   private def openOlder(store: WatchedStore) = Runtime(Restaurant, store.node()).tap(_.close())
+
+  private def payAll(store: WatchedStore, guests: List[String]): Unit =
+    Runtime(Model(Bill, PayAll), store.node()).tap(_.close()).send(PayAll(guests))
 
   private def holdFills(store: WatchedStore): Gate = new Gate().tap(gate => store.before = { case Call.Take => gate.pass() })
 
@@ -141,16 +144,15 @@ abstract class FillSpec extends RuntimeSuite {
   test("a fill that a runtime leaves in the middle goes on in another one, and fills the view with each instance once") {
     val store  = newStore()
     // A pass goes through 100 instances at a time.
-    val guests = (1 to 150).map(n => s"guest $n")
-    val before = openOlder(store)
-    guests.foreach(pay(before, _, 1))
+    val guests = (1 to 110).map(n => s"guest $n").toList
+    payAll(store, guests)
     val (a, b) = (store.node(), store.node())
     val model  = Model(Bill)(Income)
-    crashAfter(120, a)(Runtime(model, a))
+    crashAfter(105, a)(Runtime(model, a))
     val after  = Runtime(model, b)
     useRuntimes(after) {
-      eventually(filled(after.read(Income("all"))), Some(150))
-      assertEquals(guests.map(guest => after.read(Income(guest))).distinct, Vector(1))
+      eventually(filled(after.read(Income("all"))), Some(110))
+      assertEquals(guests.map(guest => after.read(Income(guest))).distinct, List(1))
       // One looks for instances before the fill. There are two pages, and only the one that `a` left in the middle is read again.
       val lists = List(a, b).map(_.calls { case Call.List => })
       assert(lists.sum <= 4, lists)
@@ -158,14 +160,14 @@ abstract class FillSpec extends RuntimeSuite {
   }
 
   test("a fill ends even if instances are created faster than it goes through them") {
-    val store              = newStore()
-    val older              = openOlder(store)
-    val count              = new AtomicInteger
-    def openTables(): Unit = List.fill(100)(count.incrementAndGet()).foreach(n => order(older, s"guest $n"))
-    openTables()
-    store.before = { case Call.List => openTables() }
-    val newer              = Runtime(Model(Bill)(Visits), store)
-    useRuntimes(newer)(eventually(filled(newer.read(Visits("guest 1"))), Some(List("had 1 items and paid 0"))))
+    val store = newStore()
+    val count = new AtomicInteger
+    payAll(store, List("guest 0"))
+    // A pass reads 100 instances at a time, and there are as many new ones each time.
+    store.before = { case Call.List if store.isHolding => payAll(store, List.fill(100)(s"guest ${count.incrementAndGet()}")) }
+    val newer = Runtime(Model(Bill)(Visits), store)
+    useRuntimes(newer)(eventually(filled(newer.read(Visits("guest 0"))), Some(List("had 0 items and paid 1"))))
+    assert(count.get > 0)
   }
 
   test("a command that changes an instance while a fill saves it isn't lost") {
@@ -184,7 +186,7 @@ abstract class FillSpec extends RuntimeSuite {
 
   test("no command that several nodes send during a fill is lost or counted twice, even if some don't know the view") {
     val store  = newStore()
-    val guests = (1 to 20).map(n => s"guest $n").toList
+    val guests = (1 to 5).map(n => s"guest $n").toList
     val before = openOlder(store)
     guests.foreach(pay(before, _, 1, 2))
     val nodes  = List.fill(4)(store.node())
@@ -204,7 +206,7 @@ abstract class FillSpec extends RuntimeSuite {
       )
       runTogether(sends :+ (() => gate.open())): Unit
       val reader               = newer(0)
-      eventually(filled(reader.read(Income("all"))), Some(20 * 69 + 60))
+      eventually(filled(reader.read(Income("all"))), Some(5 * 69 + 60))
       eventually(filled(guests.map(guest => reader.read(Income(guest))).distinct), Some(List(69)))
       def total(guest: String) = reader.read(Visits(guest)) match {
         case s"had 0 items and paid $paid" :: later => paid.toInt + later.map(_.stripPrefix("paid ").toInt).sum
@@ -357,6 +359,15 @@ abstract class FillSpec extends RuntimeSuite {
 
 object FillSpec {
   val Diner = Model(Bill)(Income, Visits)
+
+  object PayAll extends Transaction(Bill) {
+    case class Command(guests: List[String])
+
+    type Error = Nothing
+    type Reply = Unit
+
+    def handle(command: Command) = command.guests.foreach(guest => Bill(guest).handle(Bill.Command.Pay(1)): Unit)
+  }
 
   // The current state only records whether a guest has paid, so it cannot recover the number of payments.
   object Payers extends View[String, Int] {

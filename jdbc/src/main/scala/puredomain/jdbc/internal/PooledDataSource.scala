@@ -1,10 +1,10 @@
-package puredomain.postgres.internal
+package puredomain.jdbc.internal
 
 import java.sql.Connection
 import java.util.concurrent.{CompletableFuture, CompletionException}
 import javax.sql.DataSource
 
-final private[postgres] class PooledDataSource(dataSource: DataSource) extends DataSource {
+final private[puredomain] class PooledDataSource(dataSource: DataSource) extends DataSource {
   export dataSource.{getConnection as _, *}
 
   def getConnection(): Connection                                   = new PooledConnection(dataSource.getConnection())

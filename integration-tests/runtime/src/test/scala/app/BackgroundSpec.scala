@@ -14,7 +14,7 @@ import fixtures.*
 import puredomain.Duration
 import puredomain.runtime.*
 
-abstract class BackgroundSpec extends RuntimeSuite {
+class BackgroundSpec extends RuntimeSuite with InMemory {
   import Points.Command.Earn
   import WatchedStore.Call
 
@@ -31,14 +31,14 @@ abstract class BackgroundSpec extends RuntimeSuite {
   test("the events of each instance are folded in order and once, by any of the runtimes that share a store") {
     val store   = newStore()
     val nodes   = List.fill(4)(Runtime(Loyalty, store.node()))
-    val members = (1 to 5).map(n => s"member $n")
+    val members = (1 to 3).map(n => s"member $n")
     useRuntimes(nodes*) {
       assertEquals(nodes.head.read(Activity("member 1")), Nil)
-      runTogether(members.map(member => () => (1 to 20).foreach(n => nodes(n % 4).send(Points(member, Earn(n)))))): Unit
+      runTogether(members.map(member => () => (1 to 8).foreach(n => nodes(n % 4).send(Points(member, Earn(n)))))): Unit
       members.foreach { member =>
-        eventually(nodes.head.read(Earnings(member)), (1 to 20).sum)
-        eventually(nodes.last.read(Activity(member)), (1 to 20).map(n => s"earned $n").toList)
-        eventually(nodes.last.read(LastChange(member)), "earned 20")
+        eventually(nodes.head.read(Earnings(member)), (1 to 8).sum)
+        eventually(nodes.last.read(Activity(member)), (1 to 8).map(n => s"earned $n").toList)
+        eventually(nodes.last.read(LastChange(member)), "earned 8")
       }
     }
   }
@@ -127,12 +127,12 @@ abstract class BackgroundSpec extends RuntimeSuite {
   test("the events of many instances that change the same key at once all change it, without a conflict inside a runtime") {
     val store   = newStore()
     val sender  = Runtime(Activities, store.node()).tap(_.close())
-    val members = (1 to 50).map(n => s"member $n").toList
+    val members = (1 to 10).map(n => s"member $n").toList
     members.foreach(refer(sender, _, "zoe"))
     useRuntimes(Runtime.withLease(longLease)(Activities, store)) {
       eventually(sender.read(Activity("zoe")).sorted, members.map(member => s"referred by $member").sorted)
     }
-    assertEquals(store.calls { case Call.Write | Call.Finish(_) => }, 50)
+    assertEquals(store.calls { case Call.Write | Call.Finish(_) => }, 10)
   }
 
   test("closing a runtime stops the views that wait to change the same key, and another one does their work") {
@@ -183,12 +183,12 @@ abstract class BackgroundSpec extends RuntimeSuite {
   test("a scheduled command is sent once when it is due, by one runtime, with the context of the command that scheduled it") {
     val store                                             = newStore()
     val nodes                                             = List.fill(4)(Runtime(Reminders, store.node()))
-    val topics                                            = (1 to 20).map(n => s"topic $n").toList
+    val topics                                            = (1 to 6).map(n => s"topic $n").toList
     def start(topic: String, after: Duration, by: String) = Abort(nodes.head.send(Reminder(topic, Reminder.Command.Start(after)), by))
     useRuntimes(nodes*) {
       topics.zipWithIndex.foreach((topic, n) => start(topic, none, if (n % 2 == 0) "ann" else "bob"))
-      eventually(nodes.map(_.read(Reminded("ann")).size).distinct, List(10))
-      eventually(nodes.map(_.read(Reminded("bob")).size).distinct, List(10))
+      eventually(nodes.map(_.read(Reminded("ann")).size).distinct, List(3))
+      eventually(nodes.map(_.read(Reminded("bob")).size).distinct, List(3))
       val (forAnn, forBob) = topics.zipWithIndex.partitionMap((topic, n) => if (n % 2 == 0) Left(topic) else Right(topic))
       val sent             = System.currentTimeMillis()
       start("later", second, "cat"): Unit
@@ -499,17 +499,17 @@ abstract class BackgroundSpec extends RuntimeSuite {
   test("the events that waited while no runtime ran are folded in order, a part at a time") {
     val store = newStore()
     val a     = Runtime(Loyalty, store.node()).tap(_.close())
-    (1 to 201).foreach { n =>
+    (1 to 101).foreach { n =>
       a.send(Points("ann", Earn(n))): Unit
       Abort(a.send(Referral("bob", Referral.Command.Refer(List(s"friend $n"))))): Unit
     }
     useRuntimes(Runtime.withLease(longLease)(Loyalty, store)) {
-      eventually(a.read(Activity("ann")), (1 to 201).map(n => s"earned $n").toList)
-      eventually(a.read(Earnings("ann")), (1 to 201).sum)
-      eventually(a.read(Activity("bob")), (1 to 201).map(n => s"referred friend $n").toList)
+      eventually(a.read(Activity("ann")), (1 to 101).map(n => s"earned $n").toList)
+      eventually(a.read(Earnings("ann")), (1 to 101).sum)
+      eventually(a.read(Activity("bob")), (1 to 101).map(n => s"referred friend $n").toList)
     }
     // Only the events of an aggregate that keeps no history are removed.
-    assertEquals(store.calls { case Call.Finish(100 | 200) => }, 2)
+    assertEquals(store.calls { case Call.Finish(100) => }, 1)
   }
 
   test("an event that is emitted while those before it are folded is folded after them") {

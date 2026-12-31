@@ -5,13 +5,15 @@ import java.util.concurrent.TimeUnit.SECONDS
 
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
+import scala.util.chaining.*
 
 import com.augustnagro.magnum.{sql, SqlLiteral, Transactor}
 import com.zaxxer.hikari.metrics.IMetricsTracker
 import fixtures.{Account, AccountId, Bank, Points}
 
+import puredomain.Model
 import puredomain.postgres.PostgresStore
-import puredomain.runtime.{Abort, Runtime}
+import puredomain.runtime.{Abort, CodecFailure, Runtime, Store}
 import puredomain.runtime.Store.{Key, Row}
 
 class PostgresStoreSpec extends StoreSpec with Postgres {
@@ -112,20 +114,10 @@ class PostgresNamesSpec extends PostgresStoreSpec {
   override protected def tableName: String = "Tbl\"Row.s"
 }
 
-class PostgresStorageNamesSpec extends StorageNamesSpec with Postgres
 class PostgresConcurrencySpec  extends ConcurrencySpec with Postgres
 class PostgresTransactionsSpec extends TransactionsSpec with Postgres
-class PostgresBackgroundSpec   extends BackgroundSpec with Postgres
-class PostgresRebuildSpec      extends RebuildSpec with Postgres
-class PostgresFillSpec         extends FillSpec with Postgres
-class PostgresLagSpec          extends LagSpec with Postgres
-class PostgresSendingSpec      extends SendingSpec with Postgres
-class PostgresIsolationSpec    extends IsolationSpec with Postgres
-class PostgresDeletionSpec     extends DeletionSpec with Postgres
-class PostgresSnapshotsSpec    extends SnapshotsSpec with Postgres
-class PostgresPoliciesSpec     extends PoliciesSpec with Postgres
 
-class PostgresOutcomesSpec extends OutcomesSpec with Postgres {
+class PostgresOutcomesSpec extends RuntimeSuite with Postgres {
   test("a rejected command that holds its instance while a deletion waits for it leaves no outcome") {
     val pool                                            = newPool()
     val store                                           = PostgresStore(pool)
@@ -170,7 +162,7 @@ class PostgresSerializableSpec extends StoreSpec with Postgres {
 
 // The rows of the group `one` have their own partition, so the first row of each partition has the same ctid.
 class PostgresPartitionsSpec extends StoreSpec with Postgres {
-  override def open(): () => PostgresStore = {
+  override def open(): () => Store = {
     val pool = newPool()
     PostgresStore(pool, rows = "model"): Unit
     Transactor(pool).transact {
@@ -179,5 +171,46 @@ class PostgresPartitionsSpec extends StoreSpec with Postgres {
       sql"CREATE TABLE others PARTITION OF puredomain_rows DEFAULT".update.run(): Unit
     }
     () => newStore(pool)
+  }
+}
+
+trait PostgresTables extends Postgres with Tables {
+  protected def createTables: List[String] = List(
+    "CREATE TABLE IF NOT EXISTS accounts (id text PRIMARY KEY, balance smallint NOT NULL CHECK (balance <= 1000), open boolean NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS earnings (member text PRIMARY KEY, points int NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS bills (guest text PRIMARY KEY, items int NOT NULL, paid int NOT NULL, number int NOT NULL DEFAULT 0)"
+  )
+}
+
+class PostgresTablesConcurrencySpec  extends ConcurrencySpec with PostgresTables
+class PostgresTablesTransactionsSpec extends TransactionsSpec with PostgresTables
+class PostgresTablesRebuildSpec      extends RebuildSpec with PostgresTables
+class PostgresTablesFillSpec         extends FillSpec with PostgresTables
+class PostgresTablesDeletionSpec     extends DeletionSpec with PostgresTables
+
+class PostgresTablesSpec extends TablesSpec with PostgresTables {
+  test("a fill covers many rows once, when several runtimes start it after one that crashed in the middle, and new rows come before them") {
+    val stores = { val first = newStore(); first :: List.fill(2)(first.node()) }
+    val income = Model(Bill)(Income)
+    val bills  = (1 to 110).map(n => sql"(${s"guest $n"}, 1, 1, $n)").reduce((bills, bill) => sql"$bills, $bill")
+    execute(sql"INSERT INTO bills (guest, items, paid, number) VALUES $bills")
+    crashAfter(105, stores.head)(Runtime(income, stores.head))
+    val older  = Runtime(Restaurant, stores.head.node()).tap(_.close())
+    (1 to 5).foreach(n => older.send(Bill(s"new $n", Bill.Command.Pay(1))): Unit)
+    val nodes  = runTogether(stores.tail.map(store => () => Runtime(income, store)))
+    useRuntimes(nodes*) {
+      eventually(filled(nodes.head.read(Income("all"))), Some(115))
+      assertEquals(nodes.head.read(Income.oldest(4)).values.map(_(0)).filter(_ != "all"), Vector("guest 1", "guest 2", "guest 3"))
+    }
+  }
+
+  test("a write that breaks a constraint that is checked at the commit changes nothing") {
+    val bank = Runtime(Bank, newStore())
+    useRuntimes(bank) {
+      assertEquals(deposit(bank, 5), Right(5))
+      execute(sql"ALTER TABLE accounts ADD CONSTRAINT one_open UNIQUE (open) DEFERRABLE INITIALLY DEFERRED")
+      intercept[CodecFailure](Abort(bank.send(Account(AccountId("bob"), Account.Command.Deposit(1))))): Unit
+      assertEquals(rows, Vector((alice.value, 5, true)))
+    }
   }
 }

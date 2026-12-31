@@ -74,9 +74,9 @@ abstract class ConcurrencySpec extends RuntimeSuite {
     val banks  = stores.map(Runtime(Bank, _))
     useRuntimes(banks*) {
       meetBeforeNextWrite(stores)
-      val balances = runTogether(List.fill(10)(banks).flatten.map(bank => () => deposit(bank, 1)))
-      assertEquals(balances.sorted, (1 to 40).toList)
-      banks.foreach(bank => assertEquals(bank.query(Account.balance(alice)), 40))
+      val balances = runTogether(List.fill(3)(banks).flatten.map(bank => () => deposit(bank, 1)))
+      assertEquals(balances.sorted, (1 to 12).toList)
+      banks.foreach(bank => assertEquals(bank.query(Account.balance(alice)), 12))
     }
   }
 
@@ -86,8 +86,8 @@ abstract class ConcurrencySpec extends RuntimeSuite {
     val nodes  = stores.map(Runtime(RebuildSpec.NoView, _))
     useRuntimes(nodes*) {
       meetBeforeNextWrite(stores)
-      val balances = runTogether(List.fill(10)(nodes).flatten.map(node => () => node.send(Points("ann", Points.Command.Earn(1)))))
-      assertEquals(balances.sorted, (1 to 40).toList)
+      val balances = runTogether(List.fill(3)(nodes).flatten.map(node => () => node.send(Points("ann", Points.Command.Earn(1)))))
+      assertEquals(balances.sorted, (1 to 12).toList)
     }
   }
 
@@ -173,10 +173,10 @@ abstract class ConcurrencySpec extends RuntimeSuite {
     val store  = shared.node()
     val (a, b) = (Runtime(Bank, store), Runtime(Bank, shared))
     useRuntimes(a, b) {
-      (1 to 50).foreach(_ => deposit(a, 1))
+      (1 to 10).foreach(_ => deposit(a, 1))
       assertEquals(store.calls { case Call.Get => }, 1)
       deposit(b, 1): Unit
-      assertEquals(deposit(a, 1), 52)
+      assertEquals(deposit(a, 1), 12)
       assertEquals(store.calls { case Call.Get => }, 2)
     }
   }

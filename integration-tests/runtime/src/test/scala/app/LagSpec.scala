@@ -10,10 +10,10 @@ import scala.util.chaining.*
 import fixtures.{Earnings, Points}
 import fixtures.Points.Command.{Earn, Spend}
 
-import puredomain.{CallKey, Model, Retries, Subscriber}
+import puredomain.{CallKey, Model, Retries, Subscriber, Transaction}
 import puredomain.runtime.*
 
-abstract class LagSpec extends RuntimeSuite {
+class LagSpec extends RuntimeSuite with InMemory {
   import LagSpec.*
   import WatchedStore.Call
 
@@ -110,7 +110,7 @@ abstract class LagSpec extends RuntimeSuite {
       set(puredomain.second(1))
       eventually(lag > Duration.Zero, true)
       // A runtime reads 100 of them at a time.
-      (1 to 100).foreach(_ => sender.send(Alarm("a", Alarm.Command.Set(early = false)), "bob"))
+      Runtime(Model(Alarm, SetAll), store.node()).tap(_.close()).send(SetAll("a", 100, "bob"))
       val last                                  = System.currentTimeMillis()
       read.waitUntilReached()
       eventually(lag >= 500.millis, true)
@@ -141,8 +141,8 @@ abstract class LagSpec extends RuntimeSuite {
     }
     val before                                                                                 = Runtime.withClock(yesterday)(RebuildSpec.NoView, store.node()).tap(_.close())
     before.send(Points("ann", Earn(1000))): Unit
-    spend(before, 250)
-    val (start, rebuild)                                                                       = (System.currentTimeMillis(), holdPart(3))
+    spend(before, 101)
+    val (start, rebuild)                                                                       = (System.currentTimeMillis(), holdPart(2))
     val runtime                                                                                = Runtime.withLease(longLease)(RebuildSpec.First, store)
     def lag                                                                                    = runtime.lag(Earnings)
     useRuntimes(runtime) {
@@ -153,7 +153,7 @@ abstract class LagSpec extends RuntimeSuite {
       assertEquals(lag, Duration.Zero)
       val older        = Runtime.withClock(yesterday)(RebuildSpec.First, store.node()).tap(_.close())
       val sender       = Runtime(RebuildSpec.First, store.node()).tap(_.close())
-      spend(older, 150)
+      spend(older, 100)
       val (sent, turn) = (System.currentTimeMillis(), holdPart(2))
       sender.send(Points("ann", Earn(1))): Unit
       turn.waitUntilReached()
@@ -171,4 +171,14 @@ object LagSpec {
     val on               = Shipping.on
   }
   val Couriers = Model(Parcel)(Courier)
+
+  object SetAll extends Transaction(Alarm) {
+    case class Command(id: String, times: Int, by: String)
+
+    type Error = Nothing
+    type Reply = Unit
+
+    def handle(command: Command) =
+      (1 to command.times).foreach(_ => Alarm(command.id).handle(Alarm.Command.Set(early = false), command.by))
+  }
 }

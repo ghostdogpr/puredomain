@@ -1,11 +1,11 @@
-package puredomain.postgres.internal
+package puredomain.jdbc.internal
 
 import com.augustnagro.magnum.{DbCon, DbTx}
 
-import puredomain.postgres.Table
+import puredomain.jdbc.Table
 import puredomain.runtime.internal.Keys
 
-final private[postgres] class Rows[I, V](table: Table[I, V]) {
+final private[jdbc] class Rows[I, V](table: Table[I, V]) {
 
   export table.part.{instances, main}
 

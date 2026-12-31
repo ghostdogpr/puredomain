@@ -16,7 +16,7 @@ import fixtures.Refund.Command.Ask
 import puredomain.CallKey
 import puredomain.runtime.*
 
-abstract class PoliciesSpec extends RuntimeSuite {
+class PoliciesSpec extends RuntimeSuite with InMemory {
   import WatchedStore.Call
 
   final private class FakeTransfers extends Transfers {

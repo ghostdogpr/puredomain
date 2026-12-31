@@ -11,7 +11,7 @@ import fixtures.*
 import puredomain.*
 import puredomain.runtime.*
 
-abstract class SnapshotsSpec extends RuntimeSuite {
+class SnapshotsSpec extends RuntimeSuite with InMemory {
   import SnapshotsSpec.*
   import WatchedStore.{isOf, Call}
 
@@ -38,10 +38,10 @@ abstract class SnapshotsSpec extends RuntimeSuite {
       add(meters, 3)
       assertEquals(load(reader), (15, 1))
     }
-    val loyalty       = Runtime(RebuildSpec.NoView, node)
+    val loyalty       = Runtime(Model(Points, RebuildSpec.EarnAll), node)
     def earn()        = loyalty.send(Points("ann", Points.Command.Earn(1)))
     useRuntimes(loyalty) {
-      (1 to 99).foreach(_ => earn(): Unit)
+      loyalty.send(RebuildSpec.EarnAll(List.fill(99)("ann"), 1))
       assertEquals(saves(node), 0)
       assertEquals(earn(), 100)
       eventually(saves(node), 1)
