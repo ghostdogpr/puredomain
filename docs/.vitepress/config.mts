@@ -1,6 +1,6 @@
 import { defineConfig } from 'vitepress'
 
-const description = "Business logic as plain code, for Scala"
+const description = "Business logic as plain code"
 
 export default defineConfig({
   base: '/puredomain/',
