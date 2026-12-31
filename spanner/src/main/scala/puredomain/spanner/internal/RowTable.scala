@@ -12,11 +12,8 @@ final private[spanner] class RowTable(val name: String) {
 
   private def indexOn(column: String): String = s"${name}_$column"
 
-  // An index can't be used before Spanner has built it, and running the statements again waits for it.
-  def create()(using con: DbCon): Unit = {
-    val ready = sql"""SELECT index_name FROM INFORMATION_SCHEMA.INDEXES
-                      WHERE table_schema = '' AND table_name = $name AND index_state = 'READ_WRITE'""".query[String].run()
-    if (!("id" :: times).map(indexOn).forall(ready.contains)) {
+  def create()(using con: DbCon): Unit =
+    if (!isReady) {
       val statement = con.connection.createStatement()
       statement.addBatch(
         s"""CREATE TABLE IF NOT EXISTS `$name` (
@@ -35,6 +32,13 @@ final private[spanner] class RowTable(val name: String) {
         statement.addBatch(s"CREATE INDEX IF NOT EXISTS `${indexOn(time)}` ON `$name` (`group`, $time) WHERE $time IS NOT NULL")
       }
       statement.executeBatch(): Unit
+      // If another server created an index, the statements don't wait until Spanner has built it.
+      while (!isReady) Thread.sleep(500)
     }
+
+  private def isReady(using DbCon): Boolean = {
+    val ready = sql"""SELECT index_name FROM INFORMATION_SCHEMA.INDEXES
+                      WHERE table_schema = '' AND table_name = $name AND index_state = 'READ_WRITE'""".query[String].run()
+    ("id" :: times).map(indexOn).forall(ready.contains)
   }
 }

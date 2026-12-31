@@ -160,7 +160,7 @@ object SpannerStore {
   private def tableOf(keys: Set[Key]): Frag = {
     val all = keys.toList
     sql"""UNNEST(${arrayOf(all.map(_.group))}) AS key_group WITH OFFSET AS i
-          JOIN UNNEST(${arrayOf(all.map(_.id))}) AS key_id WITH OFFSET AS j ON i = j"""
+          JOIN@{JOIN_METHOD=HASH_JOIN} UNNEST(${arrayOf(all.map(_.id))}) AS key_id WITH OFFSET AS j ON i = j"""
   }
 
   private val isSameKey = sql"r.`group` = key_group AND r.id = key_id"
