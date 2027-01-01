@@ -1,5 +1,7 @@
 package puredomain.internal
 
+import scala.language.experimental.safe
+
 import puredomain.Graph
 
 // The analysis uses case names and source positions (`P`) so it can run without compiler trees.
