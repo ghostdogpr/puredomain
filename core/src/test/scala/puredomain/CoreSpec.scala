@@ -57,7 +57,7 @@ object Parcel extends StateMachine[String, Unit] {
 
 object LastEarned extends View[String, Option[Instant]] {
   def initial = None
-  val on      = from(Points) { case (member, Points.Event.Earned(_, _)) => update(member)(_ => Some(time + 1.hour)) }
+  val on      = from(Points) { case (member, Points.Event.Earned(_, _)) => set(member)(Some(time + 1.hour)) }
 }
 
 trait Mailer {

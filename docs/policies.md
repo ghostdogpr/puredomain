@@ -106,7 +106,7 @@ case (order, Order.Event.Paid(customer, items, payment)) =>
     send(Inventory(sku, Sell(order)))
   }
   send(
-    Delivery(order, Delivery.Command.Prepare(payment, customer)),
+    Delivery(order, Delivery.Command.Prepare(Purchase(payment, customer))),
     Warehouse
   )
 case (order, Order.Event.Cancelled(_, items, _))         =>

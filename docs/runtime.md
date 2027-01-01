@@ -144,7 +144,7 @@ Keep personal data out of ids and [events](./aggregates.md#emitting-events). Oth
 To reset Ann's value in a view, have a `Close` command emit `Closed` and add this case to the view's `from(Profile)` block.
 
 ```scala ignore
-case (customer, Profile.Event.Closed) => update(customer)(_ => initial)
+case (customer, Profile.Event.Closed) => set(customer)(initial)
 ```
 
 The view still lists her id with `initial`. If a policy must send a confirmation email on `Closed`, wait for it to finish before deleting the profile. Otherwise you can delete it as soon as `Close` succeeds.

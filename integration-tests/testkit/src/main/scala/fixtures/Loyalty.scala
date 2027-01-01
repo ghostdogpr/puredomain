@@ -136,9 +136,9 @@ object LastChange extends View[String, String] {
   def initial = ""
 
   val on = from(Points) {
-    case (member, Points.Event.Earned(points)) => update(member)(_ => s"earned $points")
+    case (member, Points.Event.Earned(points)) => set(member)(s"earned $points")
   } orElse from(Points) {
-    case (member, _) => update(member)(_ => "changed")
+    case (member, _) => set(member)("changed")
   }
 }
 

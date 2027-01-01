@@ -53,7 +53,8 @@ trait Decider extends Handler {
 
   /**
     * The test runtime and state exploration check these rules. Application runtimes skip them. A rule fails if a
-    * matching case returns false or throws. Define rules with `onState`, `onCommand` and `onEvent`.
+    * matching case returns false or throws. Define rules with `onState`, `onCommand` and `onEvent`, and `onTransition` in
+    * a state machine.
     */
   def invariants: List[Invariant[State, AnyStep]] = Nil
 
@@ -78,20 +79,20 @@ trait Decider extends Handler {
   final protected def onEvent(name: String)(
     holds: (step: Reader[AnyStep]) ?-> PartialFunction[Event, Boolean]^{step}
   ): Invariant[State, AnyStep] =
-    new Invariant(name, isOnState = false, _.forall(step => Reader(step)(step.events.forall(holds.applyOrElse(_, _ => true)))))
+    onCommand(name)(_ => events.forall(holds.applyOrElse(_, _ => true)))
 
   /**
-    * The state before the command, in `onCommand` and `onEvent`.
+    * The state before the command, in `onCommand`, `onEvent` and `onTransition`.
     */
   final protected def before(using @implicitNotFound(Decider.outsideStep) step: Reader[AnyStep]): State = step.read.before
 
   /**
-    * The state after the command, in `onCommand` and `onEvent`.
+    * The state after the command, in `onCommand`, `onEvent` and `onTransition`.
     */
   final protected def after(using @implicitNotFound(Decider.outsideStep) step: Reader[AnyStep]): State = step.read.after
 
   /**
-    * All the events that the command emitted, in order, in `onCommand` and `onEvent`.
+    * All the events that the command emitted, in order, in `onCommand`, `onEvent` and `onTransition`.
     */
   final protected def events(using @implicitNotFound(Decider.outsideStep) step: Reader[AnyStep]): Vector[Event] = step.read.events
 
@@ -224,9 +225,9 @@ object Decider {
     "state can only be read inside a command, a query, a transition or a rule (a method returning Rule, Read or Decide)."
 
   final private[puredomain] val outsideCall =
-    "id, context and now can only be read inside a command, a query, a transition, a rule (a method returning Rule, Read or Decide), onCommand or onEvent."
+    "id, context and now can only be read inside a command, a query, a transition, a rule (a method returning Rule, Read or Decide), onCommand, onEvent or a state machine's onTransition."
 
-  final private[puredomain] val outsideStep = "before, after and events can only be read inside onCommand or onEvent."
+  final private[puredomain] val outsideStep = "before, after and events can only be read inside onCommand, onEvent or a state machine's onTransition."
 
   final private[puredomain] val outsideUpdate = "The state can only be changed inside a command or a method returning Decide."
 

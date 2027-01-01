@@ -167,20 +167,12 @@ object Flight extends StateMachine[FlightNumber, User] {
       case Book(_) | JoinStandby | GiveUp | Board => context != Tower
       case _                                      => context == Tower
     },
-    onCommand("a flight never boards before the time that its passengers know") {
-      case StartBoarding =>
-        before match {
-          case Open(plan, _) => now >= plan.boarding
-          case _             => false
-        }
+    onTransition("a flight never boards before the time that its passengers know") {
+      case (Open(plan, _), StartBoarding, _) => now >= plan.boarding
     },
-    onCommand("whoever is aboard when the gate closes keeps their seat") {
-      case CloseGate =>
-        (before, after) match {
-          case (Boarding(_, cabin, aboard), GateClosed(_, closed, _)) =>
-            aboard.forall(passenger => closed.bookings.get(passenger) == cabin.bookings.get(passenger))
-          case _                                                      => false
-        }
+    onTransition("whoever is aboard when the gate closes keeps their seat") {
+      case (Boarding(_, cabin, aboard), CloseGate, GateClosed(_, closed, _)) =>
+        aboard.forall(passenger => closed.bookings.get(passenger) == cabin.bookings.get(passenger))
     }
   )
 

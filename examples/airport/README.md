@@ -78,7 +78,7 @@ Stop the server while flights are open and start it again: the flights go on fro
 
 Start with [`Flight`](domain/src/main/scala/airport/Flight.scala), the state machine of a flight, and [`Cabin`](domain/src/main/scala/airport/Cabin.scala), its seats and its standby list. [`Schedule`](domain/src/main/scala/airport/Schedule.scala) plans the flights, [`WeatherWatch`](domain/src/main/scala/airport/Weather.scala) asks for the weather, [`Announcements`](domain/src/main/scala/airport/Announcements.scala) tells the passengers, and [`Departures`](domain/src/main/scala/airport/Departures.scala) is the board. [`BlackbirdAir`](domain/src/main/scala/airport/BlackbirdAir.scala) puts them together.
 
-The [stories](domain/src/test/scala/airport/AirportStories.scala) run these rules with a clock that the test moves. [`Flight.check()`](domain/src/test/scala/airport/AirportRules.scala) goes through every state of a small flight and checks the [invariants](domain/src/main/scala/airport/Flight.scala#L159-L185), such as "two passengers never have the same seat".
+The [stories](domain/src/test/scala/airport/AirportStories.scala) run these rules with a clock that the test moves. [`Flight.check()`](domain/src/test/scala/airport/AirportRules.scala) goes through every state of a small flight and checks the [invariants](domain/src/main/scala/airport/Flight.scala#L159-L177), such as "two passengers never have the same seat".
 
 The [server](app/src/main/scala/airport/app) has the HTTP endpoints, the simulated passengers, and the calls to the weather and notification services.
 

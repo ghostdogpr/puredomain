@@ -34,7 +34,13 @@ Suppose the shop reserved three boxes of tea for an order. `Sell` removes the re
 
 Each rule applies only to the cases it matches. If `Sell` emits nothing, `onEvent` has nothing to check. To require an event, check `events` in `onCommand`.
 
-Both `onCommand` and `onEvent` can read `id`, `context`, `now` and all the `events` in order. Even if a command emits several events, `before` and `after` describe the state on either side of the **whole command**.
+In a [state machine](./state-machines.md), `onTransition` matches the state before, the accepted command and the state after in one pattern. This case in `Delivery` checks the customer and the time of receipt only when `Receive` leads to `Received`.
+
+```scala
+case (_, Receive, Received(purchase, at)) => purchase.customer == context && at == now
+```
+
+`onCommand`, `onEvent` and `onTransition` can read `id`, `context`, `now` and all the `events` in order. Even if a command emits several events, `before` and `after` describe the state on either side of the **whole command**.
 
 ## Searching for a violation
 
@@ -54,7 +60,7 @@ The same goes for limits on the number of distinct ids. If the shop allows at mo
 
 ### How the search works
 
-Starting from the initial state, `check` tries sample commands with sample contexts. It repeats this for each new state it reaches. A rejection leaves the state unchanged. Only accepted commands and their events count for `onCommand` and `onEvent`. An `onState` rule can fail even in the initial state.
+Starting from the initial state, `check` tries sample commands with sample contexts. It repeats this for each new state it reaches. A rejection leaves the state unchanged. Only accepted commands and their events count for `onCommand`, `onEvent` and `onTransition`. An `onState` rule can fail even in the initial state.
 
 To leave room for longer sequences, `check` runs up to three searches that try individual field values, then pairs, then all combinations. Each search tries at most 64 combinations per case class, such as `AddItem(sku, quantity, price)`.
 

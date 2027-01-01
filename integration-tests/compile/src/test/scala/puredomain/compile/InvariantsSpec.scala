@@ -23,6 +23,12 @@ class InvariantsSpec extends CompileSuite {
 
   test("an invariant on states can't read the state before or after a command") {
     val code = aggregate(members = rules.replace("_.value >= 0", "_.value >= before.value"))
-    assertErrors(code, Snippets.Error(Snippets.lineOf(code, "onState("), "before, after and events can only be read inside onCommand or onEvent."))
+    assertErrors(
+      code,
+      Snippets.Error(
+        Snippets.lineOf(code, "onState("),
+        "before, after and events can only be read inside onCommand, onEvent or a state machine's onTransition."
+      )
+    )
   }
 }

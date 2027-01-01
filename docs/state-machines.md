@@ -13,18 +13,15 @@ Each arrow below shows the command that moves a delivery between two states. Fin
 Declare a `StateMachine[I, C]` with the same [id and context](./aggregates.md#identity-and-context) as any other aggregate. Define `State` and `Command` as enums or sealed types.
 
 ```scala
+final case class Purchase(payment: String, customer: Customer)
+
 object Delivery extends StateMachine[OrderId, User] {
   enum State {
     case Waiting
-    case Ready(payment: String, customer: Customer)
-    case Packed(payment: String, customer: Customer, parcels: Int)
-    case Shipped(
-      payment: String,
-      customer: Customer,
-      parcels: Int,
-      tracking: String
-    )
-    case Received(payment: String, by: Customer, at: Instant)
+    case Ready(purchase: Purchase)
+    case Packed(purchase: Purchase, parcels: Int)
+    case Shipped(purchase: Purchase, parcels: Int, tracking: String)
+    case Received(purchase: Purchase, at: Instant)
     case Returned
     case Cancelled(reason: String)
     case Lost(tracking: String)
@@ -35,6 +32,8 @@ object Delivery extends StateMachine[OrderId, User] {
 ```
 
 The context of a delivery is a `User`, which is either a `Customer` or the `Warehouse`. Each state carries just the data available at that stage. A `Shipped` delivery always has a tracking number. A `Waiting` delivery doesn't need a field for one. Once the customer receives the delivery, the shop needs the time of receipt to decide whether a return is still possible.
+
+When fields pass through several states together, group them in a case class such as `Purchase`.
 
 Every state machine command returns `Unit` on success. If the command is unavailable in the current state, PureDomain rejects it with `NotAllowed`.
 
@@ -55,7 +54,7 @@ enum Error {
 }
 
 enum Command {
-  case Prepare(payment: String, customer: Customer)
+  case Prepare(purchase: Purchase)
   case Pack(parcels: Int)
   case Ship(tracking: String)
   case Receive
@@ -78,24 +77,24 @@ import State.*
 
 val machine = states(Waiting) {
   case Waiting => {
-    case Prepare(payment, customer) =>
+    case Prepare(purchase) =>
       mustBeWarehouse
-      Ready(payment, customer)
+      Ready(purchase)
   }
 
-  case Ready(payment, customer) => {
+  case Ready(purchase) => {
     case Pack(parcels)  =>
       mustBeWarehouse
       ensure(parcels > 0, NoParcels)
-      Packed(payment, customer, parcels)
-    case Cancel(reason) => cancel(payment, reason)
+      Packed(purchase, parcels)
+    case Cancel(reason) => cancel(purchase, reason)
   }
 
   // The remaining states follow.
 }
 ```
 
-`states(Waiting)` sets the initial state. When the order is paid, the shop sends `Prepare` with the payment id and the customer. The delivery becomes `Ready`. A successful `Pack` carries both forward and adds the parcel count. The `Packed` state uses the same [`cancel` helper](#shared-cases) as `Ready`.
+`states(Waiting)` sets the initial state. When the order is paid, the shop sends `Prepare(Purchase(payment, customer))`. The delivery becomes `Ready`. A successful `Pack` carries the purchase forward and adds the parcel count. The `Packed` state uses the same [`cancel` helper](#shared-cases) as `Ready`.
 
 Transitions can read [`id`, `context` and `now`](./aggregates.md#handling-a-command). For example, `mustBeWarehouse` checks that `context` is `Warehouse`, and `Return` uses `now` to [check the return window](./time-and-deadlines.md#reading-the-clock).
 
@@ -108,9 +107,9 @@ A transition can [emit events](./aggregates.md#emitting-events) and [schedule co
 Send a command as you would to any aggregate, for example `shop.send(Delivery(order, Pack(2)), Warehouse)`. The rejection type is `Delivery.NotAllowed | Delivery.Error`. A state machine that declares no `Error` is only rejected with `NotAllowed`.
 
 - In `Waiting`, packing isn't available yet. The machine rejects `Pack(1)` with `NotAllowed(Waiting, Pack(1))`.
-- In `Ready("pay-42", ann)`, the machine rejects `Pack(0)` with `NoParcels`. A delivery needs at least one parcel.
+- In `Ready(Purchase("pay-42", ann))`, the machine rejects `Pack(0)` with `NoParcels`. A delivery needs at least one parcel.
 - In the same state, the machine rejects `Pack(2)` with `WarehouseOnly` if Ann sends it.
-- If the warehouse sends `Pack(2)`, the command succeeds. The delivery becomes `Packed("pay-42", ann, 2)` and the caller receives `()`.
+- If the warehouse sends `Pack(2)`, the command succeeds. The delivery becomes `Packed(Purchase("pay-42", ann), 2)` and the caller receives `()`.
 
 A rejected command leaves the state unchanged, emits no events and schedules no commands.
 
@@ -124,17 +123,14 @@ For example, if the shop used `case Pack(parcels) if parcels > 0 =>` with no fal
 
 ## Shared cases
 
-An outer pattern can name several states. For example, `case Ready(_, _) | Packed(_, _, _) =>` can share a transition that needs no payment id. A wildcard `case _ =>` applies only to states that another outer case names.
+An outer pattern can name several states. For example, `case Ready(_) | Packed(_, _) =>` can share a transition that needs no purchase details. A wildcard `case _ =>` applies only to states that another outer case names.
 
-When the states don't hold the same values, move the shared transition into a helper. In the shop, `Ready` and `Packed` both call `cancel` with their payment id.
+When the states don't hold the same values, move the shared transition into a helper. In the shop, `Ready` and `Packed` both pass the purchase to `cancel`.
 
 ```scala
-private def cancel(
-  payment: String,
-  reason: String
-): Decide[Error, Cancelled] = {
+private def cancel(purchase: Purchase, reason: String): Decide[Error, Cancelled] = {
   mustBeWarehouse
-  emit(Event.Cancelled(payment))
+  emit(Event.Cancelled(purchase.payment))
   Cancelled(reason)
 }
 ```
@@ -160,10 +156,10 @@ For example, remove the `ReportLost` transition but keep `Lost` in `State`. The 
 ```text
 The graph of Delivery has problems:
   - Lost can't be reached from the initial state.
-    (Delivery.scala:21)
+    (Delivery.scala:18)
 ```
 
-These checks cover the structure of the machine. To test the rules inside the transitions, [declare invariants and run `check`](./invariants.md).
+These checks cover the structure of the machine. To test a rule about a transition, [declare an invariant with `onTransition`](./invariants.md#choosing-what-to-check) and run `check`.
 
 ## Diagrams
 
