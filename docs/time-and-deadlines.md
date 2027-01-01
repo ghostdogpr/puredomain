@@ -13,11 +13,11 @@ The [example shop](https://github.com/ghostdogpr/puredomain/tree/main/examples/s
 When the shop accepts a delivery's `Receive` command, it records `now` in the `Received` state. Later, `Return` compares its own `now` with the recorded time, `at`.
 
 ```scala
-case Received(payment, by, at) => {
+case Received(purchase, at) => {
   case Return =>
-    mustBe(by)
+    mustBe(purchase.customer)
     ensure(now < at + 14.days, TooLate)
-    emit(Event.Returned(payment))
+    emit(Event.Returned(purchase.payment))
     Returned
 }
 ```

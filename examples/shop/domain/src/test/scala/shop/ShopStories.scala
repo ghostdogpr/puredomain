@@ -240,15 +240,15 @@ class ShopStories extends munit.FunSuite {
     assertEquals(shop.send(Delivery(order, Pack(0)), Warehouse), Left(Delivery.Error.NoParcels))
     assertEquals(shop.send(Delivery(order, Pack(1)), Warehouse), Right(()))
     assertEquals(shop.send(Delivery(order, Ship("XY123")), Warehouse), Right(()))
-    assertEquals(shop.query(Delivery.status(order), ann), Right(Shipped("pay-42", ann, 1, "XY123")))
+    assertEquals(shop.query(Delivery.status(order), ann), Right(Shipped(Purchase("pay-42", ann), 1, "XY123")))
     assertEquals(
       shop.send(Delivery(order, Cancel("too late")), Warehouse),
-      Left(Delivery.NotAllowed(Shipped("pay-42", ann, 1, "XY123"), Cancel("too late")))
+      Left(Delivery.NotAllowed(Shipped(Purchase("pay-42", ann), 1, "XY123"), Cancel("too late")))
     )
 
     assertEquals(shop.send(Delivery(order, Receive), bob), Left(Delivery.Error.NotYourDelivery))
     assertEquals(shop.send(Delivery(order, Receive), ann), Right(()))
-    assertEquals(shop.query(Delivery.status(order), ann), Right(Received("pay-42", ann, shop.now)))
+    assertEquals(shop.query(Delivery.status(order), ann), Right(Received(Purchase("pay-42", ann), shop.now)))
     shop.advance(14.days)
     assertEquals(shop.send(Delivery(order, Return), ann), Left(Delivery.Error.TooLate))
     assertEquals(payments.refunds, Nil)

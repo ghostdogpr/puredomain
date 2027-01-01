@@ -4,18 +4,15 @@ import java.time.Instant
 
 import puredomain.*
 
+final case class Purchase(payment: String, customer: Customer)
+
 object Delivery extends StateMachine[OrderId, User] {
   enum State {
     case Waiting
-    case Ready(payment: String, customer: Customer)
-    case Packed(payment: String, customer: Customer, parcels: Int)
-    case Shipped(
-      payment: String,
-      customer: Customer,
-      parcels: Int,
-      tracking: String
-    )
-    case Received(payment: String, by: Customer, at: Instant)
+    case Ready(purchase: Purchase)
+    case Packed(purchase: Purchase, parcels: Int)
+    case Shipped(purchase: Purchase, parcels: Int, tracking: String)
+    case Received(purchase: Purchase, at: Instant)
     case Returned
     case Cancelled(reason: String)
     case Lost(tracking: String)
@@ -35,7 +32,7 @@ object Delivery extends StateMachine[OrderId, User] {
   }
 
   enum Command {
-    case Prepare(payment: String, customer: Customer)
+    case Prepare(purchase: Purchase)
     case Pack(parcels: Int)
     case Ship(tracking: String)
     case Receive
@@ -50,41 +47,41 @@ object Delivery extends StateMachine[OrderId, User] {
 
   val machine = states(Waiting) {
     case Waiting => {
-      case Prepare(payment, customer) =>
+      case Prepare(purchase) =>
         mustBeWarehouse
-        Ready(payment, customer)
+        Ready(purchase)
     }
 
-    case Ready(payment, customer) => {
+    case Ready(purchase) => {
       case Pack(parcels)  =>
         mustBeWarehouse
         ensure(parcels > 0, NoParcels)
-        Packed(payment, customer, parcels)
-      case Cancel(reason) => cancel(payment, reason)
+        Packed(purchase, parcels)
+      case Cancel(reason) => cancel(purchase, reason)
     }
 
-    case Packed(payment, customer, parcels) => {
+    case Packed(purchase, parcels) => {
       case Ship(tracking) =>
         mustBeWarehouse
-        Shipped(payment, customer, parcels, tracking)
-      case Cancel(reason) => cancel(payment, reason)
+        Shipped(purchase, parcels, tracking)
+      case Cancel(reason) => cancel(purchase, reason)
     }
 
-    case Shipped(payment, customer, _, tracking) => {
+    case Shipped(purchase, _, tracking) => {
       case Receive    =>
-        mustBe(customer)
-        Received(payment, customer, now)
+        mustBe(purchase.customer)
+        Received(purchase, now)
       case ReportLost =>
         mustBeWarehouse
-        emit(Event.Lost(payment))
+        emit(Event.Lost(purchase.payment))
         Lost(tracking)
     }
 
-    case Received(payment, by, at) => {
+    case Received(purchase, at) => {
       case Return =>
-        mustBe(by)
+        mustBe(purchase.customer)
         ensure(now < at + 14.days, TooLate)
-        emit(Event.Returned(payment))
+        emit(Event.Returned(purchase.payment))
         Returned
     }
   }
@@ -95,32 +92,21 @@ object Delivery extends StateMachine[OrderId, User] {
   private def mustBe(customer: Customer): Rule[Error] =
     ensure(context == customer, NotYourDelivery)
 
-  private def cancel(
-    payment: String,
-    reason: String
-  ): Decide[Error, Cancelled] = {
+  private def cancel(purchase: Purchase, reason: String): Decide[Error, Cancelled] = {
     mustBeWarehouse
-    emit(Event.Cancelled(payment))
+    emit(Event.Cancelled(purchase.payment))
     Cancelled(reason)
   }
 
   override val invariants = List(
-    onState("a packed delivery has parcels") { case Packed(_, _, parcels) => parcels > 0 },
-    onCommand("a delivery is received and returned by its customer, and the warehouse does the rest") {
-      case Receive | Return =>
-        before match {
-          case Shipped(_, customer, _, _) => context == customer
-          case Received(_, by, _)         => context == by
-          case _                          => false
-        }
-      case _                => context == Warehouse
+    onState("a packed delivery has parcels") { case Packed(_, parcels) => parcels > 0 },
+    onTransition("a delivery is received and returned by its customer, and the warehouse does the rest") {
+      case (Shipped(purchase, _, _), Receive, _) => context == purchase.customer
+      case (Received(purchase, _), Return, _)    => context == purchase.customer
+      case _                                     => context == Warehouse
     },
-    onCommand("a received delivery records who received it and when") {
-      case Receive =>
-        after match {
-          case Received(_, by, at) => by == context && at == now
-          case _                   => false
-        }
+    onTransition("a received delivery records who received it and when") {
+      case (_, Receive, Received(purchase, at)) => purchase.customer == context && at == now
     },
     onCommand("a delivery that is cancelled, lost or returned is refunded once") { case Cancel(_) | ReportLost | Return => events.size == 1 }
   )

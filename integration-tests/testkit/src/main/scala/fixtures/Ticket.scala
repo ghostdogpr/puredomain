@@ -46,6 +46,12 @@ object Ticket extends StateMachine[Int, Agent] {
     case Assigned(agent) => ensure[NotAssignee](agent == context.name, NotAssignee(id, context.name))
     case _               => ()
   }
+
+  override val invariants = List(
+    onTransition("a ticket is reassigned by its assignee") {
+      case (Assigned(agent), Assign(_), Assigned(other)) if other != agent => context.name == agent
+    }
+  )
 }
 
 val Helpdesk = Model(Ticket)

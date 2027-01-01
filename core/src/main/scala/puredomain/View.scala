@@ -83,6 +83,11 @@ trait View[K, V] extends Subscriber {
   })))
 
   /**
+    * Replaces the value of `key`.
+    */
+  final protected def set(key: K)(value: V)(using changes: View.Changes[K, V]): Unit = update(key)(_ => value)
+
+  /**
     * Changes the value of `key`. A case can change several keys.
     */
   final protected def update(key: K)(change: V -> V)(using changes: View.Changes[K, V]): Unit = changes.write((key, change))

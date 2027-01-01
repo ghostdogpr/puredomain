@@ -111,6 +111,15 @@ trait StateMachine[I, C] extends StateKeeper {
   ): Machine[State, Command, Error, Event, Context, Id] = ${ Macros.states[State, Command, Error, Event, Context, Id]('initial, 'cases) }
 
   /**
+    * Checks each matching transition: the state before, the accepted command and the state after. As in `onCommand`, the
+    * rule can read `events`, `context`, `id` and `now`.
+    */
+  final protected def onTransition(name: String)(
+    holds: (step: Reader[AnyStep]) ?-> PartialFunction[(State, Command, State), Boolean]^{step}
+  ): Invariant[State, AnyStep] =
+    onCommand(name)(command => holds.applyOrElse((before, command, after), _ => true))
+
+  /**
     * Reports a compile error for rejections missing from `Error`.
     */
   protected inline given unlisted: [E] => Abort[E] = ${ Macros.unlisted[E]("the Error of this state machine") }

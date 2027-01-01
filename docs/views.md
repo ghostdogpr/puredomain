@@ -34,6 +34,8 @@ object Sales extends View[Sku, Sales.Item] {
 
 Each case in `from(Inventory)` matches a pair, `(sku, event)`. `update(sku)(_.sell(quantity))` calls `sell` on the current counts for that product and stores the result. The view ignores the order id because it totals quantities across all orders.
 
+Use `update(key)(change)` to compute a new value from the previous one, or `set(key)(value)` to replace it, as the [`Orders` view](#listing-the-keys-of-a-view) does with an order's status.
+
 The view can read the [event id](#keeping-a-log) and [time](#choosing-keys-and-sources), but it has no access to the inventory's state or the caller's context. That's why `Sold` carries the quantity even though the `Sell` command only needs the order id.
 
 When the shop sells three boxes of tea, the view moves them from one count to the other.
@@ -106,16 +108,16 @@ object Orders extends View[(Customer, OrderId), Order.Status] {
 
   override val fill = fromState(Order) {
     case (order, Order.State(Some(customer), _, status)) if status != Order.Status.Open =>
-      update((customer, order))(_ => status)
+      set((customer, order))(status)
   }
 
   val on = from(Order) {
     case (order, Order.Event.Placed(customer, _, _))         =>
-      update((customer, order))(_ => Order.Status.Placed)
+      set((customer, order))(Order.Status.Placed)
     case (order, Order.Event.Paid(customer, _, payment))     =>
-      update((customer, order))(_ => Order.Status.Paid(payment))
+      set((customer, order))(Order.Status.Paid(payment))
     case (order, Order.Event.Cancelled(customer, _, reason)) =>
-      update((customer, order))(_ => Order.Status.Cancelled(reason))
+      set((customer, order))(Order.Status.Cancelled(reason))
   }
 }
 ```
@@ -134,7 +136,7 @@ object Restocks extends View[(Sku, EventId), Int] {
 
   val on = from(Inventory) {
     case (sku, Inventory.Event.Restocked(quantity)) =>
-      update((sku, eventId))(_ => quantity)
+      set((sku, eventId))(quantity)
   }
 }
 ```

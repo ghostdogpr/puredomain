@@ -47,7 +47,7 @@ object Fulfillment extends Policy(Payments, Inventory, Order, Delivery) {
         send(Inventory(sku, Sell(order)))
       }
       send(
-        Delivery(order, Delivery.Command.Prepare(payment, customer)),
+        Delivery(order, Delivery.Command.Prepare(Purchase(payment, customer))),
         Warehouse
       )
     case (order, Order.Event.Cancelled(_, items, _))         =>

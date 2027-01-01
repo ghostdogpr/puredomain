@@ -36,6 +36,18 @@ class InvariantsSpec extends munit.FunSuite {
     )
   }
 
+  test("a command that breaks an invariant on transitions fails, naming it, and a transition that no case matches isn't checked") {
+    val runtime = TestRuntime(Helpdesk)
+    assertEquals(runtime.send(Ticket(1, Ticket.Command.Assign("ann")), Agent("bob")), Right(()))
+    assertNoDiff(
+      intercept[AssertionError](runtime.send(Ticket(1, Ticket.Command.Assign("bob")), Agent("bob"))).getMessage,
+      """|Ticket 1 broke "a ticket is reassigned by its assignee" with Assign(bob) from Agent(bob):
+         |  before: Assigned(ann)
+         |  after:  Assigned(bob)
+         |""".stripMargin
+    )
+  }
+
   test("a command whose events break invariants on events, which read the states around the whole command, fails, naming them") {
     val runtime = TestRuntime(Loyalty)
     assertNoDiff(
