@@ -32,7 +32,7 @@ class RulesSpec extends CompileSuite {
   }
 
   test("a rule can't update the state") {
-    for (change <- List("update(_.add(1))", "set(State(1))")) {
+    for (change <- List("update(_.add(1))", "updateAndGet(_.add(1)): Unit", "set(State(1))")) {
       val code = aggregate("amount", members = s"private def bump: Rule[Nothing] = $change")
       assertErrors(code, Error(lineOf(code, "def bump"), updateError))
     }

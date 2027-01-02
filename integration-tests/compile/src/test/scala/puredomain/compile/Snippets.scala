@@ -272,7 +272,7 @@ abstract class CompileSuite extends munit.FunSuite {
 
   protected val updateError = "The state can only be changed inside a command or a method returning Decide."
 
-  protected val emitError = "emit can only be called inside a command, a transition or a method returning Decide."
+  protected val emitError = "Events can only be emitted inside a command, a transition or a method returning Decide."
 
   protected val readError =
     "state can only be read inside a command, a query, a transition or a rule (a method returning Rule, Read or Decide)."

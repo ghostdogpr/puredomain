@@ -36,6 +36,11 @@ trait Aggregate[I, C] extends Commands[I, C] with StateKeeper {
     * Changes the state, as in `update(_.withdraw(amount))`.
     */
   final protected def update(change: State => State)(using state: StateUpdate): Unit = state.update(change)
+
+  /**
+    * Changes the state and returns the new one, as in `updateAndGet(_.withdraw(amount)).balance`.
+    */
+  final protected def updateAndGet(change: State => State)(using state: StateUpdate): State = state.updateAndGet(change)
 }
 
 private[puredomain] trait StateKeeper extends Decider {
@@ -47,6 +52,11 @@ private[puredomain] trait StateKeeper extends Decider {
     * Emits an event if the command or transition succeeds.
     */
   final protected def emit(event: Event)(using events: Emission): Unit = events.write(event)
+
+  /**
+    * Emits several events in order, as `emit` does for one.
+    */
+  final protected def emitAll(events: IterableOnce[Event])(using emission: Emission): Unit = emission.writeAll(events)
 }
 
 private[puredomain] trait Commands[I, C] extends Decider {

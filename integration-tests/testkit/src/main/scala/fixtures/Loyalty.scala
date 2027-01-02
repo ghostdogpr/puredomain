@@ -68,9 +68,9 @@ object Referral extends Aggregate[String, Unit] {
     case Command.Refer(friends) =>
       friends.foreach { friend =>
         ensure(!state.friends.contains(friend), AlreadyReferred(friend))
-        emit(Event.Referred(friend))
         update(_.refer(friend))
       }
+      emitAll(friends.map(Event.Referred(_)))
   }
 
   override val invariants = List(
