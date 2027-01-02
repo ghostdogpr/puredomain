@@ -4,8 +4,8 @@ import java.time.Instant
 
 import scala.annotation.{tailrec, unused}
 
-import puredomain.{Decider, Duration, Model, Page, Query, Request, Subscriber, View}
-import puredomain.internal.{Handler, PageRequest}
+import puredomain.{Decider, Duration, Model, Page, Query, Request, StateKeeper, Subscriber, View}
+import puredomain.internal.{Handler, PageRequest, StateListing, ViewListing}
 import puredomain.runtime.{DeadLetter, Formats, InMemoryStore, Store}
 import puredomain.runtime.internal.Engine
 
@@ -109,6 +109,12 @@ object TestRuntime {
       runtime.engine.query(query, reads.context(context))
 
     /**
+      * Reads a page of instances from `queryAll` or `queryAllBy`.
+      */
+    def query[D <: StateKeeper, A](page: PageRequest[StateListing[D, A]])(using @unused listed: Model.Lists[G, D]): Page[A] =
+      runtime.engine.query(page)
+
+    /**
       * The value of a key of a view, as in `read(Sales(tea))`.
       */
     def read[V <: View[?, ?]](entry: View.Entry[V])(using @unused listed: Model.Lists[W, V]): entry.view.Value = runtime.engine.read(entry)
@@ -116,7 +122,7 @@ object TestRuntime {
     /**
       * A page of the keys of a view, as in `read(Sales.newest(10))`.
       */
-    def read[V <: View[?, ?], A](page: PageRequest[V, A])(using @unused listed: Model.Lists[W, V]): Page[A] = runtime.engine.read(page)
+    def read[V <: View[?, ?], A](page: PageRequest[ViewListing[V, A]])(using @unused listed: Model.Lists[W, V]): Page[A] = runtime.engine.read(page)
 
     /**
       * Shows the outcome, state change and events without saving anything or checking invariants.

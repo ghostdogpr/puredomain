@@ -64,6 +64,53 @@ class PagesSpec extends munit.FunSuite {
       assertEquals(runtime.read(Earnings.newest(Int.MaxValue, after = Some(after))), Page(Vector("ann" -> 1), None))
     for (count <- List(0, -1)) assertEquals(runtime.read(Earnings.newest(count)), Page(Vector.empty, None))
   }
+
+  test("an aggregate lists the instances that have a saved state a page at a time, by their first saves, from the newest or the oldest") {
+    val runtime                  = TestRuntime(Bank)
+    val List(ann, bob, cat, dan) = List("ann", "bob", "cat", "dan").map(AccountId(_)): @unchecked
+    for ((account, amount) <- List(cat -> 1, ann -> 2, bob -> 3, cat -> 4)) {
+      runtime.advance(1.minute)
+      runtime.send(Account(account, Account.Command.Deposit(amount)))
+    }
+    runtime.send(Account(ann, Account.Command.Withdraw(2)))
+    assert(runtime.send(Account(dan, Account.Command.Withdraw(1))).isLeft)
+    assertEquals(pages(after => runtime.query(Account.all.newest(2, after))), List(Vector(bob -> 3, ann -> 0), Vector(cat -> 5)))
+    assertEquals(pages(after => runtime.query(Account.all.oldest(2, after))), List(Vector(cat -> 5, ann -> 0), Vector(bob -> 3)))
+    runtime.delete(Account, cat)
+    assertEquals(runtime.query(Account.all.oldest(10)), Page(Vector(ann -> 0, bob -> 3), None))
+    runtime.advance(1.minute)
+    runtime.send(Account(cat, Account.Command.Deposit(6)))
+    assertEquals(runtime.query(Account.all.oldest(10)).values, Vector(ann -> 0, bob -> 3, cat -> 6))
+  }
+
+  test("the instances of a state machine and those of an aggregate that reads a context are listed without one") {
+    val helpdesk = TestRuntime(Helpdesk)
+    helpdesk.send(Ticket(1, Ticket.Command.Assign("bob")), Agent("ann"))
+    assertEquals(helpdesk.query(Ticket.all.newest(10)).values, Vector(1 -> Ticket.State.Assigned("bob")))
+    val wiki     = TestRuntime(Wiki)
+    wiki.send(Document("home", Document.Command.Edit), Editor("ann", admin = true))
+    assertEquals(wiki.query(Document.all.newest(10)).values, Vector("home" -> List("ann")))
+  }
+
+  test("the instances that have a key are listed a page at a time, by their first saves, as long as they have it") {
+    val helpdesk                                                    = TestRuntime(Helpdesk)
+    def assign(tickets: Int*)(to: String, by: String = "ann"): Unit = tickets.foreach { ticket =>
+      helpdesk.advance(1.minute)
+      helpdesk.send(Ticket(ticket, Ticket.Command.Assign(to)), Agent(by))
+    }
+    def pagesOf(agent: String)                                      = pages(after => helpdesk.query(Ticket.assignedTo(agent).oldest(2, after))).map(_.map(_(0)))
+    assign(1, 2, 3, 4)(to = "ann")
+    assign(5)(to = "bob")
+    assertEquals(pagesOf("ann"), List(Vector(1, 2), Vector(3, 4)))
+    assertEquals(helpdesk.query(Ticket.assignedTo("ann").newest(1)).values, Vector(4 -> Ticket.State.Assigned("ann")))
+    assign(2)(to = "bob")
+    helpdesk.send(Ticket(3, Ticket.Command.Close), Agent("ann"))
+    assertEquals((pagesOf("ann"), pagesOf("bob")), (List(Vector(1, 4)), List(Vector(2, 5))))
+    helpdesk.delete(Ticket, 1)
+    assertEquals(pagesOf("ann"), List(Vector(4)))
+    assign(1)(to = "ann")
+    assertEquals(pagesOf("ann"), List(Vector(4, 1)))
+  }
 }
 
 object Journal extends View[(String, EventId), String] {

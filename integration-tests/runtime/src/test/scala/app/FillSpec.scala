@@ -46,7 +46,7 @@ abstract class FillSpec extends RuntimeSuite {
     val gate   = holdFills(store)
     val after  = Runtime(Diner, store)
     useRuntimes(after) {
-      assertEquals(intercept[RebuildInProgress](after.read(Visits("ann"))).view, "Visits")
+      assertEquals(intercept[RebuildInProgress](after.read(Visits("ann"))).name, "Visits")
       gate.open()
       eventually(filled(after.read(Visits("ann"))), Some(List("had 1 items and paid 3")))
       pay(after, "ann", 4)

@@ -35,6 +35,8 @@ object Document extends Aggregate[String, Editor] {
   def hasEdited(document: Id): Query[Nothing, Boolean] = query(document) {
     state.editors.contains(context.name)
   }
+
+  val all = queryAll(state.editors)
 }
 
 val Wiki = Model(Document, Account)

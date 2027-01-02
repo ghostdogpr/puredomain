@@ -8,6 +8,7 @@ import scala.util.chaining.*
 
 import fixtures.*
 
+import puredomain.Page
 import puredomain.runtime.*
 
 abstract class DeletionSpec extends RuntimeSuite {
@@ -35,6 +36,21 @@ abstract class DeletionSpec extends RuntimeSuite {
       assertEquals(Abort(others(1).send(Account(alice, Account.Command.Withdraw(5)))), Left(Account.Insufficient(alice, 0)))
       assertEquals(deposit(others(2), 1), Right(1))
       assertEquals(deposit(bank, 1), Right(2))
+    }
+  }
+
+  test("an instance that is deleted while a page is read isn't on it, and the next page still follows") {
+    val store = newStore()
+    val bank  = Runtime.withClock(nextTick)(Bank, store)
+    val other = Runtime(Bank, store.node())
+    val bob   = AccountId("bob")
+    useRuntimes(bank, other) {
+      List(alice, bob).foreach(id => Abort(bank.send(Account(id, Account.Command.Deposit(1)))): Unit)
+      val isFirst = new AtomicBoolean(true)
+      store.before = { case Call.Get if isFirst.getAndSet(false) => other.delete(Account, alice) }
+      val page    = bank.query(Account.all.oldest(1))
+      assertEquals(page.values, Vector.empty)
+      assertEquals(bank.query(Account.all.oldest(1, after = page.next)), Page(Vector(bob -> 1), None))
     }
   }
 

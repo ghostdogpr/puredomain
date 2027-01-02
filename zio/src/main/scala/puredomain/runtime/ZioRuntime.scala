@@ -5,8 +5,8 @@ import scala.concurrent.duration.FiniteDuration
 
 import zio.{IO, Tag, ZIO, ZLayer}
 
-import puredomain.{Decider, Model, Page, Query, Request, Subscriber, View}
-import puredomain.internal.{Handler, PageRequest}
+import puredomain.{Decider, Model, Page, Query, Request, StateKeeper, Subscriber, View}
+import puredomain.internal.{Handler, PageRequest, StateListing, ViewListing}
 import puredomain.runtime.internal.Engine
 
 /**
@@ -37,7 +37,8 @@ object ZioRuntime {
   /**
     * Runs the model until the layer's scope closes. Each capability uses the first matching implementation and can
     * run tasks with `await`. An invalid model or missing capability causes the layer to die.
-    * When adding or rebuilding a view, stop older nodes within an hour so the second pass covers their changes.
+    * When adding or rebuilding a view or a `queryAllBy` list, stop older nodes within an hour so the second pass covers
+    * their changes.
     */
   def layer[G <: Handler, W <: Subscriber](model: Model[G, W], store: Store, capabilities: Any*)(
     using formats: Formats[G, W],
@@ -87,6 +88,12 @@ object ZioRuntime {
       reply(runtime.engine.query(query, reads.context(context)))
 
     /**
+      * Reads a page of instances. Reading a `queryAllBy` list during a rebuild fails with `RebuildInProgress`.
+      */
+    def query[D <: StateKeeper, A](page: PageRequest[StateListing[D, A]])(using @unused listed: Model.Lists[G, D]): IO[RuntimeFailure, Page[A]] =
+      attempt(runtime.engine.query(page))
+
+    /**
       * Reads one view entry. Background updates may lag behind commands. A read during a rebuild fails with
       * `RebuildInProgress`.
       */
@@ -97,7 +104,7 @@ object ZioRuntime {
       * Reads a page of view entries. Keys can change between pages. A read during a rebuild fails with
       * `RebuildInProgress`.
       */
-    def read[V <: View[?, ?], A](page: PageRequest[V, A])(using @unused listed: Model.Lists[W, V]): IO[RuntimeFailure, Page[A]] =
+    def read[V <: View[?, ?], A](page: PageRequest[ViewListing[V, A]])(using @unused listed: Model.Lists[W, V]): IO[RuntimeFailure, Page[A]] =
       attempt(runtime.engine.read(page))
 
     /**

@@ -13,34 +13,74 @@ final private[puredomain] class AppTables(tables: List[Table[?, ?]])(select: DbC
 
   private val all: List[Rows[?, ?]] = tables.map(new Rows(_))
 
-  def isUsed(group: String): Boolean = all.exists(rows => rows.hasValues(group) || rows.instances.contains(group))
+  def isUsed(group: String): Boolean = all.exists(rows => rows.main == group || rows.instances.contains(group))
 
   def get(keys: Set[Key])(using DbCon): Map[Key, Row] = {
     val saved   = select(keys)
-    val initial = for {
+    val unsaved = for {
       key  <- keys -- saved.keySet
       // The values of a view must come from events.
       rows <- all.find(rows => rows.main == key.group && rows.instances.nonEmpty)
       id   <- idOf(key, None, rows)
-      json <- rows.find(id)
-    } yield key -> Row(0L, Content(None, id, json).text)
-    saved.map((key, row) => key -> complete(key.group, row)) ++ initial
+    } yield key -> Row(0L, Content(None, id, InTable).text)
+    (saved ++ unsaved).groupBy(_._1.group).flatMap((group, some) => all.find(_.main == group).fold(some)(complete(_, some)))
   }
 
-  def list(group: String, isStart: Boolean)(page: Vector[(String, Row)])(using DbCon): Vector[(String, Row)] =
-    all.filter(_ => isStart).find(_.instances.contains(group)).fold(Vector.empty)(listUnsaved) ++
-      page.map((id, row) => (id, complete(group, row)))
+  private def complete(rows: Rows[?, ?], some: Map[Key, Row])(using DbCon): Map[Key, Row] = {
+    val contents = for {
+      (key, row) <- some.toVector
+      content    <- Content.in(row.text) if content.json == InTable
+    } yield (key, row, content)
+    val values   = rows.read(contents.map((_, _, content) => content.id))
+    some -- contents.map(_._1) ++ contents.flatMap { (key, row, content) =>
+      values.get(content.id) match {
+        case Some(json)               => Some(key -> row.copy(text = content.copy(json = json).text))
+        case None if row.version == 0 => None
+        case None                     => rows.missing(content.id)
+      }
+    }
+  }
 
-  // Process rows in reverse so a partial rebuild preserves the positions of the remaining rows.
-  private def listUnsaved(rows: Rows[?, ?])(using DbCon): Vector[(String, Row)] = {
+  def list(group: String, after: Option[String], isReversed: Boolean, limit: Int)(
+    page: (Option[String], Int) => Vector[(String, Row)]
+  )(using DbCon): Vector[(String, Row)] =
+    all.find(_.instances.contains(group)).fold(page(after, limit)) { rows =>
+      // The flag can change after the first query fixes the snapshot.
+      val isSaved = rows.isSaved
+      val saved   = after.map(Ranks.toSaved)
+      val unsaved = after.filter(rank => !saved.contains(rank) && select(saved.map(Key(group, _)).toSet).isEmpty)
+
+      def listUnsaved(last: Option[String], limit: Int): Vector[(String, Row)] = {
+        val all   = if (isSaved) Vector.empty else rows.ids.zipWithIndex
+        val ids   = if (isReversed) all.reverse else all
+        val start = unsaved.fold(0)(rank => ids.indexWhere((id, _) => Ranks.isOf(rank, id)) + 1)
+        val found = findUnsaved(rows, ids.drop(start))
+        if (unsaved.isEmpty && found.isEmpty) rows.isSaved = true
+        // A fill scans backwards. New ids can shift the remaining rows past its last position.
+        val end   = last.flatMap(Ranks.placeOf).getOrElse(Int.MaxValue)
+        found.take(limit).zipWithIndex.map { case ((id, place), i) => (Ranks.ofRow(place.min(end - 1 - i), id), Row(0L, id)) }.toVector
+      }
+
+      if (isReversed) {
+        val last = page(saved, limit)
+        if (last.sizeIs < limit) last ++ listUnsaved(last.lastOption.map(_._1).orElse(saved), limit - last.size) else last
+      } else if (after.nonEmpty && unsaved.isEmpty) page(saved, limit)
+      else {
+        val first = listUnsaved(None, limit)
+        if (first.sizeIs < limit) first ++ page(None, limit - first.size) else first
+      }
+    }
+
+  private def findUnsaved(rows: Rows[?, ?], ids: Vector[(String, Int)])(using DbCon): Iterator[(String, Int)] = {
     def keyOf(id: String) = Keys.of(rows.main, id)
-    val ids               = rows.ids
-    val saved             = ids.grouped(PageSize).flatMap(some => select(some.map(keyOf).toSet).keySet).toSet
-    ids.filterNot(id => saved(keyOf(id))).zipWithIndex.map((id, place) => (Ranks.ofRow(place, id), Row(0L, id))).reverse
+    ids.grouped(PageSize).flatMap { some =>
+      val saved = select(some.map((id, _) => keyOf(id)).toSet)
+      some.filterNot((id, _) => saved.contains(keyOf(id)))
+    }
   }
 
   def refer(put: Map[Key, String]): Map[Key, String] = put.map { (key, text) =>
-    key -> Some(text).filter(_ => all.exists(_.hasValues(key.group))).flatMap(Content.in).fold(text)(_.copy(json = InTable).text)
+    key -> Some(text).filter(_ => all.exists(_.main == key.group)).flatMap(Content.in).fold(text)(_.copy(json = InTable).text)
   }
 
   // Resolve ids before overwriting store rows because a row may contain the full id behind a hash.
@@ -54,14 +94,6 @@ final private[puredomain] class AppTables(tables: List[Table[?, ?]])(select: DbC
                      }
     } yield change
 
-  private def complete(group: String, row: Row)(using DbCon): Row = {
-    val text = for {
-      rows    <- all.find(_.hasValues(group))
-      content <- Content.in(row.text) if content.json == InTable
-    } yield content.copy(json = rows.read(content.id)).text
-    text.fold(row)(text => row.copy(text = text))
-  }
-
   // A key only has a hash of an id that is too long.
   private def idOf(key: Key, saved: => Option[Row], rows: Rows[?, ?])(using DbCon): Option[String] =
     if (!Keys.isHash(key)) Some(key.id)
@@ -72,5 +104,5 @@ private object AppTables {
   // An invalid JSON marker forces nodes without this table mapping to fail on read.
   private val InTable = "in a table of the application"
 
-  private val PageSize = 100
+  private val PageSize = 1000
 }

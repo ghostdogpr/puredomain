@@ -2,8 +2,8 @@ package puredomain.runtime
 
 import scala.annotation.publicInBinary
 
-import puredomain.{Decider, EventSourced, Subscriber}
-import puredomain.internal.{First, Handler}
+import puredomain.{Decider, EventSourced, StateKeeper, Subscriber}
+import puredomain.internal.{First, Handler, StateIndex}
 import puredomain.runtime.internal.{Codecs, FormatsMacro, Keys}
 
 /**
@@ -36,7 +36,8 @@ object Formats {
     private[runtime] val state: Json[S],
     private[runtime] val event: Json[Ev],
     private[runtime] val command: Json[Cmd],
-    private[runtime] val outcomes: Cmd -> Outcomes
+    private[runtime] val outcomes: Cmd -> Outcomes,
+    private[runtime] val indexes: List[Index[S, ?]]
   ) extends Recipient[C, I, Cmd] {
     private[runtime] val name: String = Keys.nameOf(aggregate)
 
@@ -52,6 +53,12 @@ object Formats {
     private[runtime] def stateHandlers[R](fill: Subscriber.Sources[Subscriber.StateSource[R]]): List[((I, S)) -> R] =
       fill.all.filter(_.aggregate eq aggregate).map(_.handle.asInstanceOf[((I, S)) -> R])
   }
+
+  final class Index[S, K] @publicInBinary private[runtime] (
+    private[runtime] val name: String,
+    private[runtime] val index: StateIndex[StateKeeper { type State = S }, K, ?],
+    private[runtime] val key: Json[K]
+  )
 
   final class Transaction[C] @publicInBinary private[runtime] (
     private[runtime] val transaction: puredomain.Transaction[?] { type Command = C },

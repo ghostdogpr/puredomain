@@ -34,7 +34,7 @@ object Sales extends View[Sku, Sales.Item] {
 
 Each case in `from(Inventory)` matches a pair, `(sku, event)`. `update(sku)(_.sell(quantity))` calls `sell` on the current counts for that product and stores the result. The view ignores the order id because it totals quantities across all orders.
 
-Use `update(key)(change)` to compute a new value from the previous one, or `set(key)(value)` to replace it, as the [`Orders` view](#listing-the-keys-of-a-view) does with an order's status.
+Use `update(key)(change)` to compute a new value from the previous one, or `set(key)(value)` to replace it.
 
 The view can read the [event id](#keeping-a-log) and [time](#choosing-keys-and-sources), but it has no access to the inventory's state or the caller's context. That's why `Sold` carries the quantity even though the `Sell` command only needs the order id.
 
@@ -60,7 +60,8 @@ The runtime updates views in the background. Choose what to read based on how cu
 | --- | --- |
 | Confirmation that checkout succeeded | The receipt returned by `send`. |
 | The current status of one order | A [query](./aggregates.md#queries) such as `Order.status`. |
-| A list or total that can lag behind | A view such as `Orders` or `Sales`. |
+| The current statuses of a customer's orders | A [list by customer](./aggregates.md#listing-instances). |
+| The number of boxes sold across all orders | A view such as `Sales`. |
 
 For a decision that depends on stock, check it in the command that reserves it. Even a query can go stale between requests.
 
@@ -88,8 +89,6 @@ object MonthlySales extends View[(Sku, YearMonth), Int] {
 
 Inside a `from` case, `time` is the `Instant` the command read as `now` when it emitted the event. A sale at 23:59 UTC on 31 January counts towards January even if the view processes it in February.
 
-One case can call `update` several times. For example, a view of orders by product could handle `Order.Event.Paid` and update one key for each product in the order.
-
 A view can listen to several aggregates by combining `from` blocks with `orElse`, as in `from(Order) { ... } orElse from(Delivery) { ... }`. Only the first matching case handles each event. If no case matches, the view ignores it.
 
 PureDomain preserves the order of events from one instance. Events from different instances can arrive in either order, even when they update the same key. Adding quantities gives the same total either way. Keeping the last value to arrive can give different answers each time the view is rebuilt.
@@ -98,33 +97,31 @@ PureDomain preserves the order of events from one instance. Events from differen
 
 Call `shop.read(Sales.newest(50))` to get up to 50 products and their counts. `newest` and `oldest` sort products by the first event that changed their counts. Later sales leave the order unchanged. For other sort orders, [use SQL with your own table](./stores.md#using-your-own-tables).
 
-To list one customer's orders, use a pair as the key and put the customer first. Each order event carries the customer because the instance id gives the view only the order id.
+To total each customer's purchases by product, use the pair `(Customer, Sku)` as the key. [`fill`](#adding-or-changing-a-view) counts items in existing paid orders. Each subsequent `Paid` event updates one key per product.
 
-When you add the view, the shop may already have orders. Each `Order` keeps only its current state, so there's no event history to replay. Use [`fill`](#adding-or-changing-a-view) to populate the view once from existing orders. Here, `fromState(Order)` selects orders that customers have already checked out. The `on` handler processes subsequent events.
-
-```scala
-object Orders extends View[(Customer, OrderId), Order.Status] {
-  def initial = Order.Status.Open
+```scala ignore
+object Purchases extends View[(Customer, Sku), Int] {
+  def initial = 0
 
   override val fill = fromState(Order) {
-    case (order, Order.State(Some(customer), _, status)) if status != Order.Status.Open =>
-      set((customer, order))(status)
+    case (_, Order.State(Some(customer), items, Order.Status.Paid(_))) =>
+      items.foreach { (sku, line) => update((customer, sku))(_ + line.quantity) }
   }
 
   val on = from(Order) {
-    case (order, Order.Event.Placed(customer, _, _))         =>
-      set((customer, order))(Order.Status.Placed)
-    case (order, Order.Event.Paid(customer, _, payment))     =>
-      set((customer, order))(Order.Status.Paid(payment))
-    case (order, Order.Event.Cancelled(customer, _, reason)) =>
-      set((customer, order))(Order.Status.Cancelled(reason))
+    case (_, Order.Event.Paid(customer, items, _)) =>
+      items.foreach { (sku, quantity) => update((customer, sku))(_ + quantity) }
   }
 }
 ```
 
-`of(ann)` selects only Ann's orders. With `val page = shop.read(Orders.of(ann).newest(10))`, `page.values` holds up to ten `(OrderId, Order.Status)` pairs, newest first. An order added by `Placed` sorts by checkout time. For keys added by `fill`, PureDomain uses the time it first saved the instance. For Ann's order, that's when she added the first item.
+After adding `Purchases` to the model, use `of` to select one customer.
 
-If `page.next` is `None`, you're on the last page. Otherwise, read the next one with `shop.read(Orders.of(ann).newest(10, after = page.next))`. Pages are live, so you may see changes made between reads.
+```scala ignore
+val page = shop.read(Purchases.of(ann).newest(10))
+```
+
+`page.values` pairs each product code with the quantity Ann bought. Products sort by first payment or, for entries from `fill`, the order's first save. Pass `page.next` as `after` until it is `None`.
 
 ## Keeping a log
 
@@ -150,7 +147,7 @@ How you populate a view depends on what each source stores.
 | Source | How existing data reaches the view |
 | --- | --- |
 | [`EventSourced`](./event-sourcing.md) | PureDomain replays the history. A new `Sales` view counts earlier sales. |
-| `Aggregate` or `StateMachine` | Define `fill` to read current states. The [`Orders` view](#listing-the-keys-of-a-view) lists orders already checked out and skips open orders. |
+| `Aggregate` or `StateMachine` | Define `fill` to read current states. The [`Purchases` view](#listing-the-keys-of-a-view) counts items in paid orders. |
 
 `fromState` receives the instance id and current state. For example, an order's state shows whether Ann paid, but has no payment timestamp. The compiler rejects `eventId` and `time` inside `fromState`.
 

@@ -3,8 +3,8 @@ package puredomain.runtime.internal
 import scala.deriving.Mirror
 import scala.quoted.*
 
-import puredomain.{Decider, NotAllowed, Policy, StateMachine, Transaction, View}
-import puredomain.internal.{First, Members, StoredMember}
+import puredomain.{Decider, NotAllowed, Policy, StateKeeper, StateMachine, Transaction, View}
+import puredomain.internal.{First, Members, StateIndex, StoredMember}
 import puredomain.runtime.{Formats, Json}
 
 object FormatsMacro {
@@ -153,11 +153,21 @@ object FormatsMacro {
               $states,
               $events,
               $commands,
-              $results
+              $results,
+              ${ indexes[state](one) }
             )
           }
       }
     }
+    def indexes[S: Type](one: Symbol): Expr[List[Formats.Index[S, ?]]]                 =
+      Expr.ofList(one.moduleClass.fieldMembers.flatMap { field =>
+        one.termRef.memberType(field).widen.asType match {
+          case '[StateIndex[g, k, a]] =>
+            val index = Ref(one).select(field).asExprOf[StateIndex[StateKeeper { type State = S }, k, ?]]
+            Some('{ new Formats.Index[S, k](${ Expr(field.name) }, $index, ${ format[k](s"the keys of ${one.name}'s ${field.name}") }) })
+          case _                      => None
+        }
+      })
     def transaction(one: Symbol): Expr[Formats.Transaction[?]]                         =
       member(one, "Command").asType match {
         case '[command] =>

@@ -36,6 +36,17 @@ object Macros {
     }
   }
 
+  def declared(using Quotes): Expr[StateIndex.Declared] = {
+    import quotes.reflect.*
+    // Skipping a lambda would mistake its enclosing val for the owner of queryAllBy.
+    val owner = Iterator.iterate(Symbol.spliceOwner)(_.owner).dropWhile(one => one.flags.is(Flags.Synthetic) && !one.isDefDef).next()
+    val part  = owner.owner
+    val isIn  = part.isClassDef && part.typeRef.derivesFrom(TypeRepr.of[StateKeeper].typeSymbol)
+    if (!owner.isValDef || !isIn || owner.flags.is(Flags.Private) || owner.flags.is(Flags.Protected))
+      report.errorAndAbort("queryAllBy is stored under the name of its val, so declare it as a public val of the aggregate.")
+    '{ new StateIndex.Declared() }
+  }
+
   def names[C: Type](using Quotes): Expr[Policy.Names[C]] = {
     import quotes.reflect.*
     val name = nameOf(TypeRepr.of[C])

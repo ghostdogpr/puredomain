@@ -28,7 +28,7 @@ final case class IdReuse(aggregate: String, instance: String, id: String)
   )
 
 /**
-  * The view is being built or rebuilt. Retry the read once the rebuild finishes.
+  * A view or a `queryAllBy` list is being built or rebuilt. Retry the read once the rebuild finishes.
   */
-final case class RebuildInProgress(view: String)
-  extends RuntimeFailure(s"$view is being filled from the aggregates that it reads, and can't be read yet.", null)
+final case class RebuildInProgress(name: String)
+  extends RuntimeFailure(s"$name is being filled from the existing instances, and can't be read yet.", null)

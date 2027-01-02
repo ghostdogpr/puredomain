@@ -94,6 +94,19 @@ The table holds the only copy of the counts. Your application creates it and is 
 
 `read` must return exactly what `write` was given. For example, if you store the items of a `Map` as rows, their order is lost unless a column keeps it.
 
+By default, `readAll` calls `read` for each id. Override it to read a page with one query. The store passes at least one id. Omit missing rows.
+
+```scala ignore
+override def readAll(skus: Vector[Sku])(using DbCon): Map[Sku, Sales.Item] = {
+  val list = skus.map(sku => sql"${sku.value}").reduce((a, b) => sql"$a, $b")
+  sql"SELECT sku, reserved, sold FROM sales WHERE sku IN ($list)"
+    .query[(String, Int, Int)].run()
+    .map((sku, reserved, sold) => Sku(sku) -> Sales.Item(reserved, sold)).toMap
+}
+```
+
+This query uses one parameter per product. For large pages, split the ids into batches that fit the query parameter limit of [10,000 on Spanner](https://docs.cloud.google.com/spanner/quotas) or [65,535 on Postgres](https://www.postgresql.org/docs/current/limits.html).
+
 If you give the runtime a `JsonValueCodec` for the id or the value instead of the derived one, give the same codec to the table.
 
 You can also give an `Aggregate` or a `StateMachine` a table and [start from existing rows](#starting-from-existing-rows).
@@ -110,7 +123,7 @@ If PureDomain has already saved states or values as JSON, they stay as JSON unti
 
 An `Aggregate` or a `StateMachine` starts from the rows that are already in its table, so you can use PureDomain with an `orders` table that your application already fills. Queries see these orders, and commands are decided on them. An order without a row starts at `initial`. If PureDomain has already saved an order as JSON, it uses that state, and overwrites the row when the state next changes.
 
-Give the table an `ids` query that lists the ids of all its rows.
+Give the table an `ids` query that lists all ids in an order that commands don't change. Avoid sorting by `updated_at`.
 
 ```scala ignore
 object OrderTable extends Table(
@@ -123,7 +136,7 @@ object OrderTable extends Table(
 
 - Before you start the runtime, stop the code that wrote to the table. If this code changes an order between the moment PureDomain reads it and its first write, its change is lost.
 - Existing rows have no past events and no scheduled commands. For example, if an order in the [shop](./shop-checkout.md) was already placed, the payment policy doesn't run for it, and it isn't cancelled after 30 minutes.
-- To [fill a view](./views.md#adding-or-changing-a-view) from an aggregate's table, the runtime reads the rows of the `ids` that you give to its table. Rows PureDomain has never written come first in `oldest`, in the order of `ids`.
+- Both [`queryAll` and `queryAllBy`](./aggregates.md#listing-instances) include existing rows. Rows PureDomain has never saved come first in `oldest`, in the order of `ids`. The runtime uses the same order to [fill a view](./views.md#adding-or-changing-a-view).
 - A new view that reads the aggregate needs a `fill` if its table has rows. Without one, the runtime doesn't start.
 - The view's own table must be empty. The view ignores existing rows and overwrites them as it saves its values.
 

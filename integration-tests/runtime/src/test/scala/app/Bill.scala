@@ -37,6 +37,8 @@ object Bill extends Aggregate[String, Unit] {
     emit(Event.Paid(amount))
     state.paid
   }
+
+  val all = queryAll(state.paid)
 }
 
 object Income extends View[String, Int] {

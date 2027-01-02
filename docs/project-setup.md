@@ -49,7 +49,7 @@ Define aggregates, state machines, transactions, views and policies at the top l
 List aggregates and [transactions](./transactions.md) first. If you have views or policies, put them in a second argument list.
 
 ```scala
-val Shop = Model(Inventory, Order, Delivery)(Sales, Orders, Fulfillment)
+val Shop = Model(Inventory, Order, Delivery)(Sales, Fulfillment)
 type Shop = Shop.type
 ```
 

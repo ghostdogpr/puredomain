@@ -31,10 +31,10 @@ abstract private[puredomain] class JdbcStore(transactor: Transactor, readOnly: F
   }
 
   final def list(group: String, after: Option[String], isReversed: Boolean, limit: Int): Vector[(String, Row)] = attempt {
-    val (order, comes)                           = if (isReversed) (SqlLiteral("DESC"), SqlLiteral("<")) else (SqlLiteral("ASC"), SqlLiteral(">"))
-    val start                                    = after.fold(sql"")(after => sql"AND id $comes $after")
-    def read(using DbCon): Vector[(String, Row)] = page(group, isReversed, sql"$start ORDER BY id $order LIMIT $limit")
-    if (appTables.isUsed(group)) readAtOnce(appTables.list(group, isStart = after.isEmpty)(read)) else single.connect(read)
+    val (order, comes)                                       = if (isReversed) (SqlLiteral("DESC"), SqlLiteral("<")) else (SqlLiteral("ASC"), SqlLiteral(">"))
+    def start(after: Option[String])                         = after.fold(sql"")(after => sql"AND id $comes $after")
+    def read(after: Option[String], limit: Int)(using DbCon) = page(group, isReversed, sql"${start(after)} ORDER BY id $order LIMIT $limit")
+    if (appTables.isUsed(group)) readAtOnce(appTables.list(group, after, isReversed, limit)(read)) else single.connect(read(after, limit))
   }
 
   // The store's versions and the application rows must come from the same snapshot.

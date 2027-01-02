@@ -47,6 +47,13 @@ object Ticket extends StateMachine[Int, Agent] {
     case _               => ()
   }
 
+  val all = queryAll(state)
+
+  val assignedTo = queryAllBy(state match {
+    case Assigned(agent) => Some(agent)
+    case _               => None
+  })(state)
+
   override val invariants = List(
     onTransition("a ticket is reassigned by its assignee") {
       case (Assigned(agent), Assign(_), Assigned(other)) if other != agent => context.name == agent

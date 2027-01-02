@@ -6,8 +6,8 @@ import scala.concurrent.duration.FiniteDuration
 export purelogic.Abort
 export purelogic.syntax.orFail
 
-import puredomain.{Decider, Model, Page, Query, Request, Subscriber, View}
-import puredomain.internal.{Handler, PageRequest}
+import puredomain.{Decider, Model, Page, Query, Request, StateKeeper, Subscriber, View}
+import puredomain.internal.{Handler, PageRequest, StateListing, ViewListing}
 import puredomain.runtime.internal.Engine
 
 /**
@@ -45,8 +45,8 @@ object Runtime {
     * implementation. Startup throws `IllegalArgumentException` for an invalid model or missing capability and
     * [[StoreFailure]] for store errors.
     *
-    * When adding or rebuilding a view, stop older nodes within an hour. The runtime makes one more pass after an hour
-    * to pick up changes from those nodes.
+    * When adding or rebuilding a view or a `queryAllBy` list, stop older nodes within an hour. The runtime makes one more
+    * pass after an hour to pick up changes from those nodes.
     */
   def apply[G <: Handler, W <: Subscriber](model: Model[G, W], store: Store, capabilities: Any*)(
     using formats: Formats[G, W]
@@ -87,6 +87,12 @@ object Runtime {
       covers(runtime.engine.query(query, reads.context(context)))
 
     /**
+      * Reads a page of instances. Reading a `queryAllBy` list during a rebuild throws [[RebuildInProgress]].
+      */
+    def query[D <: StateKeeper, A](page: PageRequest[StateListing[D, A]])(using @unused listed: Model.Lists[G, D]): Page[A] =
+      runtime.engine.query(page)
+
+    /**
       * Reads one view entry. Background updates may lag behind commands. A read during a rebuild throws
       * [[RebuildInProgress]].
       */
@@ -96,7 +102,7 @@ object Runtime {
       * Reads a page of view entries. Keys can change between pages. A read during a rebuild throws
       * [[RebuildInProgress]].
       */
-    def read[V <: View[?, ?], A](page: PageRequest[V, A])(using @unused listed: Model.Lists[W, V]): Page[A] = runtime.engine.read(page)
+    def read[V <: View[?, ?], A](page: PageRequest[ViewListing[V, A]])(using @unused listed: Model.Lists[W, V]): Page[A] = runtime.engine.read(page)
 
     /**
       * Reports the age of the oldest unfinished event or how overdue the oldest scheduled command is, across all

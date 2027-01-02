@@ -7,7 +7,7 @@ import scala.language.experimental.safe
 
 import purelogic.Writer
 
-import puredomain.internal.{Listing, PageRequest}
+import puredomain.internal.{PageRequest, ViewListing}
 
 /**
   * A view folds events into a value of type `V` for each key of type `K`. Events from one instance arrive in order.
@@ -52,14 +52,14 @@ trait View[K, V] extends Subscriber {
     * Lists up to `count` entries, newest first. Keys are ordered by the first event that changed them or, for `fill`,
     * by the instance's first save. Pass the page's `next` as `after` to continue.
     */
-  final def newest(count: Int, after: Option[String] = None): PageRequest[this.type, (K, V)] = entries.newest(count, after)
+  final def newest(count: Int, after: Option[String] = None): PageRequest[ViewListing[this.type, (K, V)]] = entries.newest(count, after)
 
   /**
     * Lists entries in the reverse order of `newest`, starting with the oldest key.
     */
-  final def oldest(count: Int, after: Option[String] = None): PageRequest[this.type, (K, V)] = entries.oldest(count, after)
+  final def oldest(count: Int, after: Option[String] = None): PageRequest[ViewListing[this.type, (K, V)]] = entries.oldest(count, after)
 
-  private def entries: Listing[this.type, (K, V)] = new Listing[this.type, (K, V)](this)(None, (_, _))
+  private def entries: ViewListing[this.type, (K, V)] = new ViewListing[this.type, (K, V)](this)(None, (_, _))
 
   /**
     * Folds the events of `aggregate` that `fold` matches, each with the id of its instance.
@@ -114,7 +114,7 @@ object View {
       * Selects keys whose first component is `first`, as in `shop.read(Orders.of(ann).newest(10))`. Each page pairs
       * the remaining key component with its value.
       */
-    def of(first: A): Listing[view.type, (B, V)] = new Listing[view.type, (B, V)](view)(Some(first), (key, value) => (key._2, value))
+    def of(first: A): ViewListing[view.type, (B, V)] = new ViewListing[view.type, (B, V)](view)(Some(first), (key, value) => (key._2, value))
   }
 
   /**
