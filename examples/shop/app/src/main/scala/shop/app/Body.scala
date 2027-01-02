@@ -4,7 +4,6 @@ import com.github.plokhotnyuk.jsoniter_scala.core.JsonValueCodec
 import com.github.plokhotnyuk.jsoniter_scala.macros.{CodecMakerConfig, ConfiguredJsonValueCodec, JsonCodecMaker}
 import shop.*
 import shop.Delivery.Command
-import sttp.tapir.Schema
 
 object Body {
   final case class Restock(quantity: Int) derives ConfiguredJsonValueCodec
@@ -59,7 +58,4 @@ object Body {
       .withRequireDiscriminatorFirst(false)
       .withAdtLeafClassNameMapper(name => JsonCodecMaker.enforce_snake_case(JsonCodecMaker.simpleClassName(name)))
   )
-
-  // Tapir documents bodies with their schemas, and this API has no documentation.
-  given [A] => Schema[A] = Schema.any
 }
