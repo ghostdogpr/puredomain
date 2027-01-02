@@ -37,6 +37,8 @@ object Document extends Aggregate[String, Editor] {
   }
 
   val all = queryAll(state.editors)
+
+  val editedBy = queryAllBy(state.editors)(state.editors)
 }
 
 val Wiki = Model(Document, Account)

@@ -29,7 +29,7 @@ final class StateListing[+G <: StateKeeper, +A] private[puredomain] (val aggrega
 
 final class StateIndex[+G <: StateKeeper, K, +A] private[puredomain] (val aggregate: G)(
   private[puredomain] val version: Int,
-  private[puredomain] val keyOf: aggregate.State -> Option[K],
+  private[puredomain] val keysOf: aggregate.State -> IterableOnce[K],
   line: (aggregate.Id, aggregate.State) -> A
 ) {
 

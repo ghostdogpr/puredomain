@@ -176,19 +176,20 @@ In an `Aggregate` or `StateMachine`, a public `val` declares a list without runn
 ```scala ignore
 val all = queryAll(state.status)
 val ofCustomer = queryAllBy(if (state.isCheckedOut) state.customer else None)(state.status)
+val byProduct = queryAllBy(state.items.keySet)(state.status)
 ```
 
-`all` lists every saved order. `ofCustomer` groups orders by customer and skips open orders because their key is `None`. Both can only read `state`, so every caller sees the same data.
+`all` lists every saved order. `ofCustomer` groups orders by customer and skips open orders because their key is `None`. `byProduct` lists an order once under each product it contains. All three can only read `state`, so every caller sees the same data.
 
 ```scala ignore
 val page = shop.query(Order.ofCustomer(ann).newest(10))
 ```
 
-PureDomain stores only ids under each key and reads only the states on the requested page. `page.values` holds `(OrderId, Order.Status)` pairs. `newest` and `oldest` sort by the first save, when Ann added the first item. Pass `page.next` as `after` until it is `None`.
+PureDomain stores the order id in one row per key and reads only the states on the requested page. `page.values` holds `(OrderId, Order.Status)` pairs. `newest` and `oldest` sort by the first save, when Ann added the first item. Pass `page.next` as `after` until it is `None`.
 
 Use a [view](./views.md) for totals, logs, data from several aggregates or orders sorted by checkout time. An `EventSourced` aggregate also needs a view to list its instances.
 
-See [Deploying changes](./deploying-changes.md#lists-by-key) when you add a `queryAllBy` list or change its key.
+See [Deploying changes](./deploying-changes.md#lists-by-key) when you add a `queryAllBy` list or change its keys.
 
 ## Emitting events
 

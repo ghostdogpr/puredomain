@@ -85,7 +85,7 @@ Test this in both directions. Have the new version load an old order. Then have 
 
 ### Lists by key
 
-Raise `version` when you change how [`queryAllBy`](./aggregates.md#listing-instances) computes or encodes its key. Never reuse a version. Changing only the body needs no new version.
+Raise `version` when you change how [`queryAllBy`](./aggregates.md#listing-instances) computes or encodes its keys. Never reuse a version. Changing only the body needs no new version.
 
 Adding or renaming the `val` or raising its version builds the list from existing instances. Reads throw [`RebuildInProgress`](./runtime.md#handling-failures) until the first pass finishes.
 

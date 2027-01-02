@@ -111,6 +111,18 @@ class PagesSpec extends munit.FunSuite {
     assign(1)(to = "ann")
     assertEquals(pagesOf("ann"), List(Vector(4, 1)))
   }
+
+  test("an instance that has several keys is listed once under each of them") {
+    val wiki                                       = TestRuntime(Wiki)
+    def edit(page: String, editors: String*): Unit = editors.foreach { editor =>
+      wiki.advance(1.minute)
+      wiki.send(Document(page, Document.Command.Edit), Editor(editor, admin = true))
+    }
+    def editedBy(editor: String)                   = wiki.query(Document.editedBy(editor).oldest(10)).values.map(_(0))
+    edit("home", "ann", "bob", "ann")
+    edit("help", "bob")
+    assertEquals(List("ann", "bob", "cat").map(editedBy), List(Vector("home"), Vector("home", "help"), Vector()))
+  }
 }
 
 object Journal extends View[(String, EventId), String] {

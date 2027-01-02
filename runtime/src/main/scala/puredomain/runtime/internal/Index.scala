@@ -22,12 +22,12 @@ final private[runtime] class Index[S, K](format: Formats.Index[S, K], store: Sto
   }
 
   final class Group(val name: String) {
-    def has(state: S): Boolean = groupIn(state).contains(name)
+    def has(state: S): Boolean = groupsIn(state).contains(name)
   }
 
-  def keyIn(state: S, rank: String): Option[Key] = groupIn(state).map(Key(_, rank))
+  def keysIn(state: S, rank: String): Set[Key] = groupsIn(state).map(Key(_, rank))
 
-  private def groupIn(state: S): Option[String] = format.index.keyOf(state).map(groupOf)
+  private def groupsIn(state: S): Set[String] = format.index.keysOf(state).iterator.map(groupOf).toSet
 
   private def groupOf(key: K): String = Keys.index(source.name, name, Keys.ascii(format.key.encode(key)))
 
@@ -38,7 +38,7 @@ final private[runtime] class Index[S, K](format: Formats.Index[S, K], store: Sto
       row     <- store.get(Set(key)).get(key)
       content <- Content.in(row.text)
       rank    <- content.rank
-    } yield Write(expect = Map(key -> row.version), put = keyIn(source.state.decode(content.json), rank).map(_ -> turn.id).toMap)
+    } yield Write(expect = Map(key -> row.version), put = keysIn(source.state.decode(content.json), rank).map(_ -> turn.id).toMap)
     turn.finish(others = added.getOrElse(Write.Nothing))
   }
 }
