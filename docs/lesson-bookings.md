@@ -62,7 +62,7 @@ object Lesson extends Aggregate[LessonId, Member] {
 
   def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
     case Command.Book(party) =>
-      ensure(!state.bookings.contains(context), AlreadyBooked())
+      ensureNot(state.bookings.contains(context), AlreadyBooked())
       ensure(state.free >= party.size, NotEnoughRoom(state.free))
       update(_.book(context, party))
       emit(Event.Booked(context, party))
