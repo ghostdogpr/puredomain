@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 562 292" role="img" aria-labelledby="title desc">
   <title id="title">The parts of the shop</title>
-  <desc id="desc">The aggregates are Inventory, Order and Delivery. The Sales view receives the events of Inventory, and the Orders view those of Order. The Fulfillment policy receives the events of Order and Delivery, sends commands to Inventory, Order and Delivery, and calls the Payments capability.</desc>
+  <desc id="desc">The aggregates are Inventory, Order and Delivery. The Sales view receives the events of Inventory. The Fulfillment policy receives the events of Order and Delivery, sends commands to Inventory, Order and Delivery, and calls the Payments capability.</desc>
   <style>
     .background { fill: #ffffff }
     text { font: 600 17px system-ui, sans-serif; text-anchor: middle; fill: #1d1a16 }
@@ -33,7 +33,6 @@
     <path d="M145 242H269Q279 242 279 232V176" marker-end="url(#arrow)"/>
     <path d="M297 173V252Q297 262 287 262H148" marker-end="url(#arrow)"/>
     <path d="M363 146H428" marker-end="url(#arrow)"/>
-    <path d="M77 173V189Q77 199 87 199H482Q492 199 492 209V222" marker-end="url(#arrow)"/>
   </g>
 
   <rect class="aggregate" x="9" y="13" width="136" height="54"/>
@@ -48,9 +47,6 @@
   <rect class="view" x="431" y="13" width="122" height="54"/>
   <text x="492" y="37">Sales</text>
   <text x="492" y="55" class="kind">view</text>
-  <rect class="view" x="431" y="225" width="122" height="54"/>
-  <text x="492" y="249">Orders</text>
-  <text x="492" y="267" class="kind">view</text>
   <path class="policy" d="M213 146 229 119H347L363 146 347 173H229Z"/>
   <text x="288" y="143">Fulfillment</text>
   <text x="288" y="161" class="kind">policy</text>

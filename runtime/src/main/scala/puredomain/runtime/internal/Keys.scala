@@ -41,21 +41,22 @@ private[puredomain] object Keys {
   }
 
   // The states, or the heads of the histories, whose texts are the ids.
-  def contents(aggregate: String): String                = group("aggregate", aggregate)
-  def history(aggregate: String, id: String): String     = group("history", aggregate, id)
+  def contents(aggregate: String): String                 = group("aggregate", aggregate)
+  def history(aggregate: String, id: String): String      = group("history", aggregate, id)
   // The ids of the instances that have a state, in the order of their first saves.
-  def instances(aggregate: String): String               = group("instance", aggregate)
-  def snapshots(aggregate: String): String               = group("snapshot", aggregate)
+  def instances(aggregate: String): String                = group("instance", aggregate)
+  def index(aggregate: String, name: String, key: String) = group("index", aggregate, name, key)
+  def snapshots(aggregate: String): String                = group("snapshot", aggregate)
   // Updating the guard makes a write conflict with deletion even when the state stays unchanged.
-  def guards(aggregate: String): String                  = group("guard", aggregate)
-  def delays(aggregate: String): String                  = group("late", aggregate)
-  def additions(aggregate: String): Key                  = Key(group("addition"), join(aggregate))
-  def deliveries(task: List[String]): String             = group("delivery" :: task*)
-  def tasks(task: List[String]): String                  = group("task" :: task*)
-  def work(task: List[String], id: String): String       = group("work" :: task ::: List(id)*)
-  def values(view: String): String                       = group("value", view)
-  def pages(view: String, first: Option[String]): String = group("view page" :: view :: first.toList*)
-  def letters(policy: String): String                    = group("dead letter", policy)
+  def guards(aggregate: String): String                   = group("guard", aggregate)
+  def delays(aggregate: String): String                   = group("late", aggregate)
+  def additions(aggregate: String): Key                   = Key(group("addition"), join(aggregate))
+  def deliveries(task: List[String]): String              = group("delivery" :: task*)
+  def tasks(task: List[String]): String                   = group("task" :: task*)
+  def work(task: List[String], id: String): String        = group("work" :: task ::: List(id)*)
+  def values(view: String): String                        = group("value", view)
+  def pages(view: String, first: Option[String]): String  = group("view page" :: view :: first.toList*)
+  def letters(policy: String): String                     = group("dead letter", policy)
 
   val Outcomes: String                                = group("command")
   def outcomesOf(job: String): String                 = group("work command", job)

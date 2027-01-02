@@ -222,10 +222,10 @@ object Decider {
     catch { case error: Throwable => Failure(error) }
 
   final private[puredomain] val outsideRead =
-    "state can only be read inside a command, a query, a transition or a rule (a method returning Rule, Read or Decide)."
+    "state can only be read inside a command, a query, queryAll, queryAllBy, a transition or a rule (a method returning Rule, Read or Decide)."
 
   final private[puredomain] val outsideCall =
-    "id, context and now can only be read inside a command, a query, a transition, a rule (a method returning Rule, Read or Decide), onCommand, onEvent or a state machine's onTransition."
+    "id, context and now can only be read inside a command, a query, a transition, a rule (a method returning Rule, Read or Decide), onCommand, onEvent or a state machine's onTransition. queryAll and queryAllBy only read state."
 
   final private[puredomain] val outsideStep = "before, after and events can only be read inside onCommand, onEvent or a state machine's onTransition."
 

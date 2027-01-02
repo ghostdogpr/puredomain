@@ -77,17 +77,17 @@ class ShopStories extends munit.FunSuite {
     assertEquals(shop.read(Sales(mug)), Sales.Item(reserved = 0, sold = 0))
   }
 
-  test("ann reads her orders a page at a time, from the last one that she checked out, and bob only sees his") {
+  test("ann reads her orders a page at a time, from the last one that she started, and bob only sees his") {
     val shop = openShop()
     for ((order, customer) <- List("42" -> ann, "43" -> bob, "44" -> ann, "45" -> ann)) {
       shop.send(Order(OrderId(order), AddItem(tea, 1, teaPrice)), customer)
       shop.send(Order(OrderId(order), CheckOut), customer)
       shop.advance(1.minute)
     }
-    val page = shop.read(Orders.of(ann).newest(2))
+    val page = shop.query(Order.ofCustomer(ann).newest(2))
     assertEquals(page.values, Vector(OrderId("45") -> Order.Status.Paid("pay-45"), OrderId("44") -> Order.Status.Paid("pay-44")))
-    assertEquals(shop.read(Orders.of(ann).newest(2, after = page.next)), Page(Vector(OrderId("42") -> Order.Status.Paid("pay-42")), None))
-    assertEquals(shop.read(Orders.of(bob).newest(2)).values.map(_(0)), Vector(OrderId("43")))
+    assertEquals(shop.query(Order.ofCustomer(ann).newest(2, after = page.next)), Page(Vector(OrderId("42") -> Order.Status.Paid("pay-42")), None))
+    assertEquals(shop.query(Order.ofCustomer(bob).newest(2)).values.map(_(0)), Vector(OrderId("43")))
   }
 
   test("ann can't check out an order without items, even one she emptied, and bob can't check out hers") {
@@ -171,7 +171,7 @@ class ShopStories extends munit.FunSuite {
     shop.send(Order(order, AddItem(tea, 1, teaPrice)), ann)
     shop.send(Order(order, CheckOut), ann)
     assertEquals(shop.query(Order.status(order), ann), Right(Order.Status.Cancelled("no funds")))
-    assertEquals(shop.read(Orders.of(ann).newest(10)).values, Vector(order -> Order.Status.Cancelled("no funds")))
+    assertEquals(shop.query(Order.ofCustomer(ann).newest(10)).values, Vector(order -> Order.Status.Cancelled("no funds")))
     assertEquals(shop.read(Sales(tea)), Sales.Item(reserved = 0, sold = 0))
 
     shop.advance(30.minutes)

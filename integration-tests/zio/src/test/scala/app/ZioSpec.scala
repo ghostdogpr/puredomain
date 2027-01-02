@@ -84,6 +84,23 @@ class ZioSpec extends munit.ZSuite with InMemory {
     } yield ()
   }
 
+  testZ("a page of the instances of an aggregate is a value, or a failure of the runtime") {
+    val page: ZIO[ZioRuntime[Bank.type], RuntimeFailure, Page[(AccountId, Int)]] =
+      ZIO.serviceWithZIO[ZioRuntime[Bank.type]](_.query(Account.all.newest(10)))
+    for {
+      store <- ZIO.attemptBlocking(newStore())
+      _     <- (for {
+                 _      <- send(Account(alice, Command.Deposit(1)))
+                 first  <- page
+                 _      <- ZIO.succeed { store.before = WatchedStore.down }
+                 failed <- page.either
+               } yield {
+                 assertEquals(first, Page(Vector(alice -> 1), None))
+                 assert(failed.left.exists(_.isInstanceOf[StoreFailure]), failed)
+               }).provide(ZioRuntime.layer(Bank, store))
+    } yield ()
+  }
+
   testZ("a bug in the model is a defect") {
     ZIO
       .serviceWithZIO[ZioRuntime[Faulty.type]](_.send(Fault("a", Fault.Command.Divide(0)), ()))

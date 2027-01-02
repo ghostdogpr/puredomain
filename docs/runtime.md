@@ -102,7 +102,7 @@ The direct runtime throws a `RuntimeFailure` when it can't complete an operation
 | `StoreFailure` | The store couldn't confirm the operation. Only retry a command automatically if you sent it with an id. |
 | `CodecFailure` | Check the value and its [JSON format](./deploying-changes.md#testing-stored-values). The runtime couldn't write or read it, or the store refused it. |
 | `IdReuse` | The command id [was already used](#retrying-a-request) for another command or context. If your server takes the id from its clients, answer with HTTP status 422. |
-| `RebuildInProgress` | [The view is being built](./views.md#while-the-view-is-being-built). Retry the read later. |
+| `RebuildInProgress` | The runtime is building the [view](./views.md#while-the-view-is-being-built) or [list by key](./deploying-changes.md#lists-by-key) identified by `name`. Retry the read later. |
 
 ::: warning Retrying after a store failure
 The store may have saved the command before the connection failed. If you supplied an id, retry with the same command, context and id [while the store keeps the outcome](#retrying-a-request). Without an id, retrying `AddItem` can add the same boxes twice.
@@ -129,6 +129,7 @@ To remove a customer's contact details from a `Profile` aggregate, call `shop.de
 | Data | What happens on deletion |
 | --- | --- |
 | State, event history and [snapshot](./event-sourcing.md#snapshots) | The runtime removes them. The next request starts from `initial`. |
+| [Lists of instances](./aggregates.md#listing-instances) | The instance disappears from every list. |
 | Scheduled commands, [dead letters](./policies.md#dead-letters) and saved command outcomes for this instance | The runtime removes them too. Transaction outcomes remain until they expire. |
 | Views | Views finish processing the instance, including any pending `fill`, and keep their values. A [new or rebuilt view](./views.md#adding-or-changing-a-view) gets nothing from the deleted instance. |
 | Policies | The runtime drops pending events. A policy already running can still make an external call. |

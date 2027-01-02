@@ -275,7 +275,10 @@ abstract class CompileSuite extends munit.FunSuite {
   protected val emitError = "Events can only be emitted inside a command, a transition or a method returning Decide."
 
   protected val readError =
-    "state can only be read inside a command, a query, a transition or a rule (a method returning Rule, Read or Decide)."
+    "state can only be read inside a command, a query, queryAll, queryAllBy, a transition or a rule (a method returning Rule, Read or Decide)."
+
+  protected val callError =
+    "id, context and now can only be read inside a command, a query, a transition, a rule (a method returning Rule, Read or Decide), onCommand, onEvent or a state machine's onTransition. queryAll and queryAllBy only read state."
 
   protected def unlisted(rejection: String, declaration: String): String =
     s"This rejects with $rejection, so add it to $declaration, or to the type of the method that calls this."

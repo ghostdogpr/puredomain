@@ -20,7 +20,7 @@ All three can answer queries, emit events and schedule commands. Only `EventSour
 
 ## Identity and context
 
-Declare an aggregate as an object that extends `Aggregate[I, C]`. The first type identifies the instance. The second is the **context** the application supplies with each command or query. If your aggregate needs no context, use `Unit` as its second type parameter.
+Declare an aggregate as an object that extends `Aggregate[I, C]`. The first type identifies the instance. The second is the **context** the application supplies with each command or query for one instance. If your aggregate needs no context, use `Unit` as its second type parameter.
 
 ```scala
 final case class OrderId(value: String)
@@ -169,7 +169,26 @@ A caller asks for the status with `shop.query(Order.status(order), ann)`. The qu
 
 A query sees the results of commands that have already returned, even on another server sharing the store. Another command can still arrive between the query and the caller's next request. Even if a query just returned `Status.Open`, `AddItem` has to check again.
 
-For a different way to look up the data, such as listing every order placed by one customer, use a [view](./views.md#listing-the-keys-of-a-view).
+## Listing instances
+
+In an `Aggregate` or `StateMachine`, a public `val` declares a list without running a query.
+
+```scala ignore
+val all = queryAll(state.status)
+val ofCustomer = queryAllBy(if (state.isCheckedOut) state.customer else None)(state.status)
+```
+
+`all` lists every saved order. `ofCustomer` groups orders by customer and skips open orders because their key is `None`. Both can only read `state`, so every caller sees the same data.
+
+```scala ignore
+val page = shop.query(Order.ofCustomer(ann).newest(10))
+```
+
+PureDomain stores only ids under each key and reads only the states on the requested page. `page.values` holds `(OrderId, Order.Status)` pairs. `newest` and `oldest` sort by the first save, when Ann added the first item. Pass `page.next` as `after` until it is `None`.
+
+Use a [view](./views.md) for totals, logs, data from several aggregates or orders sorted by checkout time. An `EventSourced` aggregate also needs a view to list its instances.
+
+See [Deploying changes](./deploying-changes.md#lists-by-key) when you add a `queryAllBy` list or change its key.
 
 ## Emitting events
 
@@ -191,7 +210,7 @@ emit(Event.Placed(context, state.quantities, state.total))
 
 Use `emitAll(events)` to emit several events in order from a command or a [state machine transition](./state-machines.md#transitions). In an [event-sourced aggregate](./event-sourcing.md#apply-an-event-to-the-state), `evolve` applies each event in turn.
 
-[Views](./views.md) and [policies](./policies.md) receive the instance id and the event. Include the facts they need from the state and context. The `Orders` view uses the customer in `Placed` to add the order to that customer's list. The `Fulfillment` policy needs the quantities to reserve stock and the total to charge the customer.
+[Views](./views.md) and [policies](./policies.md) receive the instance id and the event. Include the facts they need from the state and context. The `Fulfillment` policy needs the quantities to reserve stock and the total to charge the customer.
 
 ::: tip Keep personal data out of events
 Store details such as email addresses in a separate profile and refer to the customer by id in events. You can then [delete the profile](./runtime.md#deleting-an-instance) and keep the amounts in the payment history.

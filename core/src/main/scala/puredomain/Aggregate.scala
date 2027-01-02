@@ -3,9 +3,9 @@ package puredomain
 import scala.annotation.{implicitNotFound, unused}
 import scala.language.experimental.safe
 
-import purelogic.{Abort, Reader, Writer}
+import purelogic.{Abort, Reader, StateReader, Writer}
 
-import puredomain.internal.{Call, Deadline, Macros}
+import puredomain.internal.{Call, Deadline, Macros, StateIndex, StateListing}
 
 /**
   * An aggregate stores the current state of each instance. Commands can update that state, emit events and schedule
@@ -57,6 +57,24 @@ private[puredomain] trait StateKeeper extends Decider {
     * Emits several events in order, as `emit` does for one.
     */
   final protected def emitAll(events: IterableOnce[Event])(using emission: Emission): Unit = emission.writeAll(events)
+
+  /**
+    * Declares a list of all saved instances, pairing each id with the result of `body`.
+    */
+  final protected def queryAll[A](body: StateReader[State] ?-> A): StateListing[this.type, (Id, A)] =
+    new StateListing[this.type, (Id, A)](this)(None, lineOf(body))
+
+  /**
+    * Declares a list by key. Use a public `val`. A key of `None` leaves the instance out.
+    * Raise `version` when you change how the key is computed.
+    */
+  final protected def queryAllBy[K, A](key: StateReader[State] ?-> Option[K], version: Int = 1)(body: StateReader[State] ?-> A)(
+    using @unused declared: StateIndex.Declared
+  ): StateIndex[this.type, K, (Id, A)] =
+    new StateIndex[this.type, K, (Id, A)](this)(version, saved => purelogic.State[State, Option[K]](saved)(key)._2, lineOf(body))
+
+  private def lineOf[A](body: StateReader[State] ?-> A): (Id, State) -> (Id, A) =
+    (id, saved) => (id, purelogic.State[State, A](saved)(body)._2)
 }
 
 private[puredomain] trait Commands[I, C] extends Decider {

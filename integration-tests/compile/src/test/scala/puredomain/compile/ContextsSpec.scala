@@ -10,10 +10,7 @@ class ContextsSpec extends CompileSuite {
     assertErrors(
       code,
       members.map { member =>
-        Error(
-          lineOf(code, s"$member.toString"),
-          "id, context and now can only be read inside a command, a query, a transition, a rule (a method returning Rule, Read or Decide), onCommand, onEvent or a state machine's onTransition."
-        )
+        Error(lineOf(code, s"$member.toString"), callError)
       }*
     )
   }

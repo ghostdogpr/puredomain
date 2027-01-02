@@ -111,6 +111,8 @@ object Order extends Aggregate[OrderId, Customer] {
     state.status
   }
 
+  val ofCustomer = queryAllBy(if (state.isCheckedOut) state.customer else None)(state.status)
+
   private def checkOut(): Decide[CheckoutError, Receipt] = {
     mustBeOpenToCustomer
     ensure(state.items.nonEmpty, EmptyOrder(id))

@@ -7,10 +7,10 @@ import scala.concurrent.duration.*
 import puredomain.Decider
 import puredomain.runtime.{Formats, Store}
 import puredomain.runtime.Store.{Key, Row, Schedule}
-import puredomain.runtime.internal.Records.{Addition, PassProgress}
+import puredomain.runtime.internal.Records.{Addition, Batch, Before, Content, PassProgress}
 
-final private[runtime] class Rebuild(store: Store, view: Formats.View[?, ?], source: Formats.Aggregate[?, ?, ?, ?, ?], task: Task, hasFill: Boolean)(
-  fold: (id: String, rank: String, lease: Leases#Lease) -> Unit
+final private[runtime] class Rebuild(store: Store, name: String, source: Formats.Aggregate[?, ?, ?, ?, ?], task: Task, unfilled: Option[String])(
+  finish: Task.Turn -> Boolean
 ) extends Work {
   private val aggregate        = source.name
   private val hasStates        = source.evolution.isEmpty
@@ -23,7 +23,7 @@ final private[runtime] class Rebuild(store: Store, view: Formats.View[?, ?], sou
 
   val passes: List[(String, Work)] = List(first.group -> this, second.group -> this)
 
-  def describe: String -> String = _ => s"Filling ${view.versionName} from $aggregate"
+  def describe: String -> String = _ => s"Filling $name from $aggregate"
 
   def isOver: Boolean = {
     if (!isDone) isDone = firstProgress.exists(_.isOver)
@@ -31,9 +31,9 @@ final private[runtime] class Rebuild(store: Store, view: Formats.View[?, ?], sou
   }
 
   def refusal: Option[String] =
-    Option.when(hasStates && !hasFill && firstProgress.isEmpty && hasInstances && firstProgress.isEmpty) {
-      s"${view.name} is new and reads $aggregate, which already has instances but keeps no history.\n" +
-        s"Add a fill to ${view.name} that says what they give."
+    unfilled.filter(_ => hasStates && firstProgress.isEmpty && hasInstances && firstProgress.isEmpty).map { view =>
+      s"$view is new and reads $aggregate, which already has instances but keeps no history.\n" +
+        s"Add a fill to $view that says what they give."
     }
 
   private def hasInstances: Boolean = store.list(instances, None, isReversed = false, limit = 1).nonEmpty
@@ -52,13 +52,13 @@ final private[runtime] class Rebuild(store: Store, view: Formats.View[?, ?], sou
 
   def run(store: Store, lease: Leases#Lease): Unit = {
     val claim   = lease.claim
-    // Scan newest first so new instances cannot prolong the scan indefinitely. The first page also includes version 0
-    // rows from application tables.
-    val lines   = store.list(instances, Records.pass.decode(claim.text).last, isReversed = true, Task.Most)
-    val done    = lines.map(_._2.text).grouped(Task.Most).flatMap(task.withoutEntries(store, _)).toSet
+    // Scan newest first so new instances cannot prolong the scan indefinitely.
+    val lines   =
+      store.list(instances, Records.pass.decode(claim.text).last, isReversed = true, Task.Most).map((rank, row) => (Ranks.toSaved(rank), row))
+    val done    = if (lines.isEmpty) Set.empty[String] else task.withoutEntries(store, lines.map(_._2.text))
     lease.proceed()
     lines.foreach((rank, row) => if (!done(row.text)) foldOne(row.text, rank, lease))
-    val isOver  = lines.count(_._2.version > 0) < Task.Most
+    val isOver  = lines.size < Task.Most
     val removal =
       if (isOver && hasStates && claim.key == second) changeAdditions(store.get(Set(additions)))(_.filterNot(_.task == task.names))
       else Write.Nothing
@@ -68,7 +68,31 @@ final private[runtime] class Rebuild(store: Store, view: Formats.View[?, ?], sou
   }
 
   private def foldOne(id: String, rank: String, lease: Leases#Lease): Unit =
-    Decider.attempt(fold(id, rank, lease)).fold(error => throw new IllegalStateException(s"${describe(id)} $id failed.", error), identity)
+    Decider
+      .attempt(if (hasStates) fillAll(id, Some(rank), lease) else foldAll(id, lease))
+      .fold(error => throw new IllegalStateException(s"${describe(id)} $id failed.", error), identity)
+
+  // If there are no entries, add one with the state needed for the fill. Rewriting the state forces nodes with
+  // cached copies to learn about the new view or index on their next write.
+  @tailrec def fillAll(id: String, rank: Option[String], running: Running): Unit = {
+    val (state, head) = (Keys.of(source.content, id), task.headOf(id))
+    val saved         = store.get(Set(state, head))
+    val delivery      = for {
+      row     <- saved.get(state) if !saved.contains(head)
+      content <- Content.in(row.text)
+      place    = content.rank.orElse(rank).getOrElse(Ranks.ofState(running.time, id))
+      batch    = Records.batch.encode(Batch(running.time, Vector.empty, Some(Before(place, content.json))))
+    } yield Write
+      .change(state, row.version, content.copy(rank = Some(place)).text) ++ task.delivery(id, Keys.entry(row.version + 1), Vector(batch)) ++
+      Write(put = if (content.rank.isEmpty) Map(Key(Keys.instances(aggregate), place) -> id) else Map.empty)
+    running.proceed()
+    if (delivery.forall(_.saveTo(store))) foldAll(id, running) else fillAll(id, rank, running)
+  }
+
+  @tailrec def foldAll(id: String, running: Running): Unit = {
+    val turn = task.peek(store, id, Task.Most, running)
+    if (turn.entries.nonEmpty && !(finish(turn) && turn.isLast)) foldAll(id, running)
+  }
 
   private def changeAdditions(saved: Map[Key, Row])(change: List[Addition] => List[Addition]): Write = {
     val last = saved.get(additions)
@@ -79,7 +103,7 @@ final private[runtime] class Rebuild(store: Store, view: Formats.View[?, ?], sou
     )
   }
 
-  private def keyOf(pass: String): Key = Key(Keys.tasks(List("rebuild", view.versionName, aggregate, pass)), Keys.join(aggregate))
+  private def keyOf(pass: String): Key = Key(Keys.tasks("rebuild" :: task.names ::: List(pass)), Keys.join(aggregate))
 
   private def firstProgress: Option[PassProgress] = store.get(Set(first)).get(first).map(row => Records.pass.decode(row.text))
 

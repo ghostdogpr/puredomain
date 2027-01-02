@@ -5,7 +5,6 @@ import java.util.concurrent.TimeUnit.SECONDS
 
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
-import scala.util.chaining.*
 
 import com.augustnagro.magnum.{sql, SqlLiteral, Transactor}
 import com.zaxxer.hikari.metrics.IMetricsTracker
@@ -186,24 +185,10 @@ class PostgresTablesConcurrencySpec  extends ConcurrencySpec with PostgresTables
 class PostgresTablesTransactionsSpec extends TransactionsSpec with PostgresTables
 class PostgresTablesRebuildSpec      extends RebuildSpec with PostgresTables
 class PostgresTablesFillSpec         extends FillSpec with PostgresTables
+class PostgresTablesIndexSpec        extends IndexSpec with PostgresTables
 class PostgresTablesDeletionSpec     extends DeletionSpec with PostgresTables
 
 class PostgresTablesSpec extends TablesSpec with PostgresTables {
-  test("a fill covers many rows once, when several runtimes start it after one that crashed in the middle, and new rows come before them") {
-    val stores = { val first = newStore(); first :: List.fill(2)(first.node()) }
-    val income = Model(Bill)(Income)
-    val bills  = (1 to 110).map(n => sql"(${s"guest $n"}, 1, 1, $n)").reduce((bills, bill) => sql"$bills, $bill")
-    execute(sql"INSERT INTO bills (guest, items, paid, number) VALUES $bills")
-    crashAfter(105, stores.head)(Runtime(income, stores.head))
-    val older  = Runtime(Restaurant, stores.head.node()).tap(_.close())
-    (1 to 5).foreach(n => older.send(Bill(s"new $n", Bill.Command.Pay(1))): Unit)
-    val nodes  = runTogether(stores.tail.map(store => () => Runtime(income, store)))
-    useRuntimes(nodes*) {
-      eventually(filled(nodes.head.read(Income("all"))), Some(115))
-      assertEquals(nodes.head.read(Income.oldest(4)).values.map(_(0)).filter(_ != "all"), Vector("guest 1", "guest 2", "guest 3"))
-    }
-  }
-
   test("a write that breaks a constraint that is checked at the commit changes nothing") {
     val bank = Runtime(Bank, newStore())
     useRuntimes(bank) {

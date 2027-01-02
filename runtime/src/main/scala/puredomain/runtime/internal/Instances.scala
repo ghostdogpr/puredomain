@@ -10,8 +10,8 @@ import scala.collection.immutable.SeqMap
 import scala.concurrent.duration.*
 import scala.util.{Failure, Success, Try}
 
-import puredomain.{Decider, Request, Step}
-import puredomain.internal.Call
+import puredomain.{Decider, Page, Request, Step}
+import puredomain.internal.{Call, PageRequest, StateIndex}
 import puredomain.runtime.{Formats, Store, StoreFailure}
 import puredomain.runtime.Store.{Key, Row, Schedule}
 import puredomain.runtime.internal.Cache.Instance
@@ -59,7 +59,16 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
       firing.delivery(id, Keys.next(clock()), deadlines.map(Records.deadline.encode), Schedule.Wake(Task.delay(due - clock())))
     }
 
-  def tasks: List[Task] = firing :: folds.map(_.task) ++ jobs.map(_.task)
+  private val indexes = formats.indexes.map(new Index(_, store, formats))
+
+  private val instances = Keys.instances(name)
+
+  private def listingsOf(rank: String, state: => aggregate.State): Set[Key] =
+    indexes.flatMap(_.keyIn(state, rank)).toSet + Key(instances, rank)
+
+  def rebuilds: List[Rebuild] = indexes.map(_.rebuild)
+
+  def tasks: List[Task] = firing :: folds.map(_.task) ++ indexes.map(_.task) ++ jobs.map(_.task)
 
   def keyOf(id: String): Key = Keys.of(formats.content, id)
 
@@ -113,6 +122,18 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
 
   def state(id: aggregate.Id): aggregate.State = readLatest(encode(id)).state
 
+  def read[A](page: PageRequest[?], at: Option[StateIndex.Place[?]], line: (aggregate.Id, aggregate.State) -> A): Page[A] = {
+    val group = at.map { place =>
+      indexes.iterator.flatMap(_.open(place)).nextOption().getOrElse {
+        throw new IllegalArgumentException(s"$name has a queryAllBy that isn't the whole value of a val, so it has no index.")
+      }
+    }
+    Pages.read(store, group.fold(instances)(_.name), formats.content, page) { (rank, content) =>
+      val state = formats.state.decode(content.json)
+      Option.when(group.forall(_.has(state) && content.rank.contains(rank)))(line(formats.id.decode(content.id), state))
+    }
+  }
+
   def delete(id: aggregate.Id): Unit = {
     val text = encode(id)
     queues.run(Set(keyOf(text)))(deleteAll(text))
@@ -129,7 +150,9 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
     val saved   = readState(id, guardOf(id))
     val version = saved.get(key).fold(0L)(_.version)
     val recent  = additions.get.tasks
-    folds.foreach(view => if (recent.exists(_.task == view.task.names)) view.fillAll(id, None, deleting) else view.foldAll(id, deleting))
+    folds.foreach(view =>
+      if (recent.exists(_.task == view.task.names)) view.rebuild.fillAll(id, None, deleting) else view.rebuild.foldAll(id, deleting)
+    )
     val firings = firing.peek(store, id, Task.All, deleting)
     // Take over jobs before deleting their outcomes so a late sender cannot leave an orphaned outcome.
     val claims  = jobs.map(_.task.peek(store, id, Task.All, deleting)).map(turn => if (turn.entries.isEmpty) Some(turn) else turn.takeOver(lease))
@@ -140,8 +163,11 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
       val outcomes    = outcomesOf(id) ++ policyJobs.flatMap(letters.outcomesOf)
       val content     =
         if (formats.evolution.isEmpty) {
-          val rank = saved.get(key).flatMap(row => Content.in(row.text)).flatMap(_.rank)
-          Write(remove = rank.map(Key(Keys.instances(name), _)).toSet)
+          val listings = for {
+            content <- saved.get(key).flatMap(row => Content.in(row.text))
+            rank    <- content.rank
+          } yield listingsOf(rank, formats.state.decode(content.json))
+          Write(remove = listings.getOrElse(Set.empty))
         } else {
           val history  = Keys.history(name, id)
           val first    = store.list(history, None, isReversed = false, limit = 1).headOption.fold(version + 1)((at, _) => Keys.versionIn(at))
@@ -335,8 +361,11 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
         case (text, event) if event.flatMap(event => Decider.attempt(matches(event))).getOrElse(true) => text
       }
 
-      // A removed view may leave its addition behind indefinitely.
-      val recent = additions.get.tasks.filter(one => folds.exists(_.task.names == one.task) || now.toEpochMilli - one.time < 2.hours.toMillis)
+      // A removed view or index may leave its addition behind indefinitely.
+      val recent = additions.get.tasks.filter { one =>
+        !indexes.exists(_.task.names == one.task) &&
+          (folds.exists(_.task.names == one.task) || now.toEpochMilli - one.time < 2.hours.toMillis)
+      }
 
       val deliveries =
         // New views need every change to distinguish new instances from existing ones.
@@ -352,7 +381,7 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
       val content    =
         if (formats.evolution.isEmpty)
           Write.change(key, version, Content(Some(rank), at, formats.state.encode(state)).text) ++
-            Write(put = if (first.rank.isEmpty) Map(Key(Keys.instances(name), rank) -> at) else Map.empty)
+            Write.move(first.rank.fold(Set.empty)(listingsOf(_, first.state)), listingsOf(rank, state), at)
         else append(at, version, batch)
       Write.all(content :: plans :: deliveries)
     }

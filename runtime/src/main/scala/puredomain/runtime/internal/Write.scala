@@ -24,5 +24,7 @@ private[runtime] object Write {
 
   def all(writes: Iterable[Write]): Write = writes.foldLeft(Nothing)(_ ++ _)
 
+  def move(from: Set[Key], to: Set[Key], text: String): Write = Write(put = (to -- from).map(_ -> text).toMap, remove = from -- to)
+
   def change(key: Key, version: Long, text: String): Write = Write(expect = Map(key -> version), put = Map(key -> text))
 }

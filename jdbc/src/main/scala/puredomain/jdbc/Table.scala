@@ -19,7 +19,7 @@ abstract class Table[I, V] private (
 ) {
 
   /**
-    * `ids` lists all existing rows in the order a view should use when filling from this aggregate.
+    * `ids` lists all existing rows in an order that commands don't change. Lists and view fills use this order.
     */
   def this(aggregate: StateKeeper { type Id = I; type State = V }, ids: DbCon ?-> Vector[I])(using id: Json[I], state: Json[V]) =
     this(Table.partOf[I, V](Keys.nameOf(aggregate), () => aggregate.initial, connection => ids(using connection)), id, state)
@@ -30,6 +30,11 @@ abstract class Table[I, V] private (
     * Returns exactly the state or the value that `write` was last given for `id`.
     */
   def read(id: I)(using DbCon): Option[V]
+
+  /**
+    * Reads one or more rows, omitting missing ids. Override this method to read a page with one query.
+    */
+  def readAll(ids: Vector[I])(using DbCon): Map[I, V] = ids.flatMap(id => read(id).map(id -> _)).toMap
 
   /**
     * Replaces the state or the value of `id`. It runs in the transaction that saves the command or the view.
@@ -48,16 +53,13 @@ object Table {
   final private[jdbc] class Part[I, V](
     val main: String,
     val instances: Option[String],
-    val pages: Option[String],
     val initial: () -> V,
     val ids: DbCon -> Vector[I]
   )
 
   private def partOf[I, V](aggregate: String, initial: () -> V, ids: DbCon -> Vector[I]): Part[I, V] =
-    new Part(Keys.contents(aggregate), Some(Keys.instances(aggregate)), None, initial, ids)
+    new Part(Keys.contents(aggregate), Some(Keys.instances(aggregate)), initial, ids)
 
-  private def partOf[I, V](view: View[I, V]): Part[I, V] = {
-    val name = Keys.versionOf(view)
-    new Part(Keys.values(name), None, Some(Keys.pages(name, None).init), () => view.initial, _ => Vector.empty)
-  }
+  private def partOf[I, V](view: View[I, V]): Part[I, V] =
+    new Part(Keys.values(Keys.versionOf(view)), None, () => view.initial, _ => Vector.empty)
 }

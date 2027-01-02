@@ -22,7 +22,7 @@ Yes. Use a [transaction](./transactions.md) to change several instances together
 
 ## Does `send` wait for policies and views?
 
-In an application, `send` waits for the command's changes to be saved. Policies and views run in the background. Right after checkout, a [query](./aggregates.md#queries) sees the order, but the customer's list of orders may still be catching up.
+In an application, `send` waits for the command's changes to be saved. Policies and views run in the background. Right after checkout, the order appears in the [customer's list](./aggregates.md#listing-instances), but payment can still be pending.
 
 In tests, [`TestRuntime.send`](./test-runtime.md#following-a-command-through-the-model) finishes all work due now before returning.
 

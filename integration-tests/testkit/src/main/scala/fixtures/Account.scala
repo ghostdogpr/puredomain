@@ -47,6 +47,8 @@ object Account extends Aggregate[AccountId, Unit] {
   def statement(account: Id): Query[Nothing, String] = query(account) {
     s"${id.value}: ${state.balance}"
   }
+
+  val all = queryAll(state.balance)
 }
 
 val Bank = Model(Account)

@@ -30,8 +30,8 @@ abstract class RebuildSpec extends RuntimeSuite {
     store.before = { case Call.Take => gate.pass() }
     val after         = Runtime(First, store)
     useRuntimes(before, after) {
-      assertEquals(intercept[RebuildInProgress](after.read(Earnings("ann"))).view, "Earnings")
-      assertEquals(intercept[RebuildInProgress](after.read(Earnings.newest(1))).view, "Earnings")
+      assertEquals(intercept[RebuildInProgress](after.read(Earnings("ann"))).name, "Earnings")
+      assertEquals(intercept[RebuildInProgress](after.read(Earnings.newest(1))).name, "Earnings")
       gate.open()
       eventually(filled(after.read(Earnings("ann"))), Some((1 to 101).sum))
       assertEquals(after.read(Earnings("bob")), 6)

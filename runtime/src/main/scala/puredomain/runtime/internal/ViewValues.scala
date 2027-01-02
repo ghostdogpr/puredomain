@@ -2,13 +2,11 @@ package puredomain.runtime.internal
 
 import java.time.Instant
 
-import scala.annotation.tailrec
-
 import puredomain.{EventId, Page, View}
 import puredomain.internal.{First, PageRequest}
 import puredomain.runtime.{Formats, RebuildInProgress, Store}
 import puredomain.runtime.Store.{Key, Row}
-import puredomain.runtime.internal.Records.{Batch, Before, Content}
+import puredomain.runtime.internal.Records.Content
 
 // Commit view changes and task progress together so each event is folded once.
 final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store: Store, queues: Queues) {
@@ -25,15 +23,11 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
     valueIn(store.get(Set(at)).get(at).flatMap(row => Content.in(row.text)))
   }
 
-  def read[B](page: PageRequest[?, B], group: Option[First[K]], entry: (K, A) -> B): Page[B] = {
+  def read[B](page: PageRequest[?], group: Option[First[K]], entry: (K, A) -> B): Page[B] = {
     checkFilled()
-    val size  = page.count.max(0).min(Int.MaxValue - 1)
-    val all   = store.list(Keys.pages(name, group.map(encodeFirst)), page.after.filter(Ranks.isRank), page.isNewestFirst, size + 1)
-    val lines = all.take(size)
-    Page(
-      lines.flatMap((_, row) => Content.in(row.text)).map(line => entry(formats.key.decode(line.id), formats.value.decode(line.json))),
-      lines.lastOption.filter(_ => all.sizeIs > size).map(_._1)
-    )
+    Pages.read(store, Keys.pages(name, group.map(encodeFirst)), Keys.values(name), page) { (_, content) =>
+      Some(entry(formats.key.decode(content.id), formats.value.decode(content.json)))
+    }
   }
 
   private def encodeFirst(first: First[K]): String = Keys.ascii(formats.group.encode(first))
@@ -52,34 +46,11 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
         text => Records.batch.decode(text).time
       )((turn, _) => finish(turn): Unit)
 
-    fillers ::= new Rebuild(store, formats, source, task, fills.nonEmpty)((id, rank, lease) =>
-      if (history.isEmpty) fillAll(id, Some(rank), lease) else foldAll(id, lease)
-    )
+    val rebuild: Rebuild = new Rebuild(store, name, source, task, unfilled = Option.when(fills.isEmpty)(formats.name))(finish)
+    fillers ::= rebuild
 
     // An event only has its id once it is saved.
     def matches(event: (I, Ev), time: Instant): Boolean = folds.exists(_(event)(EventId(time, "")).isDefined)
-
-    // If there are no entries, add one with the state needed for the fill. Rewriting the state forces nodes with
-    // cached copies to learn about the new view on their next write.
-    @tailrec def fillAll(id: String, rank: Option[String], running: Running): Unit = {
-      val (state, head) = (stateOf(id), task.headOf(id))
-      val saved         = store.get(Set(state, head))
-      val delivery      = for {
-        row     <- saved.get(state) if !saved.contains(head)
-        content <- Content.in(row.text)
-        place    = content.rank.orElse(rank).getOrElse(Ranks.ofState(running.time, id))
-        batch    = Records.batch.encode(Batch(running.time, Vector.empty, Some(Before(place, content.json))))
-      } yield Write
-        .change(state, row.version, content.copy(rank = Some(place)).text) ++ task.delivery(id, Keys.entry(row.version + 1), Vector(batch)) ++
-        Write(put = if (content.rank.isEmpty) Map(Key(Keys.instances(source.name), place) -> id) else Map.empty)
-      running.proceed()
-      if (delivery.forall(_.saveTo(store))) foldAll(id, running) else fillAll(id, rank, running)
-    }
-
-    @tailrec def foldAll(id: String, running: Running): Unit = {
-      val turn = task.peek(store, id, Task.Most, running)
-      if (turn.entries.nonEmpty && !(finish(turn) && turn.isLast)) foldAll(id, running)
-    }
 
     // Serialize local changes to the same key to avoid conflicts within this runtime.
     private def finish(turn: Task.Turn): Boolean = {
@@ -116,8 +87,6 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
       val changes: Vector[(K, A -> A)] = matches.nextOption().getOrElse(Vector.empty)
       changes.map((key, change) => new Change(key, rankOf(encodeKey(key)), change))
     }
-
-    private def stateOf(id: String): Key = Keys.of(source.content, id)
   }
 
   // The earliest rank determines the key's position even if events arrive out of order.
@@ -136,12 +105,8 @@ final private[runtime] class ViewValues[K, A](formats: Formats.View[K, A], store
       val rank    = (all.map(_.rank) ++ old).min
       val groups  = all.headOption.flatMap(one => formats.first(one.key)).map(first => Keys.pages(name, Some(encodeFirst(first))))
       val pages   = Keys.pages(name, None) :: groups.toList
-      val text    = Content(Some(rank), key, json).text
-      Write.change(row, before.fold(0L)(_.version), text) ++
-        Write(
-          put = pages.map(Key(_, rank) -> text).toMap,
-          remove = old.filter(_ != rank).toSet.flatMap(old => pages.map(Key(_, old)))
-        )
+      val moves   = Write.move(old.toSet.flatMap(rank => pages.map(Key(_, rank))), pages.map(Key(_, rank)).toSet, row.id)
+      Write.change(row, before.fold(0L)(_.version), Content(Some(rank), key, json).text) ++ moves
     })
   }
 

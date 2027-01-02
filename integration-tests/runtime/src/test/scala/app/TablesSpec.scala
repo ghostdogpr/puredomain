@@ -1,7 +1,7 @@
 package app
 
 import java.util.concurrent.TimeUnit.SECONDS
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicReference}
 import javax.sql.DataSource
 
 import scala.util.chaining.*
@@ -11,7 +11,7 @@ import com.github.plokhotnyuk.jsoniter_scala.core.JsonValueCodec
 import com.github.plokhotnyuk.jsoniter_scala.macros.{CodecMakerConfig, JsonCodecMaker}
 import fixtures.*
 
-import puredomain.Model
+import puredomain.{Model, Page}
 import puredomain.jdbc.Table
 import puredomain.runtime.*
 
@@ -332,6 +332,205 @@ abstract class TablesSpec extends RuntimeSuite with Tables {
         before.send(Bill("eve", Bill.Command.Pay(1))): Unit
         eventually(after.read(Visits("eve")), List("had 1 items and paid 4", "paid 1"))
       }
+    }
+  }
+
+  private def addBills(guests: String*): Unit = {
+    val bills = guests.zipWithIndex.map((guest, i) => sql"($guest, 1, 1, ${i + 1})").reduce((bills, bill) => sql"$bills, $bill")
+    execute(sql"INSERT INTO bills (guest, items, paid, number) VALUES $bills")
+  }
+
+  private def guestsOf(read: Option[String] => Page[(String, Int)]): List[String] =
+    Iterator
+      .unfold(Option(read(None)))(_.map(page => (page.values.map(_(0)), page.next.map(next => read(Some(next))))))
+      .take(10)
+      .flatten
+      .toList
+
+  private def oldest(node: Runtime[Restaurant.type]) = guestsOf(after => node.query(Bill.all.oldest(2, after)))
+  private def newest(node: Runtime[Restaurant.type]) = guestsOf(after => node.query(Bill.all.newest(2, after)))
+
+  test("the rows that the application had before are listed before all the other instances, in the order of the ids, until a command changes them") {
+    val node = Runtime.withClock(nextTick)(Restaurant, newStore())
+    addBills("eve", "dan", "cat", "bob", "ann")
+    useRuntimes(node) {
+      assertEquals(node.query(Bill.all.oldest(2)).values, Vector("eve" -> 1, "dan" -> 1))
+      List("new", "dan").foreach(guest => node.send(Bill(guest, Bill.Command.Pay(1))): Unit)
+      node.delete(Bill, "cat")
+      assertEquals(oldest(node), List("eve", "bob", "ann", "new", "dan"))
+      assertEquals(newest(node), oldest(node).reverse)
+    }
+  }
+
+  test("a list by key that is added to an aggregate has the rows that the application had before, in the order of the ids") {
+    val store = newStore()
+    addBills("eve", "dan", "cat")
+    val node  = Runtime(IndexSpec.Newer.Restaurant, store)
+    useRuntimes(node) {
+      val guests = List("eve", "dan", "cat")
+      eventually(filled(node.query(IndexSpec.Newer.Bill.ofPaid(1).oldest(10)).values.map(_(0)).toList), Some(guests))
+    }
+  }
+
+  test("the next page follows the last row of the one before, even if a command has changed this row or added one before it") {
+    val node                                                  = Runtime(Restaurant, newStore())
+    def next(page: Page[(String, Int)])                       = node.query(Bill.all.oldest(1, after = page.next))
+    def pay(guest: String)                                    = node.send(Bill(guest, Bill.Command.Pay(1))): Unit
+    def assertGuest(page: Page[(String, Int)], guest: String) = assertEquals(page.values.map(_(0)), Vector(guest))
+    addBills("eve", "dan", "cat", "bob", "ann")
+    useRuntimes(node) {
+      val first  = node.query(Bill.all.oldest(1))
+      assertGuest(first, "eve")
+      pay("eve")
+      val second = next(first)
+      assertGuest(second, "dan")
+      pay("new")
+      val third  = next(second)
+      assertGuest(third, "cat")
+      val fourth = next(third)
+      assertGuest(fourth, "bob")
+      assertGuest(next(fourth), "ann")
+    }
+  }
+
+  test("a page skips no row after the last row of the one before is deleted, even if the other rows have moved") {
+    newStore(): Unit
+    execute(sql"INSERT INTO accounts (id, balance, open) VALUES ('b', 1, true), ('c', 1, true), ('d', 1, true), ('e', 1, true), ('f', 1, true)")
+    val bank                                                        = Runtime(Bank, openStore(pool, List(AccountTableWithDelete)))
+    def assertIds(page: Page[(AccountId, Int)], ids: String*): Unit = assertEquals(page.values.map(_(0).value), ids.toVector)
+    useRuntimes(bank) {
+      val last  = bank.query(Account.all.newest(1))
+      assertIds(last, "f")
+      bank.delete(Account, AccountId("f"))
+      Abort(bank.send(Account(AccountId("a"), Deposit(1)))): Unit
+      assertIds(bank.query(Account.all.newest(4, after = last.next)), "e", "d", "c", "b")
+      val first = bank.query(Account.all.oldest(2))
+      assertIds(first, "b", "c")
+      first.values.foreach((id, _) => bank.delete(Account, id))
+      assertIds(bank.query(Account.all.oldest(3, after = first.next)), "d", "e", "a")
+    }
+  }
+
+  test("the next page follows a row that a fill has saved and that is then deleted, and has the rows that the fill hasn't reached") {
+    val store                                                    = newStore()
+    def assertGuests(page: Page[(String, Int)], guests: String*) = assertEquals(page.values.map(_(0)), guests.toVector)
+    addBills("zoe", "yan", "xia", "wes", "eve", "dan", "cat", "bob", "ann")
+    // The fill saves the fifth row before the fifth fold fails.
+    crashAfter(4, store)(Runtime(Model(Bill)(Visits), store))
+    val node                                                     = Runtime(Restaurant, store.node()).tap(_.close())
+    val first                                                    = node.query(Bill.all.oldest(6))
+    assertGuests(first, "zoe", "yan", "xia", "wes", "eve", "dan")
+    node.delete(Bill, "dan")
+    assertGuests(node.query(Bill.all.oldest(2, after = first.next)), "cat", "bob")
+    val last                                                     = node.query(Bill.all.newest(2))
+    assertGuests(last, "ann", "bob")
+    node.delete(Bill, "bob")
+    assertGuests(node.query(Bill.all.newest(10, after = last.next)), "cat", "eve", "wes", "xia", "yan", "zoe")
+    assertEquals(guestsOf(after => node.query(Bill.all.newest(1, after))), List("ann", "cat", "eve", "wes", "xia", "yan", "zoe"))
+  }
+
+  test("the rows that a fill has saved and those that it hasn't reached stay in the order of the ids, and the view has the same order") {
+    val store = newStore()
+    addBills("eve", "dan", "cat", "bob", "ann")
+    crashAfter(2, store)(Runtime(Model(Bill)(Visits), store))
+    val node  = Runtime.withClock(nextTick)(Restaurant, store.node()).tap(_.close())
+    assertEquals(oldest(node), List("eve", "dan", "cat", "bob", "ann"))
+    List("new", "fay").foreach(guest => node.send(Bill(guest, Bill.Command.Pay(1))): Unit)
+    assertEquals(oldest(node), List("eve", "dan", "cat", "bob", "ann", "new", "fay"))
+    assertEquals(newest(node), oldest(node).reverse)
+    val diner = Runtime(Model(Bill)(Visits), store.node())
+    useRuntimes(diner)(eventually(filled(diner.read(Visits.oldest(10)).values.map(_(0)).toList), Some(oldest(node))))
+    assertEquals(newest(node), oldest(node).reverse)
+  }
+
+  test("the newest instances are listed without the ids of the table while the store has enough of them") {
+    object WithoutIds extends Table(Account, ids = throw new IllegalStateException("the ids are read")) {
+      export AccountTable.{read, write}
+    }
+    newStore(): Unit
+    val bank = Runtime.withClock(nextTick)(Bank, openStore(pool, List(WithoutIds)))
+    useRuntimes(bank) {
+      List("alice", "bob").foreach(id => Abort(bank.send(Account(AccountId(id), Deposit(1)))): Unit)
+      assertEquals(bank.query(Account.all.newest(1)).values, Vector(AccountId("bob") -> 1))
+      intercept[StoreFailure](bank.query(Account.all.newest(2))): Unit
+    }
+  }
+
+  test("a page reads the ids of the table until the store has saved all its rows") {
+    val reads = new AtomicInteger
+    object WithIds extends Table(Account, ids = { reads.incrementAndGet(): Unit; Vector(alice) }) {
+      export AccountTable.{read, write}
+    }
+    newStore(): Unit
+    execute(sql"INSERT INTO accounts (id, balance, open) VALUES ('alice', 1, true)")
+    val bank = Runtime.withClock(nextTick)(Bank, openStore(pool, List(WithIds)))
+    useRuntimes(bank) {
+      assertEquals(bank.query(Account.all.oldest(10)).values, Vector(alice -> 1))
+      deposit(bank, 1): Unit
+      assertEquals(bank.query(Account.all.newest(10)).values, Vector(alice -> 2))
+      assertEquals(reads.get, 2)
+      val bob = AccountId("bob")
+      Abort(bank.send(Account(bob, Deposit(1)))): Unit
+      assertEquals(bank.query(Account.all.oldest(10)).values, Vector(alice -> 2, bob -> 1))
+      assertEquals(bank.query(Account.all.newest(10)).values, Vector(bob -> 1, alice -> 2))
+      assertEquals(reads.get, 2)
+    }
+  }
+
+  test("a table that overrides `readAll` reads a page with one call, and gives the same page as the default") {
+    val calls = new AtomicReference(List.empty[Set[AccountId]])
+    object AtOnce extends AccountTable {
+      override def readAll(ids: Vector[AccountId])(using DbCon): Map[AccountId, Account.State] = {
+        calls.updateAndGet(ids.toSet :: _): Unit
+        val list = ids.map(id => sql"${id.value}").reduce((a, b) => sql"$a, $b")
+        sql"SELECT id, balance, open FROM accounts WHERE id IN ($list)"
+          .query[(String, Int, Boolean)]
+          .run()
+          .map((id, balance, open) => AccountId(id) -> Account.State(balance, open))
+          .toMap
+      }
+    }
+    val bank = Runtime(Bank, newStore())
+    val other = Runtime(Bank, openStore(pool, List(AtOnce)))
+    execute(sql"INSERT INTO accounts (id, balance, open) VALUES ('alice', 1, true), ('bob', 5, true)")
+    useRuntimes(bank, other) {
+      deposit(bank, 1): Unit
+      val page = other.query(Account.all.oldest(10))
+      assertEquals(page.values, Vector(AccountId("bob") -> 5, alice -> 2))
+      assertEquals(calls.get, List(Set(alice, AccountId("bob"))))
+      assertEquals(bank.query(Account.all.oldest(10)), page)
+    }
+  }
+
+  test("a fill covers many rows once, when several runtimes start it after one that crashed in the middle, and new rows come before them") {
+    val stores = { val first = newStore(); first :: List.fill(2)(first.node()) }
+    val income = Model(Bill)(Income)
+    addBills((1 to 110).map(n => s"guest $n")*)
+    crashAfter(105, stores.head)(Runtime(income, stores.head))
+    val older  = Runtime(Restaurant, stores.head.node()).tap(_.close())
+    (1 to 5).foreach(n => older.send(Bill(s"new $n", Bill.Command.Pay(1))): Unit)
+    val nodes  = runTogether(stores.tail.map(store => () => Runtime(income, store)))
+    useRuntimes(nodes*) {
+      eventually(filled(nodes.head.read(Income("all"))), Some(115))
+      assertEquals(nodes.head.read(Income.oldest(4)).values.map(_(0)).filter(_ != "all"), Vector("guest 1", "guest 2", "guest 3"))
+    }
+  }
+
+  test("a fill covers the remaining rows even if the last row of a page is deleted and a new one comes before it") {
+    val store   = newStore()
+    addBills((1 to 101).map(n => s"guest $n")*)
+    val isFirst = new AtomicBoolean(true)
+    store.before = {
+      case WatchedStore.Call.List if store.calls { case WatchedStore.Call.Finish(_) => } >= 100 && isFirst.getAndSet(false) =>
+        val other = Runtime(Restaurant, store.node()).tap(_.close())
+        other.delete(Bill, "guest 2")
+        execute(sql"DELETE FROM bills WHERE guest = 'guest 2'")
+        other.send(Bill("new", Bill.Command.Pay(1))): Unit
+    }
+    val diner   = Runtime(Model(Bill)(Visits), store)
+    useRuntimes(diner) {
+      eventually(filled(diner.read(Visits("guest 1"))), Some(List("had 1 items and paid 1")))
+      assert(!isFirst.get)
     }
   }
 

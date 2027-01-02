@@ -42,24 +42,23 @@ The runtime saves the changes and pending work together. The receipt confirms th
 
 ## What happens after checkout?
 
-Two parts of the shop react to `Placed` in the background.
+A [policy](./policies.md) takes action in the background. On `Placed`, `Fulfillment` asks inventory to reserve the items. If it succeeds, it calls the bank through `Payments`, a **capability** the application implements.
 
-- A [view](./views.md) keeps data ready for a particular lookup. `Orders` adds the order to the customer's list.
-- A [policy](./policies.md) takes action. `Fulfillment` asks inventory to reserve the items. If it succeeds, it calls the bank through `Payments`, a **capability** the application implements.
+For Ann, the policy records payment. For Bob, it cancels the order because the tea is out of stock. A [query](./aggregates.md#queries) reads the current status of one order without changing it.
 
-For Ann, the policy records payment. For Bob, it cancels the order because the tea is out of stock. A [query](./aggregates.md#queries) reads the current status of one order without changing it. The customer's list can take a moment to catch up.
+A [view](./views.md) keeps data ready for a particular lookup. `Sales` counts boxes reserved and sold as it receives events from `Inventory`.
 
 ## How the parts fit together
 
-A **model** lists the parts that run together. The shop lists its aggregates first, then the views and policies that receive their events. `Delivery` tracks an order through a [state machine](./state-machines.md), and `Sales` counts the items sold.
+A **model** lists the parts that run together. The shop lists its aggregates first, then the views and policies that receive their events. `Delivery` tracks an order through a [state machine](./state-machines.md).
 
 ```scala
-val Shop = Model(Inventory, Order, Delivery)(Sales, Orders, Fulfillment)
+val Shop = Model(Inventory, Order, Delivery)(Sales, Fulfillment)
 ```
 
-`Shop.mermaid` generates this diagram as [Mermaid](https://mermaid.js.org) text. Follow the arrows out of `Order` to see who receives its events, then out of `Fulfillment` to see what it can call.
+`Shop.mermaid` generates this diagram as [Mermaid](https://mermaid.js.org) text. Follow the arrow out of `Order` to see who receives its events, then the arrows out of `Fulfillment` to see what it can call.
 
-<img src="./images/shop.svg" width="562" style="margin: 1.5rem auto" alt="Inventory sends events to Sales. Order sends events to Orders and Fulfillment. Delivery also sends events to Fulfillment, which can send commands to all three aggregates and call Payments." />
+<img src="./images/shop.svg" width="562" style="margin: 1.5rem auto" alt="Inventory sends events to Sales. Order and Delivery send events to Fulfillment, which can send commands to all three aggregates and call Payments." />
 
 You can start with a single aggregate, such as `Model(Order)`. Scala's safe mode helps keep database calls and other side effects out of the rules.
 

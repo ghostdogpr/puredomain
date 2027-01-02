@@ -22,7 +22,7 @@ The same override works for all aggregates, transactions, views and policies. It
 
 Plan a migration before changing storage formats. `Aggregate` and `StateMachine` store the latest state. `EventSourced` stores the history and the latest [snapshot](./event-sourcing.md#snapshots) under separate keys.
 
-Within an aggregate or view, the runtime looks up an instance id or view key by its **exact JSON text**. Adding a field to `Sku` can change the key for tea, even if the field is optional and the new code can decode old values.
+The runtime looks up instance ids, `queryAllBy` keys and view keys by their **exact JSON text**. Adding a field to `Sku` can change the key for tea, even if the field is optional and the new code can decode old values.
 
 Equal keys must produce identical text. The derived codecs can't guarantee that for `Set`, `Map`, `BigDecimal`, `Double` or `Float`. For example, two equal sets can list their elements in different orders. If an id or key contains one of these types, give it a stable encoding and test it.
 
@@ -82,6 +82,14 @@ Plan the rollout so that every server can **read and preserve** the new data bef
 Test this in both directions. Have the new version load an old order. Then have the oldest version you plan to run alongside it update a new order, and check that the message survives.
 
 ## Background work during a rollout
+
+### Lists by key
+
+Raise `version` when you change how [`queryAllBy`](./aggregates.md#listing-instances) computes or encodes its key. Never reuse a version. Changing only the body needs no new version.
+
+Adding or renaming the `val` or raising its version builds the list from existing instances. Reads throw [`RebuildInProgress`](./runtime.md#handling-failures) until the first pass finishes.
+
+Stop old servers within an hour. Their changes can take a moment to appear. An instance they were creating when the build started can be missing until the second pass an hour later.
 
 ### Views
 

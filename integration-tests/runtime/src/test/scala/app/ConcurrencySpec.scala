@@ -9,6 +9,7 @@ import scala.util.chaining.*
 import fixtures.*
 import fixtures.Account.Command
 
+import puredomain.Page
 import puredomain.runtime.*
 
 abstract class ConcurrencySpec extends RuntimeSuite {
@@ -68,6 +69,19 @@ abstract class ConcurrencySpec extends RuntimeSuite {
     }
   }
 
+  test("a view writes the place of a key in its pages once, and not each time its value changes") {
+    val store   = newStore()
+    val loyalty = Runtime(RebuildSpec.First, store)
+    useRuntimes(loyalty) {
+      for (total <- 1 to 2) {
+        loyalty.send(Points("ann", Points.Command.Earn(1))): Unit
+        eventually(loyalty.read(Earnings("ann")), total)
+      }
+      assertEquals(store.keysOfWrites.count(_.exists(WatchedStore.isOf(_, "view page"))), 1)
+      assertEquals(loyalty.read(Earnings.newest(10)).values, Vector("ann" -> 2))
+    }
+  }
+
   test("commands that several runtimes decide at the same time on one instance are each applied") {
     val store  = newStore()
     val stores = List.fill(4)(store.node())
@@ -104,6 +118,17 @@ abstract class ConcurrencySpec extends RuntimeSuite {
       assertEquals(b.query(Account.balance(alice)), 15)
       deposit(a, 20): Unit
       assertEquals(Abort(b.send(Account(alice, Command.Withdraw(30)), id = "1")), Right(5))
+    }
+  }
+
+  test("a page of the instances of an aggregate has what every runtime saved before") {
+    val store  = newStore()
+    val (a, b) = (Runtime(Bank, store.node()), Runtime(Bank, store.node()))
+    useRuntimes(a, b) {
+      deposit(a, 1): Unit
+      assertEquals(b.query(Account.all.newest(10)), Page(Vector(alice -> 1), None))
+      deposit(a, 2): Unit
+      assertEquals(b.query(Account.all.newest(10)), Page(Vector(alice -> 3), None))
     }
   }
 

@@ -3,7 +3,7 @@ package app
 import java.io.IOException
 import java.util.concurrent.{CountDownLatch, CyclicBarrier, FutureTask}
 import java.util.concurrent.TimeUnit.{NANOSECONDS, SECONDS}
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong}
 
 import scala.annotation.tailrec
 import scala.concurrent.{Await, ExecutionContext, Future}
@@ -16,6 +16,10 @@ abstract class RuntimeSuite extends munit.FunSuite with Stores {
   import WatchedStore.Call
 
   protected val longLease: FiniteDuration = 1.minute
+
+  // Saves in the same millisecond sort by id hash.
+  private val ticks              = new AtomicLong
+  protected def nextTick(): Long = ticks.incrementAndGet()
 
   protected def useRuntimes[R <: AutoCloseable, A](runtimes: R*)(body: => A): A = Using.Manager { use =>
     runtimes.foreach(use(_))

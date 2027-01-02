@@ -3,8 +3,8 @@ package puredomain.runtime.internal
 import scala.annotation.tailrec
 import scala.concurrent.duration.*
 
-import puredomain.{Decider, Model, Page, Query, Request, Subscriber, Transaction, View}
-import puredomain.internal.{Handler, Members, PageRequest}
+import puredomain.{Decider, Model, Page, Query, Request, StateKeeper, Subscriber, Transaction, View}
+import puredomain.internal.{Handler, Members, PageRequest, StateListing, ViewListing}
 import puredomain.runtime.{DeadLetter, Formats, Store}
 import puredomain.runtime.Store.Key
 
@@ -44,7 +44,7 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
     new Transactions[one.transaction.type](one.transaction)(store, one, this, queues, clock)
 
   // Validate all rebuilds before starting any. A started rebuild cannot be refused.
-  private val rebuilds = values.flatMap(_.rebuilds)
+  private val rebuilds = values.flatMap(_.rebuilds) ++ instances.flatMap(_.rebuilds)
   private val refusals = rebuilds.flatMap(_.refusal)
   if (refusals.nonEmpty) throw new IllegalArgumentException(refusals.mkString("\n"))
   rebuilds.foreach(_.start(clock()))
@@ -81,9 +81,14 @@ final private[puredomain] class Engine[G <: Handler, W <: Subscriber](
 
   def read(entry: View.Entry[View[?, ?]]): entry.view.Value = valuesOf(entry.view).read(entry.key)
 
-  def read[A](page: PageRequest[View[?, ?], A]): Page[A] = {
+  def read[A](page: PageRequest[ViewListing[View[?, ?], A]]): Page[A] = {
     val listing = page.listing
     valuesOf(listing.view).read(page, listing.group, listing.line)
+  }
+
+  def query[A](page: PageRequest[StateListing[StateKeeper, A]]): Page[A] = {
+    val listing = page.listing
+    instancesOf(listing.aggregate).read(page, listing.at, listing.line)
   }
 
   def lag(part: Decider | Subscriber): FiniteDuration = store.lag(tasksOf(part).flatMap(_.lagGroups).toSet)
