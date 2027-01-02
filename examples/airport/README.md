@@ -78,18 +78,18 @@ Stop the server while flights are open and start it again: the flights go on fro
 
 Start with [`Flight`](domain/src/main/scala/airport/Flight.scala), the state machine of a flight, and [`Cabin`](domain/src/main/scala/airport/Cabin.scala), its seats and its standby list. [`Schedule`](domain/src/main/scala/airport/Schedule.scala) plans the flights, [`WeatherWatch`](domain/src/main/scala/airport/Weather.scala) asks for the weather, [`Announcements`](domain/src/main/scala/airport/Announcements.scala) tells the passengers, and [`Departures`](domain/src/main/scala/airport/Departures.scala) is the board. [`BlackbirdAir`](domain/src/main/scala/airport/BlackbirdAir.scala) puts them together.
 
-The [stories](domain/src/test/scala/airport/AirportStories.scala) run these rules with a clock that the test moves. [`Flight.check()`](domain/src/test/scala/airport/AirportRules.scala) goes through every state of a small flight and checks the [invariants](domain/src/main/scala/airport/Flight.scala#L159-L177), such as "two passengers never have the same seat".
+The [stories](domain/src/test/scala/airport/AirportStories.scala) run these rules with a clock that the test moves. [`Flight.check()`](domain/src/test/scala/airport/AirportRules.scala) goes through every state of a small flight and checks the [invariants](domain/src/main/scala/airport/Flight.scala#L160-L178), such as "two passengers never have the same seat".
 
 The [server](app/src/main/scala/airport/app) has the HTTP endpoints, the simulated passengers, and the calls to the weather and notification services.
 
 ## What the service would need without PureDomain
 
-- **Two passengers want the last seat.** One [rule](domain/src/main/scala/airport/Flight.scala#L84) refuses the second one. Without PureDomain, this check and the write need a lock, a unique constraint, or a version of the row and a new attempt after a conflict.
-- **A gate closes by itself.** The flight [schedules it](domain/src/main/scala/airport/Flight.scala#L121) when boarding starts. Without PureDomain, it needs a table of jobs that is written in the same transaction, and a process that runs them.
-- **A flight is delayed when its boarding is already scheduled.** The flight [schedules the new time](domain/src/main/scala/airport/Flight.scala#L110), and a [rule](domain/src/main/scala/airport/Flight.scala#L118) refuses the old one. Without PureDomain, the old job has to be found and cancelled, or checked when it runs.
+- **Two passengers want the last seat.** One [rule](domain/src/main/scala/airport/Flight.scala#L85) refuses the second one. Without PureDomain, this check and the write need a lock, a unique constraint, or a version of the row and a new attempt after a conflict.
+- **A gate closes by itself.** The flight [schedules it](domain/src/main/scala/airport/Flight.scala#L122) when boarding starts. Without PureDomain, it needs a table of jobs that is written in the same transaction, and a process that runs them.
+- **A flight is delayed when its boarding is already scheduled.** The flight [schedules the new time](domain/src/main/scala/airport/Flight.scala#L111), and a [rule](domain/src/main/scala/airport/Flight.scala#L119) refuses the old one. Without PureDomain, the old job has to be found and cancelled, or checked when it runs.
 - **The weather service is down.** The policy [says how many times to try](domain/src/main/scala/airport/Weather.scala#L33), and passengers can book in the meantime. After the last attempt, the flight leaves on time. Without PureDomain, it needs a queue, with a count of the attempts and the time of the next one.
 - **A notification is sent again after a failure.** Each passenger's message has [the same key](app/src/main/scala/airport/app/PushService.scala#L14) each time, so the notification service delivers it once. Without PureDomain, this key has to be made once and kept with the message.
-- **The server restarts.** Nothing in the domain is about it: a flight is [saved with what it has scheduled](domain/src/main/scala/airport/Flight.scala#L76-L78) and the messages that it has to send. Without PureDomain, it needs a table for these messages, an outbox, and code that finds what was left undone.
+- **The server restarts.** Nothing in the domain is about it: a flight is [saved with what it has scheduled](domain/src/main/scala/airport/Flight.scala#L77-L79) and the messages that it has to send. Without PureDomain, it needs a table for these messages, an outbox, and code that finds what was left undone.
 
 ## Credits
 

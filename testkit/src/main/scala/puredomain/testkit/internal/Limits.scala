@@ -6,7 +6,7 @@ import scala.annotation.tailrec
 import scala.collection.mutable
 import scala.util.{Failure, Success}
 
-import puredomain.{Decider, Step}
+import puredomain.Decider
 import puredomain.internal.Call
 
 final class Limits(val values: Map[Place, List[BigInt]], val problem: Option[Explorer.Problem])
@@ -17,6 +17,10 @@ object Limits {
   private val maxTries  = 8000
   private val maxTexts  = 101
   private val maxSends  = 800000
+  private val maxExits  = 4096
+
+  // The states of the search may already have them.
+  private val firstTexts = Coverage.Each.texts.size
 
   // A limit is the lower of two neighbouring values with different outcomes.
   def of(aggregate: Decider)(
@@ -31,11 +35,13 @@ object Limits {
     type Send     = (command: Command, call: Call[aggregate.Context, aggregate.Id])
     type Visit    = (state: State, trace: List[(Send, State)])
     type Search   = (template: Template[Command], number: Number, limits: List[BigInt])
-    type Sequence = Int => Option[(Command, aggregate.Context)]
+    type Sequence = (kind: (Class[?], String), send: Int -> Option[(Command, aggregate.Context)])
     val calls          = contexts.map(context => new Call(context.value, id, Instant.EPOCH))
     val initial: Visit = (aggregate.initial, Nil)
+    val decide         = Runner.of(aggregate)
     var problem        = Option.empty[Explorer.Problem]
     var sends          = 0
+    val exits          = mutable.HashMap.empty[(Class[?], String), Int].withDefaultValue(0)
 
     def show(send: Send): String = Explorer.show(send.call.context, send.command)
 
@@ -52,30 +58,31 @@ object Limits {
 
     // Returns nothing if the command is rejected, and no state if it breaks a rule or throws.
     def run(from: Visit, send: Send): Option[Option[State]] =
-      Decider.attempt(aggregate.run(from.state, send.call)(aggregate.request(id, send.command).decision.decide)) match {
-        case Failure(error)  =>
+      decide(from.state, aggregate.request(id, send.command), send.call).map {
+        case Failure(error) =>
           report(from, s"fails with $error", Some(error), show(send))
-          Some(None)
-        case Success(result) =>
-          Option.when(result.outcome.isRight) {
-            val broken = aggregate.brokenInvariants(Right(new Step(from.state, send.command, result.events, result.after, send.call)))
-            broken.foreach(b => report(from, s"breaks ${b.rules}", b.cause, s"${show(send)} → ${result.after}"))
-            Option.when(broken.isEmpty)(result.after)
-          }
+          None
+        case Success(step)  =>
+          val broken = aggregate.brokenInvariants(Right(step))
+          broken.foreach(b => report(from, s"breaks ${b.rules}", b.cause, s"${show(send)} → ${step.after}"))
+          Option.when(broken.isEmpty)(step.after)
       }
 
+    def follow(from: Visit, send: Send): Option[Visit] = run(from, send).flatten.map(after => (after, (send, after) :: from.trace))
+
+    def sendsOf(commands: List[Template[Command]]): List[Send] = commands.flatMap(command => calls.map((command.value, _)))
+
     def reach(commands: List[Template[Command]]): List[Visit] = {
+      val sends   = sendsOf(commands)
       val states  = mutable.LinkedHashMap(initial.state -> initial)
       val pending = mutable.Queue(initial)
       while (pending.nonEmpty && states.size < maxStates) {
         val from = pending.dequeue()
         for {
-          command <- commands
-          call    <- calls
-          after   <- run(from, (command.value, call)).flatten
-        } if (states.size < maxStates && !states.contains(after)) {
-          val visit: Visit = (after, ((command.value, call), after) :: from.trace)
-          states(after) = visit
+          send  <- sends
+          visit <- follow(from, send)
+        } if (states.size < maxStates && !states.contains(visit.state)) {
+          states(visit.state) = visit
           pending.enqueue(visit)
         }
       }
@@ -129,17 +136,26 @@ object Limits {
 
     def textsAt(texts: List[Place], n: BigInt): Place => Option[BigInt] = place => Option.when(texts.contains(place))(n)
 
-    // The states of the search may already have the first texts.
+    val others = sendsOf(templates)
+
+    // A rule may only be checked by another command, such as one that closes a batch of items. Each kind of command has its
+    // own budget, so that one without a limit doesn't use all of it.
+    def exit(kind: (Class[?], String), from: Visit): Unit =
+      others.iterator.take(maxExits - exits(kind)).takeWhile(_ => isShorter(from)).foreach { send =>
+        exits(kind) += 1
+        run(from, send): Unit
+      }
+
     @tailrec def repeat(sequence: Sequence, from: Visit, n: Int): Unit =
       if (n < maxTexts && sends < maxSends && isShorter(from)) {
         sends += 1
         val next = for {
-          (command, context) <- sequence(n)
-          send                = (command, new Call(context, id, Instant.EPOCH))
-          after              <- run(from, send).flatten
-          if after != from.state
-        } yield (after, (send, after) :: from.trace)
-        if (next.nonEmpty || n < Template.sampleTexts) repeat(sequence, next.getOrElse(from), n + 1)
+          (command, context) <- sequence.send(n)
+          visit              <- follow(from, (command, new Call(context, id, Instant.EPOCH)))
+          if visit.state != from.state
+        } yield visit
+        if (n >= firstTexts) next.foreach(exit(sequence.kind, _))
+        if (next.nonEmpty || n < firstTexts) repeat(sequence, next.getOrElse(from), n + 1)
       }
 
     val numbers   = for {
@@ -157,8 +173,8 @@ object Limits {
       inContext <- variations(context.texts)
       if inCommand.nonEmpty || inContext.nonEmpty
       sequence   = (n: Int) => command.make(textsAt(inCommand, n)).flatMap(c => context.make(textsAt(inContext, n)).map((c, _)))
-      send      <- sequence(Template.sampleTexts)
-    } yield (sequence, send)).distinctBy(_._2).map(_._1)
+      send      <- sequence(firstTexts)
+    } yield ((Explorer.kindOf(command.value), sequence), send)).distinctBy(_._2).map(_._1)
     if (sequences.nonEmpty)
       for {
         visit    <- reach(commands)

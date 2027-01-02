@@ -69,8 +69,8 @@ object Sample {
   private def constants[A](values: List[A]): List[Template[A]] = values.flatMap(value => Template(Nil)(_ => Some(value)))
 
   private def text[A](from: BigInt -> A): Sample[A] = {
-    val texts = List.range(0, Template.sampleTexts).flatMap(n => Template(Nil, List(Nil))(values => Some(from(values(Nil).getOrElse(n)))))
-    new Sample(from(0), (_, _) => texts, texts)
+    def texts(coverage: Coverage) = coverage.texts.flatMap(n => Template(Nil, List(Nil))(values => Some(from(values(Nil).getOrElse(n)))))
+    new Sample(from(0), (coverage, _) => texts(coverage), texts(Coverage.Each))
   }
 
   private def letters(n: BigInt): String = if (n < 0) "" else s"${letters(n / 26 - 1)}${('a' + (n % 26).toInt).toChar}"
@@ -102,4 +102,13 @@ object Sample {
 
   @publicInBinary private[testkit] def emptyOr[A, B](sample: Sample[A], empty: B)(wrap: A -> B): Sample[B] =
     sum(Sample(empty), List(new Sample(wrap(sample.first), sample.choose(_, _).map(_.map(wrap)), sample.templates.map(_.map(wrap)))))
+
+  // One element twice, near the start because later samples only appear with few values of the other fields. Rules often
+  // refuse the first element, such as an order line with a quantity of zero, so it is the second one if there is one.
+  @publicInBinary private[testkit] def collection[A, B](sample: Sample[A])(from: List[A] -> B): Sample[B] = {
+    val base  = emptyOr(sample, from(Nil))(a => from(List(a)))
+    val again = sample.values.lift(1).getOrElse(sample.first)
+    val twice = constants(List(from(List(again, again))).filterNot(_ == from(List(again))))
+    new Sample(base.first, (coverage, others) => base.choose(coverage, others).patch(3, twice, 0), base.templates)
+  }
 }

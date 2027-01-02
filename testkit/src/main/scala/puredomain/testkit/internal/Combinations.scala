@@ -4,10 +4,14 @@ import scala.collection.mutable
 import scala.util.Random
 
 // The values of any `size` fields of a case class appear together at least once.
-enum Coverage(val size: Int) {
-  case Each  extends Coverage(1)
-  case Pairs extends Coverage(2)
-  case All   extends Coverage(Int.MaxValue)
+final case class Coverage(size: Int, texts: List[Int])
+
+object Coverage {
+  val Each: Coverage         = Coverage(1, List(0, 1))
+  val Pairs: Coverage        = Coverage(2, List(0, 1, 2))
+  // The text -1 is empty.
+  val All: Coverage          = Coverage(Int.MaxValue, List(0, 1, 2, 3, -1))
+  val values: List[Coverage] = List(Each, Pairs, All)
 }
 
 object Combinations {
