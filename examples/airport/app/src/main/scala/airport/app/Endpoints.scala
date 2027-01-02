@@ -2,6 +2,7 @@ package airport.app
 
 import airport.*
 import airport.Flight.{Error, State}
+import com.github.plokhotnyuk.jsoniter_scala.core.JsonValueCodec
 import sttp.model.StatusCode
 import sttp.tapir.*
 import sttp.tapir.json.jsoniter.jsonBody
@@ -11,19 +12,22 @@ import puredomain.runtime.IdReuse
 object Endpoints {
   import Body.given
 
-  val failure: EndpointOutput[String] = jsonBody[Body.Failure].map(_.error)(Body.Failure(_))
+  // Tapir only needs a schema to document a body, and this API has no documentation.
+  private def json[A: JsonValueCodec]: EndpointIO.Body[String, A] = jsonBody(using summon, Schema.any)
+
+  val failure: EndpointOutput[String] = json[Body.Failure].map(_.error)(Body.Failure(_))
 
   // A real airline would find the passenger from a session or a token.
   private val passenger = header[String]("Passenger").map(Passenger(_))(_.name)
   private val key       = header[String]("Idempotency-Key")
   private val number    = path[Int].map(FlightNumber(_))(_.value)
   private val api       = endpoint.in("api").errorOut(statusCode.and(failure))
-  private val route     = api.in("flights" / number).in(passenger).out(jsonBody[Body.Flight])
+  private val route     = api.in("flights" / number).in(passenger).out(json[Body.Flight])
 
-  val board         = api.get.in("board").out(jsonBody[Body.Board])
-  val notifications = api.get.in("notifications").in(passenger).out(jsonBody[Vector[Body.Notification]])
+  val board         = api.get.in("board").out(json[Body.Board])
+  val notifications = api.get.in("notifications").in(passenger).out(json[Vector[Body.Notification]])
   val flight        = route.get
-  val book          = route.post.in("booking").in(key).in(jsonBody[Seat])
+  val book          = route.post.in("booking").in(key).in(json[Seat])
   val giveUp        = route.delete.in("booking").in(key)
   val joinStandby   = route.post.in("standby").in(key)
   val boardFlight   = route.post.in("boarding").in(key)

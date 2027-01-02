@@ -6,7 +6,6 @@ import java.time.format.DateTimeFormatter
 import airport.*
 import com.github.plokhotnyuk.jsoniter_scala.core.JsonValueCodec
 import com.github.plokhotnyuk.jsoniter_scala.macros.{CodecMakerConfig, ConfiguredJsonValueCodec, JsonCodecMaker}
-import sttp.tapir.Schema
 
 object Body {
   final case class Departure(
@@ -71,7 +70,4 @@ object Body {
   def name(seat: Seat): String = s"${seat.row}${seat.letter}"
 
   private val clock = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.of("Europe/Lisbon"))
-
-  // Tapir documents bodies with their schemas, and this API has no documentation.
-  given [A] => Schema[A] = Schema.any
 }

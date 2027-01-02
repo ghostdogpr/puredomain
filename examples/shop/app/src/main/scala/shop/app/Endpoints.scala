@@ -1,5 +1,6 @@
 package shop.app
 
+import com.github.plokhotnyuk.jsoniter_scala.core.JsonValueCodec
 import shop.*
 import sttp.model.StatusCode
 import sttp.tapir.*
@@ -10,7 +11,10 @@ import puredomain.runtime.IdReuse
 object Endpoints {
   import Body.{nameOf, given}
 
-  val failure: EndpointOutput[String] = jsonBody[Body.Failure].map(_.error)(Body.Failure(_))
+  // Tapir only needs a schema to document a body, and this API has no documentation.
+  private def json[A: JsonValueCodec]: EndpointIO.Body[String, A] = jsonBody(using summon, Schema.any)
+
+  val failure: EndpointOutput[String] = json[Body.Failure].map(_.error)(Body.Failure(_))
 
   // A real shop would find the customer from a session or a token.
   private val route = endpoint.in(header[String]("Customer").map(Customer(_))(_.name)).errorOut(statusCode.and(failure))
@@ -24,13 +28,13 @@ object Endpoints {
     case customer: Customer => customer
   }
 
-  val restock  = route.post.in("items" / path[String] / "restock").in(jsonBody[Body.Restock]).out(jsonBody[Body.Item])
-  val item     = route.get.in("items" / path[String]).out(jsonBody[Body.Item])
-  val sales    = route.get.in("items" / path[String] / "sales").out(jsonBody[Sales.Item])
-  val addItem  = route.post.in("orders" / order / "items").in(jsonBody[Body.AddItem]).out(jsonBody[Body.Line])
-  val checkOut = route.post.in("orders" / order / "checkout").in(header[String]("Idempotency-Key")).out(jsonBody[Body.Receipt])
-  val summary  = route.get.in("orders" / order).out(jsonBody[Body.Summary])
-  val deliver  = userRoute.patch.in("orders" / order / "delivery").in(jsonBody[Body.Delivery]).out(statusCode(StatusCode.NoContent))
+  val restock  = route.post.in("items" / path[String] / "restock").in(json[Body.Restock]).out(json[Body.Item])
+  val item     = route.get.in("items" / path[String]).out(json[Body.Item])
+  val sales    = route.get.in("items" / path[String] / "sales").out(json[Sales.Item])
+  val addItem  = route.post.in("orders" / order / "items").in(json[Body.AddItem]).out(json[Body.Line])
+  val checkOut = route.post.in("orders" / order / "checkout").in(header[String]("Idempotency-Key")).out(json[Body.Receipt])
+  val summary  = route.get.in("orders" / order).out(json[Body.Summary])
+  val deliver  = userRoute.patch.in("orders" / order / "delivery").in(json[Body.Delivery]).out(statusCode(StatusCode.NoContent))
 
   final case class UnknownItem(sku: String)
   final case class UnknownOrder(order: OrderId)
