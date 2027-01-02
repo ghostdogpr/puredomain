@@ -15,7 +15,6 @@ final class Template[+A] private (
 }
 
 object Template {
-  val sampleTexts             = 2
   private val maxCombinations = 256
 
   def apply[A](numbers: List[Number], texts: List[Place] = Nil)(make: (Place => Option[BigInt]) -> Option[A]): Option[Template[A]] =

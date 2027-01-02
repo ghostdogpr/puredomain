@@ -72,10 +72,11 @@ object Flight extends StateMachine[FlightNumber, User] {
     case Unannounced                     => {
       case Announce(plan, seats) =>
         mustBeTower
-        emit(Event.Announced(plan, seats.size))
+        val cabin = Cabin(seats.distinct)
+        emit(Event.Announced(plan, cabin.free.size))
         schedule(plan.weatherCheck)(RequestWeather)
         schedule(plan.boarding)(StartBoarding)
-        Open(plan, Cabin(seats))
+        Open(plan, cabin)
     }
     case Open(plan, cabin)               => {
       case Book(seat)                                                         =>

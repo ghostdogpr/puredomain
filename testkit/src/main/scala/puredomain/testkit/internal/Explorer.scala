@@ -11,11 +11,8 @@ import scala.jdk.CollectionConverters.*
 import scala.quoted.*
 import scala.util.{boundary, Failure, Success}
 
-import purelogic.{Abort, Reader, Writer}
-
-import puredomain.{Decider, Model, Request, Step}
-import puredomain.internal.{Call, Deadline}
-import puredomain.internal.Members
+import puredomain.{Decider, Model, Request}
+import puredomain.internal.{Call, Members}
 import puredomain.testkit.{explore, Exploration, Sample}
 
 // Breadth-first search finds a shortest failing sequence within each search.
@@ -55,11 +52,11 @@ object Explorer {
     }
 
     def finish(walks: List[Walk]): Exploration = {
-      val names      = machine.iterator.flatMap(m => walks.iterator.flatMap(_.seen.states.map(m.stateName))).toSet
+      val names      = machine.iterator.flatMap(m => walks.iterator.flatMap(_.seen.paths.iterator.map(path => m.stateName(path.state)))).toSet
       val missing    = machine.toList.flatMap(_.graph.states.filterNot(names)).map(s => s"state $s") ++
         moves.filter(missed.contains).map((from, by, to) => s"$from --$by--> $to") ++ kinds.filter(missed.contains).map(_._2).distinct
       val never      = if (missing.isEmpty) "" else missing.mkString(s" Never ${if (machine.isEmpty) "accepted" else "reached"}: ", ", ", ".")
-      val size       = walks.tails.collect { case walk :: others => walk.seen.states.count(state => !others.exists(_.seen.contains(state))) }.sum
+      val size       = walks.tails.collect { case walk :: others => walk.seen.paths.count(path => !others.exists(_.seen.contains(path))) }.sum
       val depth      = plural(walks.map(_.depth).maxOption.getOrElse(0), "command")
       val isComplete = walks.forall(_.isComplete)
       val end        = if (isComplete) s". No new states after $depth" else s" within $depth"
@@ -76,91 +73,75 @@ object Explorer {
 
       def show(send: Int): String = Explorer.show(sends(send)._2.context, sends(send)._1.command)
 
+      // This path and the ones before it, except the initial state.
+      def back(path: Path[aggregate.State]): Iterator[Path[aggregate.State]] =
+        Iterator.iterate(path)(path => seen.paths((path.order / sends.length).toInt)).takeWhile(_.order >= 0)
+
       def problem(what: String, cause: Option[Throwable], from: Path[aggregate.State], last: String): () -> Problem =
-        () => Problem(what, cause, from.steps.map(path => s"${show((path.order % sends.length).toInt)} → ${path.state}") :+ last)
+        () => Problem(what, cause, back(from).map(path => s"${show((path.order % sends.length).toInt)} → ${path.state}").toList.reverse :+ last)
 
-      // Reuse decision inputs and writers because allocating them costs more than most decisions.
-      def follow(from: Path[aggregate.State], start: Long): Either[() -> Problem, List[Path[aggregate.State]]] = boundary {
-        val firsts    = mutable.ListBuffer.empty[Path[aggregate.State]]
-        var send      = 0
-        var current   = from.state
-        val state     = new purelogic.State[aggregate.State] {
-          def get                               = current
-          def set(value: aggregate.State): Unit = current = value
-        }
-        val abort     = new Abort[Any] { def fail(e: Any): Nothing = throw rejection }
-        val call      = new Reader[Call[aggregate.Context, aggregate.Id]] { def read = sends(send)._2 }
-        val events    = new Log[aggregate.Event]
-        val deadlines = new Log[Deadline[aggregate.AnyCommand]]
-
+      def follow(index: Int): Either[() -> Problem, List[Path[aggregate.State]]] = boundary {
+        val from   = seen.paths(index)
+        val start  = index.toLong * sends.length
+        val run    = Runner.of(aggregate)
+        val firsts = mutable.ListBuffer.empty[Path[aggregate.State]]
+        var send   = 0
         while (send < sends.length) {
-          val request = sends(send)._1
-          current = from.state
-          events.clear
-          deadlines.clear
-          Decider.attempt(request.decision.decide(using state, abort, call, events, deadlines)) match {
-            case Failure(error) if error eq rejection => ()
-            case Failure(error)                       => boundary.break(Left(problem(s"fails with $error", Some(error), from, show(send))))
-            case Success(_)                           =>
-              val after = current
+          val (request, call) = sends(send)
+          run(from.state, request, call) match {
+            case None                 => ()
+            case Some(Failure(error)) => boundary.break(Left(problem(s"fails with $error", Some(error), from, show(send))))
+            case Some(Success(step))  =>
               if (!missed.isEmpty) {
-                val move = machine.fold(cases(send))(m => (m.stateName(from.state), m.commandName(request.command), m.stateName(after)))
+                val move = machine.fold(cases(send))(m => (m.stateName(from.state), m.commandName(request.command), m.stateName(step.after)))
                 // `remove` can lock even when there is nothing to remove.
                 if (missed.contains(move)) missed.remove(move): Unit
               }
-              val first = seen.add(after, from, start + send)
+              val first = seen.add(step.after, start + send)
               firsts ++= first
               aggregate
-                .brokenInvariants(
-                  Right(new Step(from.state, request.command, events.snapshot, after, call.read)),
-                  if (first.isEmpty) onSteps else invariants
-                )
-                .foreach(broken => boundary.break(Left(problem(s"breaks ${broken.rules}", broken.cause, from, s"${show(send)} → $after"))))
+                .brokenInvariants(Right(step), if (first.isEmpty) onSteps else invariants)
+                .foreach(broken => boundary.break(Left(problem(s"breaks ${broken.rules}", broken.cause, from, s"${show(send)} → ${step.after}"))))
           }
           send += 1
         }
         Right(firsts.toList)
       }
 
-      var frontier            = Vector(seen.root)
-      var order               = 0L
-      var depth               = 0
-      def isComplete: Boolean = seen.size <= limit
-      while (frontier.nonEmpty && isComplete) {
-        val next = Vector.newBuilder[Path[aggregate.State]]
-        var done = 0
-        while (done < frontier.size && isComplete) {
-          // Use smaller batches near the limit to bound overshoot. A fixed batch policy keeps reports reproducible
-          // across machines.
-          val batch   = (limit - seen.size).max(limit / 100).min(maxBatch)
-          val paths   = frontier.slice(done, done + (batch / sends.length).max(1))
-          val start   = order
-          done += paths.size
-          order += paths.size.toLong * sends.length
-          val results = inParallel(paths.size)(i => follow(paths(i), start + i.toLong * sends.length))
-          results.collectFirst { case Left(problem) => problem }.foreach(problem => fail(problem()))
-          next ++= seen.keep(results.map(_.getOrElse(Nil)))
-        }
-        frontier = next.result()
-        if (frontier.nonEmpty) depth += 1
+      var done                = 0
+      // The end of the paths with the same number of commands.
+      var end                 = 0
+      def isComplete: Boolean = seen.paths.size <= limit
+      while (done < seen.paths.size && isComplete) {
+        if (done == end) end = seen.paths.size
+        // Use smaller batches near the limit to bound overshoot. A fixed batch policy keeps reports reproducible
+        // across machines.
+        val batch = (limit - seen.paths.size).max(limit / 100).min(maxBatch)
+        val next  = (done + (batch / sends.length).max(1)).min(end)
+        seen.keep(inParallel(done, next)(follow).flatMap(_.fold(problem => fail(problem()), identity)))
+        done = next
       }
-      (seen, depth, isComplete)
+      (seen, seen.paths.lastOption.fold(0)(back(_).size), isComplete)
     }
 
     aggregate.brokenInvariants(Left(initial)).foreach(broken => fail(Problem(s"breaks ${broken.rules}", broken.cause, Nil)))
-    val callers = Coverage.values.toList.map(coverage => (coverage, contexts.choose(coverage, _ => Nil)))
-    val limits  = Limits.of(aggregate)(id, commands.templates, callers.flatMap(_._2).distinctBy(_.value), contexts.templates, fail)
-    val sends   = callers.map { (coverage, contexts) =>
+    def callers(coverage: Coverage, texts: List[Int]) = contexts.choose(coverage.copy(texts = texts), _ => Nil)
+    // The search for limits tries other texts itself.
+    val senders                                       = Coverage.values.flatMap(callers(_, Coverage.Each.texts)).distinctBy(_.value)
+    val limits                                        = Limits.of(aggregate)(id, commands.templates, senders, contexts.templates, fail)
+    val sends                                         = Coverage.values.map { coverage =>
+      // A caller whose name is empty would multiply the states.
+      val contexts = callers(coverage, coverage.texts.filter(_ >= 0))
       for {
         command <- commands.choose(coverage, limits.values.getOrElse(_, Nil)).map(_.value).distinct
         context <- contexts
       } yield (command, context.value)
     }
-    val steps   = sends.zip(Nil :: sends).collect { case (step, before) if step.toSet != before.toSet => step }
-    val walks   = steps.zipWithIndex.foldLeft(List.empty[Walk]) {
+    val steps                                         = sends.zip(Nil :: sends).collect { case (step, before) if step.toSet != before.toSet => step }
+    val walks                                         = steps.zipWithIndex.foldLeft(List.empty[Walk]) {
       case (walks, (step, i)) =>
         val requests = step.map((command, context) => (aggregate.request(id, command), new Call(context, id, Instant.EPOCH)))
-        walk(requests.toArray, ((maxStates - walks.map(_.seen.size).sum) / (steps.size - i)).max(1)) :: walks
+        walk(requests.toArray, ((maxStates - walks.map(_.seen.paths.size).sum) / (steps.size - i)).max(1)) :: walks
     }
     limits.problem.foreach(fail)
     finish(walks)
@@ -169,66 +150,56 @@ object Explorer {
   final case class Problem(what: String, cause: Option[Throwable], commands: List[String])
 
   // Two groups of commands can each have a case of the same name.
-  private def kindOf(command: Any): (Class[?], String) = command match {
+  def kindOf(command: Any): (Class[?], String) = command match {
     case command: Product => (command.getClass, command.productPrefix)
     case command          => (command.getClass, Model.nameOf(command.getClass))
   }
 
   def show(context: Any, command: Any): String = s"${Some(context).filterNot(_ == ()).fold("")(c => s"$c: ")}$command"
 
-  // The final command's order identifies the path and the command. Each path doubles as a hash bucket entry to save
-  // space across millions of states.
-  final private class Path[S](val state: S, val parent: Path[S], val order: Long, val hash: Int) {
+  // The order of the final command gives the command and the path before it. Each path doubles as a hash bucket entry
+  // to save space across millions of states.
+  final private class Path[S](val state: S, val order: Long, val hash: Int) {
     var next: Path[S] = null
-    // Whether a path of a lower order leads to the same state. It is only read once all the threads are done.
-    var isReplaced    = false
-
-    def steps: List[Path[S]] = List.unfold(this)(path => Option.when(path.parent != null)((path, path.parent))).reverse
   }
 
   // The lowest command order wins regardless of thread scheduling. Keep each path's own state because equal maps can
   // iterate differently.
   final private class Paths[S](initial: S) {
-    val root          = new Path[S](initial, null, -1, initial.hashCode)
+    val paths         = mutable.ArrayBuffer.empty[Path[S]]
     private var table = new AtomicReferenceArray[Path[S]](1 << 16)
-    private var count = 1
-    table.set(bucket(root.hash), root)
+    keep(add(initial, -1))
 
-    def size: Int = count
+    def contains(path: Path[S]): Boolean = first(path) != null
 
-    def contains(state: S): Boolean = entries(bucket(state.hashCode)).exists(path => path.hash == state.hashCode && path.state == state)
-
-    def states: Iterator[S] = Iterator.range(0, table.length).flatMap(entries).filterNot(_.isReplaced).map(_.state)
-
-    def add(state: S, parent: Path[S], order: Long): Option[Path[S]] = {
+    def add(state: S, order: Long): Option[Path[S]] = {
       val hash  = state.hashCode
       val index = bucket(hash)
 
       @tailrec def tryAdd(): Option[Path[S]] = {
         val head  = table.get(index)
         // The last one added is the first in the bucket, and has the lowest order.
-        var known = head
-        while (known != null && (known.hash != hash || known.state != state)) known = known.next
+        val known = find(head, state, hash)
         if (known != null && known.order < order) None
         else {
-          val path = new Path(state, parent, order, hash)
+          val path = new Path(state, order, hash)
           path.next = head
-          if (table.compareAndSet(index, head, path)) {
-            if (known != null) known.isReplaced = true
-            Some(path)
-          } else tryAdd()
+          if (table.compareAndSet(index, head, path)) Some(path) else tryAdd()
         }
       }
       tryAdd()
     }
 
-    // Resize only after all writers finish and count only paths that survived replacement.
-    def keep(added: IndexedSeq[List[Path[S]]]): Vector[Path[S]] = {
-      val kept = inParallel(added.size)(i => added(i).filterNot(_.isReplaced)).iterator.flatten.toVector
-      count += kept.size
-      while (count >= table.length) grow()
-      kept
+    // Resize only after all writers finish and keep only the first path to each state.
+    def keep(added: IterableOnce[Path[S]]): Unit = {
+      paths ++= added.iterator.filter(path => first(path) eq path)
+      while (paths.size >= table.length) grow()
     }
+
+    private def first(path: Path[S]): Path[S] = find(table.get(bucket(path.hash)), path.state, path.hash)
+
+    @tailrec private def find(path: Path[S], state: S, hash: Int): Path[S] =
+      if (path == null || (path.hash == hash && path.state == state)) path else find(path.next, state, hash)
 
     // Each bucket is split into two that no other bucket goes to, so the threads don't write to the same one.
     private def grow(): Unit = {
@@ -238,7 +209,7 @@ object Explorer {
         var path = old.get(index)
         while (path != null) {
           val next = path.next
-          if (!path.isReplaced) {
+          if (!contains(path)) {
             path.next = table.get(bucket(path.hash))
             table.set(bucket(path.hash), path)
           }
@@ -247,27 +218,11 @@ object Explorer {
       }
     }
 
-    private def entries(index: Int): Iterator[Path[S]] = Iterator.iterate(table.get(index))(_.next).takeWhile(_ != null)
-    private def bucket(hash: Int): Int                 = (hash ^ (hash >>> 16)) & (table.length - 1)
+    private def bucket(hash: Int): Int = (hash ^ (hash >>> 16)) & (table.length - 1)
   }
 
-  // Exploration ignores rejection details and can reject millions of commands, so reuse the same throwable.
-  private val rejection: Throwable =
-    try boundary.break(())(using new boundary.Label[Unit])
-    catch { case break: boundary.Break[?] => break }
-
-  final private class Log[A] extends Writer[A] {
-    type Snapshot = Vector[A]
-    private var entries                          = Vector.empty[A]
-    def write(a: A): Unit                        = entries = entries :+ a
-    def writeAll(values: IterableOnce[A]^): Unit = entries = entries ++ values
-    def clear: Unit                              = entries = Vector.empty
-    def snapshot: Vector[A]                      = entries
-    def rollback(to: Vector[A]): Unit            = entries = to
-  }
-
-  private def inParallel[A](size: Int)(f: Int => A): IndexedSeq[A] =
-    IntStream.range(0, size).parallel.mapToObj(f(_)).toList.asScala.toIndexedSeq
+  private def inParallel[A](start: Int, end: Int)(f: Int => A): IndexedSeq[A] =
+    if (end - start == 1) Vector(f(start)) else IntStream.range(start, end).parallel.mapToObj(f(_)).toList.asScala.toIndexedSeq
 
   private def plural(n: Int, what: String): String = if (n == 1) s"1 $what" else s"$n ${what}s"
 

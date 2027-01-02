@@ -197,11 +197,12 @@ class ExplorationSpec extends munit.FunSuite {
     assertEquals(
       Crate.explore().failure,
       Some(
-        """|Crate a breaks "a crate holds at most 100 items" after 3 commands:
+        """|Crate a breaks "a crate holds at most 100 items" after 4 commands:
            |     State(Map(),Set())
-           |  1. Add(a,00000000-0000-0000-0000-000000000001,50) → State(Map(a -> 50),Set(00000000-0000-0000-0000-000000000001))
-           |  2. Add(b,00000000-0000-0000-0000-000000000002,50) → State(Map(a -> 50, b -> 50),Set(00000000-0000-0000-0000-000000000001, 00000000-0000-0000-0000-000000000002))
-           |  3. Add(c,00000000-0000-0000-0000-000000000003,50) → State(Map(a -> 50, b -> 50, c -> 50),Set(00000000-0000-0000-0000-000000000001, 00000000-0000-0000-0000-000000000002, 00000000-0000-0000-0000-000000000003))""".stripMargin
+           |  1. Add(a,00000000-0000-0000-0000-000000000001,30) → State(Map(a -> 30),Set(00000000-0000-0000-0000-000000000001))
+           |  2. Add(b,00000000-0000-0000-0000-000000000002,30) → State(Map(a -> 30, b -> 30),Set(00000000-0000-0000-0000-000000000001, 00000000-0000-0000-0000-000000000002))
+           |  3. Add(c,00000000-0000-0000-0000-000000000003,30) → State(Map(a -> 30, b -> 30, c -> 30),Set(00000000-0000-0000-0000-000000000001, 00000000-0000-0000-0000-000000000002, 00000000-0000-0000-0000-000000000003))
+           |  4. Add(d,00000000-0000-0000-0000-000000000004,30) → State(Map(a -> 30, b -> 30, c -> 30, d -> 30),Set(00000000-0000-0000-0000-000000000001, 00000000-0000-0000-0000-000000000002, 00000000-0000-0000-0000-000000000003, 00000000-0000-0000-0000-000000000004))""".stripMargin
       )
     )
   }
@@ -218,6 +219,59 @@ class ExplorationSpec extends munit.FunSuite {
            |  4. Student(b,a,0,true,false): Enroll → State(a,3,true,Set(a, b))
            |  5. Student(c,a,0,true,false): Enroll → State(a,3,true,Set(a, b, c))
            |  6. Student(d,a,0,true,false): Enroll → State(a,3,true,Set(a, b, c, d))""".stripMargin
+      )
+    )
+  }
+
+  test("exploring finds a rule that breaks with four different texts") {
+    assertEquals(
+      Relay.explore().failure,
+      Some(
+        """|Relay a breaks "a relay has at most 3 runners" after 4 commands:
+           |     List()
+           |  1. Pass(a,a) → List(a)
+           |  2. Pass(a,b) → List(b, a)
+           |  3. Pass(b,c) → List(c, b, a)
+           |  4. Pass(c,d) → List(d, c, b, a)""".stripMargin
+      )
+    )
+  }
+
+  test("exploring finds a rule that breaks with an empty text") {
+    assertEquals(
+      Badge.explore().failure,
+      Some(
+        """|Badge a breaks "a badge has a name" after 1 command:
+           |     0
+           |  1. Print() → 1""".stripMargin
+      )
+    )
+  }
+
+  test("exploring finds a rule that breaks with the same element twice") {
+    assertEquals(
+      Cart.explore().failure,
+      Some(
+        """|Cart a breaks "every item is in the cart" after 1 command:
+           |     Map()
+           |  1. Fill(List(Line(a,1), Line(a,1))) → Map(a -> 1)""".stripMargin
+      )
+    )
+  }
+
+  test("exploring sends the other commands after each new text") {
+    assertEquals(
+      Mailbag.explore().failure,
+      Some(
+        """|Mailbag a breaks "a mailbag is sent with at most 5 letters" after 7 commands:
+           |     State(Set(),Set())
+           |  1. a: Add(a) → State(Set(),Set(a))
+           |  2. a: Add(b) → State(Set(),Set(a, b))
+           |  3. a: Add(c) → State(Set(),Set(a, b, c))
+           |  4. a: Add(d) → State(Set(),Set(a, b, c, d))
+           |  5. a: Add(e) → State(Set(),HashSet(e, a, b, c, d))
+           |  6. a: Add(f) → State(Set(),HashSet(e, f, a, b, c, d))
+           |  7. a: Send → State(Set(),Set())""".stripMargin
       )
     )
   }
@@ -249,7 +303,7 @@ class ExplorationSpec extends munit.FunSuite {
   test("exploring a state machine reports the states and transitions that the samples never reached") {
     assertNoDiff(
       Order.explore(maxStates = 20).summary,
-      """|Order a: reached 17 states with the supplied samples within 2 commands. Never reached: state Paid, state Shipped, state Delivered, state Refunded, Placed --Pay--> Paid, Placed --Cancel--> Cancelled, Paid --Ship--> Shipped, Paid --Refund--> Refunded, Paid --Refund--> Paid, Shipped --Deliver--> Delivered.
+      """|Order a: reached 25 states with the supplied samples within 2 commands. Never reached: state Paid, state Shipped, state Delivered, state Refunded, Placed --Pay--> Paid, Placed --Cancel--> Cancelled, Paid --Ship--> Shipped, Paid --Refund--> Refunded, Paid --Refund--> Paid, Shipped --Deliver--> Delivered.
          |  Warning: the limit of 20 states stopped it early, so it may have missed a broken rule. A higher maxStates or fewer samples go further.
          |""".stripMargin
     )
@@ -264,18 +318,18 @@ class ExplorationSpec extends munit.FunSuite {
   }
 
   test("exploring ends when no command leads to a new state") {
-    assertEquals(Review.explore().summary, "Review 0: reached 5 states with the supplied samples. No new states after 2 commands.")
+    assertEquals(Review.explore().summary, "Review 0: reached 7 states with the supplied samples. No new states after 2 commands.")
   }
 
   test("exploring goes through all the states that the samples reach, even after many commands") {
     given Sample[Int] = Sample(1, 100)
-    assertEquals(Job.explore().summary, "Job a: reached 204 states with the supplied samples. No new states after 101 commands.")
+    assertEquals(Job.explore().summary, "Job a: reached 207 states with the supplied samples. No new states after 101 commands.")
   }
 
   test("exploring warns when it stops at the limit of states, and a check then passes") {
     assertNoDiff(
       Job.explore(maxStates = 1000).summary,
-      """|Job a: reached 1001 states with the supplied samples within 135 commands.
+      """|Job a: reached 339 states with the supplied samples within 35 commands.
          |  Warning: the limit of 1000 states stopped it early, so it may have missed a broken rule. A higher maxStates or fewer samples go further.
          |""".stripMargin
     )
@@ -285,15 +339,15 @@ class ExplorationSpec extends munit.FunSuite {
 
   test("an exploration is complete unless the limit or a failure stopped it") {
     assert(Review.explore().isComplete)
-    assert(Review.explore(maxStates = 5).isComplete)
-    assert(!Review.explore(maxStates = 4).isComplete)
+    assert(Review.explore(maxStates = 18).isComplete)
+    assert(!Review.explore(maxStates = 17).isComplete)
     assert(!Stock.explore().isComplete)
   }
 
   test("a command that takes a duration is explored with the samples of durations") {
     assertEquals(
       Reminder.explore(maxStates = 9).summary.linesIterator.next(),
-      "Reminder a: reached 10 states with the supplied samples within 2 commands."
+      "Reminder a: reached 6 states with the supplied samples within 1 command."
     )
   }
 
@@ -315,17 +369,19 @@ class ExplorationSpec extends munit.FunSuite {
   test("a decimal number, a date and a UUID have samples") {
     assertEquals(Sample.of[BigDecimal].values, List[BigDecimal](0, 1, 2, -1, 0.5))
     assertEquals(Sample.of[LocalDate].values.map(_.toString), List("1970-01-01", "1970-01-02", "1969-12-31"))
-    assertEquals(Sample.of[UUID].values, List(new UUID(0, 1), new UUID(0, 2)))
+    assertEquals(Sample.of[UUID].values, List(1, 2, 3, 4, 0).map(new UUID(0, _)))
   }
 
-  test("the samples of a collection are the empty one and each sample of its elements") {
-    assertEquals(Sample.of[List[Boolean]].values, List(Nil, List(false), List(true)))
-    assertEquals(Sample.of[Vector[Boolean]].values, List(Vector(), Vector(false), Vector(true)))
-    assertEquals(Sample.of[Seq[Boolean]].values, List(Seq(), Seq(false), Seq(true)))
+  test("the samples of a collection are the empty one, each sample of its elements, and the second one twice if the collection can have it") {
+    assertEquals(Sample.of[List[Boolean]].values, List(Nil, List(false), List(true), List(true, true)))
+    assertEquals(Sample.of[Vector[Boolean]].values, List(Vector(), Vector(false), Vector(true), Vector(true, true)))
+    assertEquals(Sample.of[Seq[Boolean]].values, List(Seq(), Seq(false), Seq(true), Seq(true, true)))
+    assertEquals(Sample.of[List[List[Unit]]].values, List(Nil, List(Nil), List(List(())), List(List(()), List(())), List(List((), ()))))
+    assertEquals(Sample.of[List[Unit]].values, List(Nil, List(()), List((), ())))
     assertEquals(Sample.of[Set[Boolean]].values, List(Set(), Set(false), Set(true)))
     assertEquals(
-      Sample.of[Map[Boolean, String]].values.toSet,
-      Set(Map(), Map(false -> "a"), Map(false -> "b"), Map(true -> "a"), Map(true -> "b"))
+      Sample.of[Map[Boolean, Boolean]].values.toSet,
+      Set(Map(), Map(false -> false), Map(false -> true), Map(true -> false), Map(true -> true))
     )
   }
 
@@ -352,7 +408,8 @@ class ExplorationSpec extends munit.FunSuite {
   }
 
   test("the samples of a specialized sealed type leave out the cases that it can't have") {
-    assertEquals(Sample.of[Choice[String]].values, List(Choice.Text("a"), Choice.Text("b"), Choice.Both("a"), Choice.Both("b")))
+    val texts = List("a", "b", "c", "d", "")
+    assertEquals(Sample.of[Choice[String]].values, texts.map(Choice.Text(_)) ++ texts.map(Choice.Both(_)))
   }
 
   test("the samples of a case class leave out the values that its constructor refuses") {
@@ -628,12 +685,97 @@ object Crate extends Aggregate[String, Unit] {
 
   def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
     case Command.Add(item, label, quantity) =>
-      ensure(!state.items.contains(item) && !state.labels(label) && quantity >= 1 && quantity <= 50, ())
+      ensure(!state.items.contains(item) && !state.labels(label) && quantity >= 1 && quantity <= 30, ())
       update(_.add(item, label, quantity))
   }
 
   override val invariants = List(
     onState("a crate holds at most 100 items")(_.items.values.sum <= 100)
+  )
+}
+
+object Relay extends Aggregate[String, Unit] {
+  type State = List[String]
+
+  enum Command[+E, +A] {
+    case Pass(from: String, to: String) extends Command[Unit, Unit]
+  }
+
+  def initial: State = Nil
+
+  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
+    case Command.Pass(from, to) =>
+      ensure(state.headOption.forall(_ == from) && !state.contains(to), ())
+      update(to :: _)
+  }
+
+  override val invariants = List(
+    onState("a relay has at most 3 runners")(_.size <= 3)
+  )
+}
+
+object Badge extends Aggregate[String, Unit] {
+  type State = Int
+
+  enum Command[+E, +A] {
+    case Print(name: String) extends Command[Nothing, Unit]
+  }
+
+  def initial: State = 0
+
+  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
+    case Command.Print(_) => update(_ => 1)
+  }
+
+  override val invariants = List(
+    onCommand("a badge has a name") { case Command.Print(name) => name.nonEmpty }
+  )
+}
+
+final case class Line(product: String, quantity: Int)
+
+object Cart extends Aggregate[String, Unit] {
+  type State = Map[String, Int]
+
+  enum Command[+E, +A] {
+    case Fill(lines: List[Line]) extends Command[Unit, Unit]
+  }
+
+  def initial: State = Map.empty
+
+  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
+    case Command.Fill(lines) =>
+      ensure(lines.forall(_.quantity > 0), ())
+      update(_ => lines.map(line => line.product -> line.quantity).toMap)
+  }
+
+  override val invariants = List(
+    onCommand("every item is in the cart") { case Command.Fill(lines) => after.values.sum == lines.map(_.quantity).sum }
+  )
+}
+
+object Mailbag extends Aggregate[String, String] {
+  final case class State(labels: Set[(String, String)], letters: Set[String]) {
+    def label(from: String, to: String): State = copy(labels = labels + ((from, to)))
+    def add(letter: String): State             = copy(letters = letters + letter)
+  }
+
+  enum Command[+E, +A] {
+    case Label(from: String, to: String) extends Command[Nothing, Unit]
+    case Add(letter: String)             extends Command[Nothing, Unit]
+    case Send                            extends Command[Nothing, Unit]
+  }
+
+  def initial: State = State(Set.empty, Set.empty)
+
+  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
+    case Command.Label(from, to) => update(_.label(from, to))
+    case Command.Add(letter)     => update(_.add(letter))
+    case Command.Send            => update(_ => initial)
+  }
+
+  override val invariants = List(
+    onCommand("a mailbag is sent with at most 5 letters") { case Command.Send => before.letters.size <= 5 }
   )
 }
 

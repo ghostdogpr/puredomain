@@ -71,7 +71,7 @@ As soon as a search finds a violation, `check` stops exploring that aggregate an
 `check` prints a summary for each aggregate. Here's what the shop prints for `Inventory`.
 
 ```text
-Inventory Sku(a): reached 75040 states with the supplied samples within 20 commands.
+Inventory Sku(a): reached 88967 states with the supplied samples within 18 commands.
   Warning: the limit of 100000 states stopped it early, so it may have missed a broken rule. A higher maxStates or fewer samples go further.
 ```
 
@@ -79,7 +79,7 @@ Inventory Sku(a): reached 75040 states with the supplied samples within 20 comma
 The invariants held for every state the search visited. A longer sequence or different values could still break a rule. To fail the test when the search stops early, [require a complete search](#requiring-a-complete-search).
 :::
 
-By default, the searches share a limit of about 100,000 states **per aggregate**. If two searches reach the same state, it counts twice towards the limit but only once in the summary. That's why you can see a warning at 75,040 states.
+By default, the searches share a limit of about 100,000 states **per aggregate**. If two searches reach the same state, it counts twice towards the limit but only once in the summary. That's why you can see a warning at 88,967 states.
 
 For a [state machine](./state-machines.md), the summary also lists any states and transitions the samples never reached. For other aggregates, it lists the commands that were never accepted, such as `Never accepted: Redeem.` The rules of these commands weren't tested, so give samples that they accept.
 
@@ -89,9 +89,9 @@ To go further, raise `maxStates` or narrow the samples. Raising the limit costs 
 
 The testkit provides samples for `Unit`, `Boolean`, `Int`, `Long`, `BigInt`, `BigDecimal`, `String`, `UUID`, `Duration`, `Instant` and `LocalDate`. For `Instant` it tries the fixed time of the search, a minute later and a minute earlier. For `LocalDate` it tries the date of the search, the next day and the previous day.
 
-For `Option`, `List`, `Vector`, `Seq`, `Set` and `Map`, it tries the empty case and each sample element on its own. It derives samples for enums, sealed traits and case classes from their cases and fields. For example, the shop gets samples for `Money` because it wraps a `BigInt`.
+For `Option`, `List`, `Vector`, `Seq`, `Set` and `Map`, it tries the empty case and each sample element on its own. A collection that can hold duplicates, such as a `List`, also gets one sample element twice, the second if there is one. The testkit derives samples for enums, sealed traits and case classes from their cases and fields. For example, the shop gets samples for `Money` because it wraps a `BigInt`.
 
-`Sample.of[A].values` shows the starting samples. For example, `Sample.of[Int].values` gives `List(0, 1, 2, -1)`. For `String` and `UUID` fields in commands and their contexts, the search can try about 100 distinct values. For `Int`, `Long`, `BigInt` and `BigDecimal` in commands, the search also tries both sides of the limits it finds. For `BigDecimal`, these are whole numbers. To catch overflows it tries the smallest and largest `Int` and `Long` values. For `BigInt` and `BigDecimal`, it tries values just outside the range of a `Long`.
+`Sample.of[A].values` shows the starting samples. For example, `Sample.of[Int].values` gives `List(0, 1, 2, -1)`. For `String` and `UUID`, and the ids that wrap them, the first of the three searches combines two values, the second three and the third four. In commands, the third also tries an empty string and a `UUID` of zeros. For these fields in commands and their contexts, `check` can also send a command again and again with about 100 distinct values, followed by other commands. For `Int`, `Long`, `BigInt` and `BigDecimal` in commands, the search also tries both sides of the limits it finds. For `BigDecimal`, these are whole numbers. To catch overflows it tries the smallest and largest `Int` and `Long` values. For `BigInt` and `BigDecimal`, it tries values just outside the range of a `Long`.
 
 ::: warning Check sizes before allocating memory
 If a command builds a list of `n` items, reject excessive values of `n` before building the list. Otherwise a single command can take minutes to fail with an `OutOfMemoryError`. Lowering `maxStates` won't limit the size of `n`.
