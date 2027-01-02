@@ -7,7 +7,16 @@ import scala.language.experimental.safe
 /**
   * A length of time, as in `30.minutes`. Safe mode doesn't allow the durations of Scala's library.
   */
-final case class Duration private[puredomain] (millis: Long)
+final case class Duration private[puredomain] (millis: Long) {
+  def +(other: Duration): Duration = Duration(millis + other.millis)
+  def -(other: Duration): Duration = Duration(millis - other.millis)
+  def *(times: Int): Duration      = Duration(millis * times)
+
+  def <(other: Duration): Boolean  = millis < other.millis
+  def <=(other: Duration): Boolean = millis <= other.millis
+  def >(other: Duration): Boolean  = millis > other.millis
+  def >=(other: Duration): Boolean = millis >= other.millis
+}
 
 extension (n: Int) {
   def seconds: Duration = Duration(n * 1_000L)
@@ -24,6 +33,7 @@ extension (n: Int) {
 extension (instant: Instant) {
   def +(duration: Duration): Instant = instant.plusMillis(duration.millis)
   def -(duration: Duration): Instant = instant.minusMillis(duration.millis)
+  def -(other: Instant): Duration    = Duration(instant.toEpochMilli - other.toEpochMilli)
 
   def <(other: Instant): Boolean  = instant.isBefore(other)
   def <=(other: Instant): Boolean = !instant.isAfter(other)

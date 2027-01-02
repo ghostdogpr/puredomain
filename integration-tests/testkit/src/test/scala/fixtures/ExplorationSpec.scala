@@ -366,8 +366,9 @@ class ExplorationSpec extends munit.FunSuite {
     )
   }
 
-  test("a decimal number, a date and a UUID have samples") {
+  test("decimal numbers, a date and a UUID have samples") {
     assertEquals(Sample.of[BigDecimal].values, List[BigDecimal](0, 1, 2, -1, 0.5))
+    assertEquals(Sample.of[Double].values, List(0, 1, 2, -1, 0.5))
     assertEquals(Sample.of[LocalDate].values.map(_.toString), List("1970-01-01", "1970-01-02", "1969-12-31"))
     assertEquals(Sample.of[UUID].values, List(1, 2, 3, 4, 0).map(new UUID(0, _)))
   }
