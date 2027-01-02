@@ -24,12 +24,15 @@ case Received(purchase, at) => {
 
 For a delivery received at 10:00 UTC on 1 June, a return at 09:59 UTC on 15 June succeeds. At 10:00 UTC, `now` equals `at + 14.days` and the shop rejects the return with `TooLate`.
 
-With `import puredomain.*`, you can write durations such as `30.minutes`, in seconds, minutes, hours or days. A day is exactly 24 hours. The same import provides operators for dates and times.
+With `import puredomain.*`, you can write durations such as `30.minutes`, in seconds, minutes, hours or days. A day is exactly 24 hours. The same import provides operators for dates, times and durations.
 
 | Example | Result |
 | --- | --- |
 | `now + 14.days`, `now - 2.hours` | Another `Instant` |
-| `now < payBy`, `from <= day` | Compares two `Instant` or two `LocalDate` values, also with `>` and `>=` |
+| `now - at` | The `Duration` between two `Instant` values |
+| `1.hour + 30.minutes`, `1.hour - 30.minutes` | Another `Duration` |
+| `30.minutes * 2` | A `Duration` multiplied by an `Int` |
+| `now < payBy`, `from <= day`, `now - at >= 14.days` | Compares two `Instant`, `LocalDate` or `Duration` values with `<`, `<=`, `>` or `>=` |
 | `from.daysUntil(to)` | The number of days between two `LocalDate` values, negative if `to` is before `from` |
 
 The clock belongs to the server handling the request. Clocks on different servers can disagree, so timestamps alone can't tell you which of two commands ran first.

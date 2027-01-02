@@ -56,6 +56,7 @@ object Sample {
   given Sample[Instant]  = Sample(Instant.EPOCH, Instant.EPOCH.plusSeconds(60), Instant.EPOCH.minusSeconds(60))
 
   given Sample[BigDecimal] = number(BigInt(Long.MinValue) - 1, BigInt(Long.MaxValue) + 1, BigDecimal("0.5"))(BigDecimal(_))
+  given Sample[Double]     = number(BigInt(Long.MinValue) - 1, BigInt(Long.MaxValue) + 1, 0.5)(_.toDouble)
   given Sample[LocalDate]  = Sample(LocalDate.EPOCH, LocalDate.EPOCH.plusDays(1), LocalDate.EPOCH.minusDays(1))
   given Sample[UUID]       = text(n => new UUID(0, n.toLong + 1))
 

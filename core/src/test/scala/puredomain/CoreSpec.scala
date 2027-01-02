@@ -113,6 +113,12 @@ class CoreSpec extends munit.FunSuite {
     assertEquals((first.daysUntil(last), last.daysUntil(first)), (29L, -29L))
   }
 
+  test("durations are computed from instants, combined and compared with operators") {
+    assertEquals((now - (now - 90.minutes), now - (now + 1.second)), (90.minutes, 0.seconds - 1.second))
+    assertEquals((1.hour + 30.minutes, 1.hour - 30.minutes, 30.minutes * 2), (90.minutes, 30.minutes, 1.hour))
+    assertEquals(List(1.minute, 1.hour, 1.day).map(time => (time < 1.hour, time <= 1.hour, time > 1.hour, time >= 1.hour)), Compared)
+  }
+
   test("a state machine is drawn as a diagram") {
     assertEquals(
       Parcel.mermaid,
