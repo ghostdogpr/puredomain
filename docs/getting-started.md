@@ -79,11 +79,10 @@ When Alice asks to withdraw money, the account's `handle` method runs this case.
 case Command.Withdraw(amount) =>
   mustBePositive(amount)
   ensure(state.balance >= amount, Insufficient(state.balance))
-  update(_.withdraw(amount))
-  state.balance
+  updateAndGet(_.withdraw(amount)).balance
 ```
 
-For `Withdraw(20)`, the amount is positive but the balance is too low. The `ensure` check stops the command and Alice gets `Insufficient(10)`. For `Withdraw(3)`, both checks pass. The last line reads the new balance of 7 after `update`.
+For `Withdraw(20)`, the amount is positive but the balance is too low. The `ensure` check stops the command and Alice gets `Insufficient(10)`. For `Withdraw(3)`, both checks pass. `updateAndGet` returns the updated state, so `.balance` gives the new balance of 7.
 
 ::: info Why enable Scala's safe mode?
 Suppose `handle` calls a payment service to pay Alice. If another server saves a deposit first, the runtime [repeats the decision](./runtime.md#concurrent-commands) with the new balance. Alice could receive two payments for one withdrawal.
@@ -133,13 +132,11 @@ object Account extends Aggregate[AccountId, Unit] {
   def handle[E, A](cmd: Command[E, A]): Decide[E, A] = cmd match {
     case Command.Deposit(amount) =>
       mustBePositive(amount)
-      update(_.deposit(amount))
-      state.balance
+      updateAndGet(_.deposit(amount)).balance
     case Command.Withdraw(amount) =>
       mustBePositive(amount)
       ensure(state.balance >= amount, Insufficient(state.balance))
-      update(_.withdraw(amount))
-      state.balance
+      updateAndGet(_.withdraw(amount)).balance
   }
 
   private def mustBePositive(amount: Int): Rule[InvalidAmount] =

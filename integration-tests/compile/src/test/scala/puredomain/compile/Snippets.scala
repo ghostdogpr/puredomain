@@ -148,13 +148,11 @@ object Snippets {
        |  def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
        |    case Command.Deposit(amount)  =>
        |      ensure(amount > 0, InvalidAmount(amount))
-       |      update(_.deposit(amount))
-       |      state.balance
+       |      updateAndGet(_.deposit(amount)).balance
        |    case Command.Withdraw(amount) =>
        |      ensure(amount > 0, InvalidAmount(amount))
        |      ensure(state.balance >= amount, Insufficient(state.balance))
-       |      update(_.withdraw(amount))
-       |      state.balance
+       |      updateAndGet(_.withdraw(amount)).balance
        |    case Command.Close            => isOpen
        |  }
        |}
