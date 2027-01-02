@@ -63,12 +63,15 @@ abstract class IndexSpec extends RuntimeSuite {
   test("a raised version of a list is filled with its new keys") {
     val store = newStore()
     val newer = openNewer(store.node()).tap(_.close())
-    payNewer(newer, "ann", 1)
+    payNewer(newer, "ann", 2)
     val node  = Runtime(Raised.Restaurant, store)
+    def lists = List("1", "2", "3").map(paid => node.query(Raised.Bill.ofPaid(paid).oldest(10)).values.map(_(1)))
     useRuntimes(node) {
-      eventually(filled(node.query(Raised.Bill.ofPaid("1").oldest(10)).values), Some(Vector("ann" -> 1)))
+      eventually(filled(lists), Some(List(Vector(2), Vector(2), Vector())))
       payNewer(newer, "ann", 1)
-      eventually(node.query(Raised.Bill.ofPaid("2").oldest(10)).values, Vector("ann" -> 2))
+      eventually(lists, List(Vector(3), Vector(3), Vector(3)))
+      node.send(Raised.Bill("ann", Pay(-2)))
+      assertEquals(lists, List(Vector(1), Vector(), Vector()))
     }
   }
 
@@ -144,7 +147,7 @@ object IndexSpec {
 
   object Raised {
     object Bill extends Bills {
-      val ofPaid = queryAllBy(Some(s"${state.paid}"), version = 2)(state.paid)
+      val ofPaid = queryAllBy((1 to state.paid).map(_.toString), version = 2)(state.paid)
     }
     val Restaurant = Model(Bill)
   }

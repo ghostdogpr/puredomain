@@ -85,7 +85,7 @@ Ann's `Book(Solo)` returns `1` and emits `Booked`. Ben's `Book(Pair)` fails the 
 
 ## List a member's lessons
 
-Ann wants to see all her lessons. The club stores bookings by lesson, so we need a [view](./views.md) keyed by member. Save this as `MyLessons.scala`.
+Ann wants to see all her lessons. We'll use a [view](./views.md) to keep a set of lesson ids for each member. Save this as `MyLessons.scala`.
 
 ```scala [MyLessons.scala]
 import scala.language.experimental.safe

@@ -64,7 +64,7 @@ final private[puredomain] class Instances[D <: Decider](val aggregate: D)(
   private val instances = Keys.instances(name)
 
   private def listingsOf(rank: String, state: => aggregate.State): Set[Key] =
-    indexes.flatMap(_.keyIn(state, rank)).toSet + Key(instances, rank)
+    indexes.flatMap(_.keysIn(state, rank)).toSet + Key(instances, rank)
 
   def rebuilds: List[Rebuild] = indexes.map(_.rebuild)
 

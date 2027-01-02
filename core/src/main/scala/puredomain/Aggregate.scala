@@ -65,13 +65,13 @@ private[puredomain] trait StateKeeper extends Decider {
     new StateListing[this.type, (Id, A)](this)(None, lineOf(body))
 
   /**
-    * Declares a list by key. Use a public `val`. A key of `None` leaves the instance out.
-    * Raise `version` when you change how the key is computed.
+    * Declares a list by key. Each instance appears once under each of its keys. Use a public `val`.
+    * Raise `version` when you change how the keys are computed.
     */
-  final protected def queryAllBy[K, A](key: StateReader[State] ?-> Option[K], version: Int = 1)(body: StateReader[State] ?-> A)(
+  final protected def queryAllBy[K, A](keys: StateReader[State] ?-> IterableOnce[K], version: Int = 1)(body: StateReader[State] ?-> A)(
     using @unused declared: StateIndex.Declared
   ): StateIndex[this.type, K, (Id, A)] =
-    new StateIndex[this.type, K, (Id, A)](this)(version, saved => purelogic.State[State, Option[K]](saved)(key)._2, lineOf(body))
+    new StateIndex[this.type, K, (Id, A)](this)(version, saved => purelogic.State[State, IterableOnce[K]](saved)(keys)._2, lineOf(body))
 
   private def lineOf[A](body: StateReader[State] ?-> A): (Id, State) -> (Id, A) =
     (id, saved) => (id, purelogic.State[State, A](saved)(body)._2)
