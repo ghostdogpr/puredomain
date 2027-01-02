@@ -25,8 +25,7 @@ object Account extends Aggregate[AccountId, Unit] {
   def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
     case Command.Deposit(amount)  =>
       ensure(state.open, Closed)
-      update(_.deposit(amount))
-      state.balance
+      updateAndGet(_.deposit(amount)).balance
     case Command.Withdraw(amount) =>
       ensure(state.open, Closed)
       // The balance is updated before it is checked, so that a rejection undoes the update.

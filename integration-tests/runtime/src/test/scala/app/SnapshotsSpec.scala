@@ -142,7 +142,7 @@ object SnapshotsSpec {
     def initial: State = State(0)
 
     def handle[E, A](command: Command[E, A]): Decide[E, A] = command match {
-      case Command.Add(values) => values.foreach(value => emit(value))
+      case Command.Add(values) => emitAll(values)
     }
 
     def evolve(state: State, event: Event): State = state.add(event)

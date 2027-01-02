@@ -231,7 +231,7 @@ object Decider {
 
   final private[puredomain] val outsideUpdate = "The state can only be changed inside a command or a method returning Decide."
 
-  final private[puredomain] val outsideDecision = "emit can only be called inside a command, a transition or a method returning Decide."
+  final private[puredomain] val outsideDecision = "Events can only be emitted inside a command, a transition or a method returning Decide."
 
   final private[puredomain] val outsideSchedule =
     "schedule can only be called inside a command, a transition or a method returning Decide."

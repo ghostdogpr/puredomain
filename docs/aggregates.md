@@ -107,11 +107,10 @@ Give each change a name on `State` and keep calls to `copy` inside those methods
 case Command.AddItem(sku, quantity, price) =>
   mustBeOpenToCustomer
   mustFit(sku, quantity)
-  update(_.assignTo(context).add(sku, quantity, price))
-  state.quantityOf(sku)
+  updateAndGet(_.assignTo(context).add(sku, quantity, price)).quantityOf(sku)
 ```
 
-`AddItem` returns the new quantity of the item as an `Int`. If the order already contains two boxes of tea and the customer adds one, `state.quantityOf(sku)` returns three.
+`updateAndGet(change)` applies `change` and returns the new state. `AddItem` calls `quantityOf(sku)` on that state to return the new quantity as an `Int`. If the order already contains two boxes of tea and the customer adds one, the reply is `3`.
 
 A command can also [emit events](#emitting-events) and [schedule a command for later](./time-and-deadlines.md#scheduling-a-command).
 
@@ -189,6 +188,8 @@ A command can call `emit` zero or more times. At checkout, `Order` emits one eve
 ```scala
 emit(Event.Placed(context, state.quantities, state.total))
 ```
+
+Use `emitAll(events)` to emit several events in order from a command or a [state machine transition](./state-machines.md#transitions). In an [event-sourced aggregate](./event-sourcing.md#apply-an-event-to-the-state), `evolve` applies each event in turn.
 
 [Views](./views.md) and [policies](./policies.md) receive the instance id and the event. Include the facts they need from the state and context. The `Orders` view uses the customer in `Placed` to add the order to that customer's list. The `Fulfillment` policy needs the quantities to reserve stock and the total to charge the customer.
 

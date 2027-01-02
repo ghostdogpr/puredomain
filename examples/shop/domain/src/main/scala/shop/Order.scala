@@ -76,8 +76,7 @@ object Order extends Aggregate[OrderId, Customer] {
     case Command.AddItem(sku, quantity, price) =>
       mustBeOpenToCustomer
       mustFit(sku, quantity)
-      update(_.assignTo(context).add(sku, quantity, price))
-      state.quantityOf(sku)
+      updateAndGet(_.assignTo(context).add(sku, quantity, price)).quantityOf(sku)
     case Command.RemoveItem(sku)               =>
       mustBeOpenToCustomer
       update(_.remove(sku))

@@ -4,6 +4,7 @@ import scala.annotation.unused
 import scala.concurrent.duration.FiniteDuration
 
 export purelogic.Abort
+export purelogic.syntax.orFail
 
 import puredomain.{Decider, Model, Page, Query, Request, Subscriber, View}
 import puredomain.internal.{Handler, PageRequest}

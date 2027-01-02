@@ -23,6 +23,14 @@ class RuntimesSpec extends CompileSuite {
     )
   }
 
+  test("an application rejects with orFail, as a domain does") {
+    assertApplicationErrors(
+      domain + application("""case class Unknown(name: String)
+                             |  def find(names: Map[String, String], name: String)(using Abort[Unknown]): String = names.get(name).orFail(Unknown(name))
+                             |  def parse(name: Either[Unknown, String])(using Abort[Unknown]): String = name.orFail""".stripMargin)
+    )
+  }
+
   test("a runtime runs an aggregate that says that it emits no event") {
     assertApplicationErrors(
       aggregate(members = "type Event = Nothing") + application("def memory = Runtime(Counters, Store.inMemory())")

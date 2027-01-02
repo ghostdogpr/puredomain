@@ -44,7 +44,7 @@ object ShopRoutes {
     }
   )
 
-  private def find(sku: String)(using Abort[UnknownItem]): Product = Catalog.find(sku).getOrElse(Abort.fail(UnknownItem(sku)))
+  private def find(sku: String)(using Abort[UnknownItem]): Product = Catalog.find(sku).orFail(UnknownItem(sku))
 
   extension [I, O](endpoint: PublicEndpoint[I, (StatusCode, String), O, Any]) {
     private def answer(logic: I => Abort[Rejection] ?=> O): ServerEndpoint[Any, Identity] =

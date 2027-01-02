@@ -42,6 +42,11 @@ trait EventSourced[I, C] extends Commands[I, C] {
     // Named, since `unlisted` would be found first.
     sourcing.writeEvent(event)(using evolution, Abort.given_Abort_E)
 
+  /**
+    * Records several events in order, as `emit` does for one.
+    */
+  final protected def emitAll(events: IterableOnce[Event])(using Emission): Unit = events.iterator.foreach(emit(_))
+
   private val evolution: EventSourcing.Transition[Event, State, Nothing] = new EventSourcing.Transition[Event, State, Nothing] {
     def run(event: Event): (purelogic.State[State], Abort[Nothing]) ?-> Unit = purelogic.State.update(evolve(_, event))
   }

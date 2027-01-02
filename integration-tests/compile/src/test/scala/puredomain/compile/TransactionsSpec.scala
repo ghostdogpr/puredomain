@@ -49,7 +49,10 @@ class TransactionsSpec extends CompileSuite {
   }
 
   test("an instance only has its state, `handle` and `ensure`") {
-    for (change <- List("update(_.deposit(1))", "set(Account.State(0))", "emit(1)", "schedule(1.day)(Close)"))
+    for (
+      change <-
+        List("update(_.deposit(1))", "updateAndGet(_.deposit(1))", "set(Account.State(0))", "emit(1)", "emitAll(List(1))", "schedule(1.day)(Close)")
+    )
       assertFails(bank(s"Account(from).$change"), s"value ${change.takeWhile(_ != '(')} is not a member of snippet.Account.OpenInstance")
   }
 
